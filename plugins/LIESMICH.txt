@@ -1,0 +1,3 @@
+Hier liegen deine Plugins (je ein Ordner). Updates von Project FreeJarvis lassen diesen Ordner
+in Ruhe. Neue Plugins sind zuerst aus: einschalten unter Einstellungen -> Updates & Plugins.
+Eigene Plugins bauen: docs/PLUGINS.md

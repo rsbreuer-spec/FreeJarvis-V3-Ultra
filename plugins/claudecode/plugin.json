@@ -1,0 +1,8 @@
+{
+  "id": "claudecode",
+  "name": "Claude Code & Projekte",
+  "version": "0.1.0",
+  "autor": "rsbreuer-spec",
+  "beschreibung": "Jarvis kennt deine Projekte: Stände und offene Aufgaben aus TASKS.md und Git vorlesen, mit Claude Code im Plan-Modus brainstormen (nichts wird geändert).",
+  "mindest_version": "3.0.0"
+}

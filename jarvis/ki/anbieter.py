@@ -18,9 +18,12 @@ from ..kern import netz
 
 CLAUDE_BASIS = "https://api.anthropic.com"     # in Tests überschrieben
 GEMINI_BASIS = "https://generativelanguage.googleapis.com/v1beta/openai"   # in Tests überschrieben
-ANBIETER = ("ollama", "claude", "openai", "gemini")
+OPENROUTER_BASIS = "https://openrouter.ai/api/v1"   # overridden in tests
+ANBIETER = ("ollama", "claude", "openai", "gemini", "openrouter")
 NAMEN = {"ollama": "Ollama (lokal)", "claude": "Claude (Anthropic)", "openai": "ChatGPT (OpenAI oder kompatibel)",
-         "gemini": "Gemini (Google)"}
+         "gemini": "Gemini (Google)", "openrouter": "OpenRouter (viele Modelle)"}
+OPENAI_ARTIG = ("openai", "gemini", "openrouter")     # speak the OpenAI chat format
+_OR_PREISE = {}                                       # OpenRouter model id -> (USD per 1M input, USD per 1M output)
 STRIKT_SPERRE = "Strikt lokal ist an: keine Verbindung ins Internet."
 NICHT_CHAT = re.compile(r"embed|tts|whisper|dall-e|moderation|audio|realtime|transcribe|image|davinci|babbage|"
                         r"search|computer-use|sora", re.I)
@@ -34,9 +37,13 @@ def erlaubt(s):
     return (netz.PC, netz.NETZ) if s.get("strikt_lokal") else (netz.PC, netz.NETZ, netz.INTERNET)
 
 
-def als_openai(s):
-    """Gemini spricht dasselbe Format wie OpenAI: feste Adresse, eigener Schlüssel."""
-    return dict(s, openai_url=GEMINI_BASIS, openai_key=s.get("gemini_key") or "")
+def als_openai(s, anbieter="gemini"):
+    """Gemini and OpenRouter speak the OpenAI format: fixed address, own key."""
+    if anbieter == "openrouter":
+        return dict(s, openai_url=OPENROUTER_BASIS, openai_key=s.get("openrouter_key") or "")
+    if anbieter == "gemini":
+        return dict(s, openai_url=GEMINI_BASIS, openai_key=s.get("gemini_key") or "")
+    return s
 
 
 def adresse(s, anbieter):
@@ -44,13 +51,20 @@ def adresse(s, anbieter):
         return CLAUDE_BASIS
     if anbieter == "gemini":
         return GEMINI_BASIS
+    if anbieter == "openrouter":
+        return OPENROUTER_BASIS
     return (s.get("openai_url") if anbieter == "openai" else s.get("ollama_url")) or ""
 
 
+def openrouter_preis(modell):
+    """USD per 1M tokens (input, output) from the OpenRouter model list, or None if unknown."""
+    return _OR_PREISE.get(modell)
+
+
 def ist_cloud(s, anbieter):
-    """Cloud = die Nachricht verlässt PC und Heimnetz. Claude und Gemini immer. Sonst entscheidet die echte Adresse nach
-    DNS-Auflösung; was sich nicht auflösen lässt, gilt vorsichtshalber als Cloud."""
-    if anbieter in ("claude", "gemini"):
+    """Cloud = die Nachricht verlässt PC und Heimnetz. Claude, Gemini und OpenRouter immer. Sonst entscheidet die echte
+    Adresse nach DNS-Auflösung; was sich nicht auflösen lässt, gilt vorsichtshalber als Cloud."""
+    if anbieter in ("claude", "gemini", "openrouter"):
         return True
     return netz.ist_internet(adresse(s, anbieter))
 
@@ -170,7 +184,45 @@ def modelle_gemini(s):
     return dict(r, fehler=str(r.get("fehler") or "").replace("API-Fehler", "Gemini"))
 
 
-LISTEN = {"ollama": modelle_ollama, "claude": modelle_claude, "openai": modelle_openai, "gemini": modelle_gemini}
+def modelle_openrouter(s):
+    if s.get("strikt_lokal"):
+        return {"ok": False, "modelle": [], "fehler": STRIKT_SPERRE}
+    key = s.get("openrouter_key") or ""
+    if not key:
+        return {"ok": False, "modelle": [], "fehler": "Kein OpenRouter-Schlüssel eingetragen."}
+
+    def holen():
+        j = netz.json_anfrage(OPENROUTER_BASIS + "/models", erlaubt=erlaubt(s), zeit=10, grenze=20_000_000,
+                              kopf={"Authorization": "Bearer " + key})
+        ids = []
+        for m in j.get("data", []):
+            if not isinstance(m, dict) or not m.get("id"):
+                continue
+            ein_mod = (m.get("architecture") or {}).get("output_modalities") or ["text"]
+            if "text" not in ein_mod:
+                continue
+            ids.append(m["id"])
+            p = m.get("pricing") or {}
+            try:
+                _OR_PREISE[m["id"]] = (float(p.get("prompt") or 0) * 1e6, float(p.get("completion") or 0) * 1e6)
+            except (TypeError, ValueError):
+                pass
+        return sorted(ids)
+    try:
+        ids = _gemerkt("openrouter:" + str(hash(key)), 3600, holen)
+        favoriten = [z.strip() for z in (s.get("openrouter_favoriten") or "").splitlines() if z.strip()]
+        if favoriten:
+            ids = [f for f in favoriten if f in ids]
+        return {"ok": bool(ids), "modelle": ids,
+                "fehler": "" if ids else "Keine Modelle gefunden (Favoriten prüfen)." if favoriten else "Keine Modelle gefunden."}
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "modelle": [], "fehler": "OpenRouter: " + fehler_text(e)}
+    except Exception as e:
+        return {"ok": False, "modelle": [], "fehler": "OpenRouter nicht erreichbar (%s)." % type(e).__name__}
+
+
+LISTEN = {"ollama": modelle_ollama, "claude": modelle_claude, "openai": modelle_openai, "gemini": modelle_gemini,
+          "openrouter": modelle_openrouter}
 
 
 def alle_modelle(s):
@@ -195,7 +247,7 @@ def modell_waehlen(s):
     if m:
         return a, m
     liste = LISTEN[a](s).get("modelle", [])
-    if a in ("claude", "gemini"):
+    if a in ("claude", "gemini", "openrouter"):
         bevorzugt = [x for x in liste if ("sonnet" if a == "claude" else "flash") in x] or liste
         return a, (bevorzugt[0] if bevorzugt else "")
     return a, (liste[0] if liste else "")
@@ -377,7 +429,15 @@ def _gemini(s, modell, system, msgs, z, ereignis):
         raise KIFehler(str(e).replace("API:", "Gemini:", 1).replace("API nicht", "Gemini nicht", 1))
 
 
-STROEME = {"ollama": _ollama, "claude": _claude, "openai": _openai, "gemini": _gemini}
+def _openrouter(s, modell, system, msgs, z, ereignis):
+    try:
+        for stueck in _openai(als_openai(s, "openrouter"), modell, system, msgs, z, ereignis):
+            yield stueck
+    except KIFehler as e:
+        raise KIFehler(str(e).replace("API:", "OpenRouter:", 1).replace("API nicht", "OpenRouter nicht", 1))
+
+
+STROEME = {"ollama": _ollama, "claude": _claude, "openai": _openai, "gemini": _gemini, "openrouter": _openrouter}
 
 
 def stream(s, anbieter, modell, system, msgs, z, ereignis=lambda e: None):

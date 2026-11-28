@@ -62,11 +62,51 @@
         box.replaceChildren();
         if (!k.ok) return;
         const eur = (v) => (v || 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
-        box.append(J.el("div", { class: "gross" }, eur(k.monat.eur)), J.el("small", {}, "diesen Monat · heute " + eur(k.heute.eur)));
+        box.append(J.el("div", { class: "gross" }, eur(k.monat.eur)), J.el("small", {}, "diesen Monat"));
+        const zahlen = J.el("div", { class: "kosten-zahlen" });
+        for (const [name, v] of [["Stunde", k.stunde], ["Heute", k.heute], ["Woche", k.woche]]) {
+          const z = J.el("div"); z.append(J.el("b", {}, eur(v && v.eur)), J.el("small", {}, name)); zahlen.appendChild(z);
+        }
+        box.appendChild(zahlen);
+        if (k.verlauf && k.verlauf.length) {
+          const max = Math.max(...k.verlauf.map((x) => x.eur), 0.0001), v = J.el("div", { class: "kosten-verlauf" });
+          for (const x of k.verlauf) {
+            const s = J.el("i", { title: new Date(x.tag).toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" }) + ": " + eur(x.eur) });
+            s.style.height = Math.max(4, 100 * x.eur / max) + "%";
+            v.appendChild(s);
+          }
+          box.append(v, J.el("small", {}, "letzte 14 Tage"));
+        }
+        if (k.modelle && k.modelle.length) box.appendChild(J.el("small", {}, k.modelle.slice(0, 3).map((m) => m.name + " " + eur(m.eur)).join(" · ")));
         if (k.limit) box.append(balken(100 * k.monat.eur / k.limit), J.el("small", {}, "Limit " + eur(k.limit) + (k.gesperrt ? " · erreicht" : "")));
         if (k.rest != null) box.appendChild(J.el("small", {}, " · Guthaben ca. " + eur(k.rest)));
       };
       laden(); setInterval(laden, 60000);
+    },
+    async ki(box) {
+      // KI-Schalter (plugin lokalki): local llama-server on/off, frees GPU and RAM with one click
+      const kachel = box.parentElement;
+      const laden = async () => {
+        const s = await J.api("/api/plugin/lokalki/status");
+        if (!s.ok) { kachel.hidden = true; return; }
+        kachel.hidden = false;
+        box.replaceChildren();
+        const gb = (mb) => (mb / 1024).toLocaleString("de-DE", { maximumFractionDigits: 1 }) + " GB";
+        const zustand = s.laeuft ? (s.bereit ? "läuft" : "lädt …") : "aus";
+        box.append(J.el("div", { class: "gross" }, s.aktiv ? "Lokal" : "Cloud"),
+          J.el("small", {}, (s.aktiv ? s.name : (s.modell || s.anbieter)) + " · lokaler Server " + zustand));
+        if (s.gpu) box.append(balken(100 * s.gpu.belegt_mb / s.gpu.gesamt_mb), J.el("small", {}, "Grafikkarte " + gb(s.gpu.belegt_mb) + " / " + gb(s.gpu.gesamt_mb) + (s.ram_mb ? " · RAM " + gb(s.ram_mb) : "")));
+        if (!s.eingerichtet) { box.appendChild(J.el("small", {}, "Pfad unter Einstellungen → KI-Schalter eintragen.")); return; }
+        const knopf = J.el("button", { class: "knopf klein" }, s.laeuft ? "Grafikkarte freigeben → " + (s.cloud.modell || s.cloud.anbieter) : "Lokal laden (" + s.name + ")");
+        knopf.addEventListener("click", async () => {
+          knopf.disabled = true; knopf.textContent = s.laeuft ? "gebe frei …" : "starte …";
+          const r = await J.api(s.laeuft ? "/api/plugin/lokalki/freigeben" : "/api/plugin/lokalki/laden", {});
+          J.toast(r.ok ? (s.laeuft ? "Grafikkarte frei, Jarvis nutzt jetzt die Cloud." : "Lokale KI startet …") : (r.fehler || "Fehler"), !r.ok);
+          setTimeout(() => location.reload(), s.laeuft ? 800 : 6000);
+        });
+        box.appendChild(knopf);
+      };
+      laden(); setInterval(laden, 15000);
     },
     async gedaechtnis(box) {
       const laden = async () => {
@@ -82,7 +122,7 @@
       window.addEventListener("jarvis-vorlesen-ende", laden);
     },
   };
-  const TITEL = { uhr: "Zeit", wetter: "Wetter", system: "System", kosten: "Kosten", gedaechtnis: "Gedächtnis" };
+  const TITEL = { uhr: "Zeit", wetter: "Wetter", system: "System", kosten: "Kosten", ki: "KI-Schalter", gedaechtnis: "Gedächtnis" };
 
   document.addEventListener("DOMContentLoaded", async () => {
     const ws = await J.api("/api/einstellungen");

@@ -30,6 +30,13 @@ body.zentrale { overflow: hidden; }
 .kachel .balken i { display: block; height: 100%; background: var(--akzent); box-shadow: 0 0 8px var(--akzent); transition: width calc(.6s * var(--tempo)); }
 .kachel ul { margin: 0; padding-left: 16px; font-size: 13px; }
 .kachel small { color: var(--leise); }
+.kachel .kosten-zahlen { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; }
+.kachel .kosten-zahlen div { display: flex; flex-direction: column; }
+.kachel .kosten-zahlen b { font-size: 14px; font-weight: 600; }
+.kachel .kosten-verlauf { display: flex; align-items: flex-end; gap: 3px; height: 34px; margin: 6px 0 2px; }
+.kachel .kosten-verlauf i { flex: 1; background: var(--akzent-mittel); border-radius: 2px 2px 0 0; }
+.kachel .kosten-verlauf i:last-child { background: var(--akzent); }
+.kachel .knopf.klein { margin-top: 8px; padding: 6px 12px; font-size: 12px; width: 100%; justify-content: center; }
 
 .buehne { left: 362px; right: 452px; bottom: 40px; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
 .live { min-height: 24px; font-size: 18px; color: var(--akzent-glanz); text-align: center; }

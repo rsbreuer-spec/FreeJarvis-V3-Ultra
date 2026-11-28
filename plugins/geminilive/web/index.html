@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- Gemini Live plugin for Project FreeJarvis (© Max Kröner, PolyForm Noncommercial 1.0.0) -->
+<html lang="de" data-schema="dunkel">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project FreeJarvis · Gemini Live</title>
+<link rel="stylesheet" href="/kern/design.css">
+<link rel="stylesheet" href="/plugins/geminilive/web/live.css">
+<script src="/kern/jarvis.js" defer></script>
+<script src="/plugins/geminilive/web/leinwand.js" defer></script>
+<script src="/plugins/geminilive/web/live.js" defer></script>
+</head>
+<body>
+<div class="live">
+  <header class="kopf">
+    <a href="/" class="zurueck">‹ Zentrale</a>
+    <strong>Gemini Live</strong>
+    <span id="status" class="status">aus</span>
+    <span id="kosten" class="leise"></span>
+  </header>
+
+  <section class="buehne">
+    <canvas id="orb" aria-hidden="true"></canvas>
+    <div class="knoepfe">
+      <button id="anruf" class="knopf gross">Gespräch starten</button>
+      <button id="bildschirm" class="knopf" disabled>Bildschirm teilen</button>
+      <button id="stumm" class="knopf" disabled>Mikro stumm</button>
+    </div>
+    <p id="hinweis" class="leise hinweis">Tipp: Mit Kopfhörer klappt das Unterbrechen am besten.</p>
+    <div id="freigaben"></div>
+    <div id="verlauf" class="verlauf" aria-live="polite"></div>
+  </section>
+
+  <aside class="leinwand" id="leinwand">
+    <div class="leer leise">Leinwand: Hier erscheinen Pläne, Tabellen und Grafiken, sobald Jarvis etwas zeigt.</div>
+  </aside>
+</div>
+<video id="bild" muted playsinline hidden></video>
+</body>
+</html>

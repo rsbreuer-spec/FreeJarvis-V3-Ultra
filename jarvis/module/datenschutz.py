@@ -11,7 +11,7 @@ TITEL = "Datenschutz"
 OPTIONEN = []
 
 ANBIETER_NAME = {"ollama": "Ollama", "claude": "Anthropic (Claude)", "openai": "OpenAI (ChatGPT) bzw. deinen Dienst",
-                 "gemini": "Google (Gemini)"}
+                 "gemini": "Google (Gemini)", "openrouter": "OpenRouter (und den dort gewählten Modellanbieter)"}
 
 
 def uebersicht(app, s):

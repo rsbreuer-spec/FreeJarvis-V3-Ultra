@@ -60,6 +60,7 @@ class Kosten(object):
         d = dateien.json_lesen(self.pfad, {})
         d = d if isinstance(d, dict) else {}
         self.tage = d.get("tage") if isinstance(d.get("tage"), dict) else {}
+        self.stunden = d.get("stunden") if isinstance(d.get("stunden"), dict) else {}   # "YYYY-MM-DDTHH" -> usd (cloud)
         self.ab = str(d.get("ab") or "")
         try:
             self.seitdem = float(d.get("seitdem") or 0)
@@ -70,7 +71,15 @@ class Kosten(object):
     def _speichern(self):
         for tag in sorted(self.tage)[:-400]:
             del self.tage[tag]
-        dateien.json_schreiben(self.pfad, {"tage": self.tage, "ab": self.ab, "seitdem": self.seitdem})
+        for std in sorted(self.stunden)[:-24 * 35]:
+            del self.stunden[std]
+        dateien.json_schreiben(self.pfad, {"tage": self.tage, "stunden": self.stunden, "ab": self.ab,
+                                           "seitdem": self.seitdem})
+
+    def _stunde_buchen(self, usd, cloud):
+        if cloud and usd:
+            k = datetime.datetime.now().strftime("%Y-%m-%dT%H")
+            self.stunden[k] = round(self.stunden.get(k, 0.0) + usd, 6)
 
     # ------------------------------------------------------------------ Euro (Anzeige) und US-Dollar (intern)
     def kurs(self):
@@ -103,6 +112,9 @@ class Kosten(object):
             for teil, ein, aus in PREISE:
                 if teil in name:
                     return ein, aus
+        if anbieter == "openrouter":
+            from jarvis.ki import anbieter as anb
+            return anb.openrouter_preis(modell)
         return None
 
     def _monat_usd(self):
@@ -124,6 +136,7 @@ class Kosten(object):
             e["usd"] = round(e["usd"] + usd, 6)
             e["lokal"] = not cloud
             self.seitdem = round(self.seitdem + usd, 6)
+            self._stunde_buchen(usd, cloud)
             self._speichern()
         return usd
 
@@ -171,6 +184,7 @@ class Kosten(object):
             if cloud and not pr:
                 e["ohne_preis"] = True
             self.seitdem = round(self.seitdem + usd, 6)
+            self._stunde_buchen(usd, cloud)
             self._speichern()
         return usd
 
@@ -206,11 +220,24 @@ class Kosten(object):
                         if e.get("ohne_preis"):
                             ohne.add(name.split("|", 1)[-1])
             seitdem, ab = self.seitdem, self.ab
+            jetzt = datetime.datetime.now()
+            stunde_usd = self.stunden.get(jetzt.strftime("%Y-%m-%dT%H"), 0.0)
+            heute_stunden = [self.stunden.get("%sT%02d" % (heute, s), 0.0) for s in range(24)]
+
+            def tag_usd(t):
+                return sum(e.get("usd", 0) for e in self.tage.get(t, {}).values() if not e.get("lokal"))
+            d0 = datetime.date.today()
+            woche_usd = sum(tag_usd((d0 - datetime.timedelta(days=i)).isoformat()) for i in range(d0.weekday() + 1))
+            verlauf = [((d0 - datetime.timedelta(days=i)).isoformat(), tag_usd((d0 - datetime.timedelta(days=i)).isoformat()))
+                       for i in range(13, -1, -1)]
         limit = float(self.app.einstellungen.wert("kosten_limit") or 0)          # Euro
         gut = float(self.app.einstellungen.wert("kosten_guthaben") or 0)         # Euro
         for e in [h, m, lokal] + list(modelle.values()):
             e["eur"] = self.eur(e["usd"])
         return {"heute": h, "monat": m, "lokal": lokal, "limit": limit, "guthaben": gut, "ab": ab, "waehrung": "EUR",
+                "stunde": {"eur": self.eur(stunde_usd)}, "woche": {"eur": self.eur(woche_usd)},
+                "stunden_heute": [self.eur(v) for v in heute_stunden],
+                "verlauf": [{"tag": t, "eur": self.eur(v)} for t, v in verlauf],
                 "kurs": self.kurs(), "rest": round(gut - self.eur(seitdem), 4) if gut else None,
                 "seitdem": round(self.eur(seitdem), 4),
                 "modelle": sorted((dict(v, name=k) for k, v in modelle.items()), key=lambda x: -x["usd"])[:6],

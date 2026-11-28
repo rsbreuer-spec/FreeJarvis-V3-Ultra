@@ -323,7 +323,8 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden):
             "ollama": "Kein Ollama-Modell gefunden. Läuft Ollama und ist ein Modell installiert? (ollama pull llama3.2)",
             "claude": "Kein Claude-Modell verfügbar. Ist der Schlüssel in den Einstellungen eingetragen?",
             "openai": "Kein Modell verfügbar. Sind Basis-Adresse und Schlüssel eingetragen?",
-            "gemini": "Kein Gemini-Modell verfügbar. Ist der Gemini-Schlüssel eingetragen?"}[a])
+            "gemini": "Kein Gemini-Modell verfügbar. Ist der Gemini-Schlüssel eingetragen?",
+            "openrouter": "Kein OpenRouter-Modell verfügbar. Ist der OpenRouter-Schlüssel eingetragen?"}[a])
 
     # 6. Kostenlimit
     if cloud and kosten:

@@ -1,0 +1,6 @@
+# Personal data, keys and backups never go into the repo
+daten/
+sicherung/
+__pycache__/
+*.pyc
+.claude/settings.local.json

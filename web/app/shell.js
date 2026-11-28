@@ -26,7 +26,7 @@
     window.dispatchEvent(new CustomEvent("jarvis-akzent"));
   };
 
-  const ANBIETER = { ollama: "Ollama", openai: "ChatGPT", gemini: "Gemini", claude: "Claude" };
+  const ANBIETER = { ollama: "Ollama", openai: "ChatGPT", gemini: "Gemini", openrouter: "OpenRouter", claude: "Claude" };
   async function modelleLaden() {
     const sel = $("modellwahl");
     if (!sel) return;

@@ -47,6 +47,18 @@ SCHUTZ_KOPF = (
                            "payment=(), usb=(), serial=(), bluetooth=(), hid=()"),
 )
 
+# Plugins may allow extra connect-src targets for their own pages only: {"/plugins/<id>/": ("wss://…",)}.
+# Registered in the plugin's einrichten(), so it only applies while the plugin is active.
+CONNECT_ERLAUBT = {}
+
+
+def schutz_kopf(pfad):
+    for praefix, ziele in CONNECT_ERLAUBT.items():
+        if pfad.startswith(praefix) and ".." not in pfad and "%" not in pfad:
+            csp = CSP.replace("connect-src 'self'", "connect-src 'self' " + " ".join(ziele))
+            return tuple((k, csp if k == "Content-Security-Policy" else v) for k, v in SCHUTZ_KOPF)
+    return SCHUTZ_KOPF
+
 
 class Abgewiesen(Exception):
     def __init__(self, code, grund):

@@ -1,0 +1,8 @@
+{
+  "id": "lokalki",
+  "name": "KI-Schalter (lokal/Cloud)",
+  "version": "0.1.0",
+  "autor": "rsbreuer-spec",
+  "beschreibung": "Startet und stoppt den lokalen llama.cpp-Server (z. B. Bonsai) und wechselt mit einem Klick zwischen lokaler KI und einem Cloud-Modell, damit Grafikkarte und Arbeitsspeicher frei werden.",
+  "mindest_version": "3.0.0"
+}

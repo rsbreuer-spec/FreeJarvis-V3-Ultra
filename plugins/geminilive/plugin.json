@@ -1,0 +1,9 @@
+{
+  "id": "geminilive",
+  "name": "Gemini Live",
+  "version": "0.1.0",
+  "autor": "rsbreuer-spec",
+  "beschreibung": "Sprechen in Echtzeit mit Gemini Live: unterbrechen mitten im Satz, Jarvis-Werkzeuge, Leinwand für Pläne und Grafiken, Bildschirm teilen.",
+  "mindest_version": "3.0.0",
+  "seite": "index.html"
+}

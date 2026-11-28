@@ -24,7 +24,7 @@ KERN = [
     Option("farbschema", "wahl", "dunkel", "aussehen", "Farbschema", "Automatisch folgt der Einstellung deines Systems.",
            wahl=["dunkel", "hell", "auto"], namen={"dunkel": "dunkel", "hell": "hell", "auto": "automatisch"}),
     Option("widgets", "liste", ["uhr", "wetter", "system", "kosten", "gedaechtnis"], "aussehen", "Widgets",
-           "Welche Kacheln auf der Hauptoberfläche stehen: uhr, wetter, system, kosten, gedaechtnis.", max_eintraege=10,
+           "Welche Kacheln auf der Hauptoberfläche stehen: uhr, wetter, system, kosten, ki (Plugin KI-Schalter), gedaechtnis.", max_eintraege=10,
            max_laenge=20),
     Option("bewegung", "wahl", "voll", "aussehen", "Bewegung", "„Wenig“ schaltet Partikel und Wackeln ab.",
            wahl=["voll", "wenig"], namen={"voll": "voll", "wenig": "wenig (schont Akku und Grafikkarte)"}),

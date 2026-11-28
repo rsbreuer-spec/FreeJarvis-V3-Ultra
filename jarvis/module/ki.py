@@ -30,6 +30,12 @@ OPTIONEN = [
            geheim=True, max_laenge=300),
     Option("gemini_key", "text", "", G, "Gemini: Schlüssel", "Von aistudio.google.com. Bleibt auf diesem PC.",
            geheim=True, max_laenge=300),
+    Option("openrouter_key", "text", "", G, "OpenRouter: Schlüssel",
+           "Von openrouter.ai/keys. Ein Schlüssel für hunderte Modelle, Abrechnung über dein OpenRouter-Guthaben. "
+           "Bleibt auf diesem PC.", geheim=True, max_laenge=300),
+    Option("openrouter_favoriten", "text", "", G, "OpenRouter: Favoriten",
+           "Nur diese Modelle in der Auswahl zeigen, eines pro Zeile, z. B. google/gemini-2.5-flash. Leer = alle.",
+           max_laenge=3000),
     Option("antwortlaenge", "wahl", "kurz", G, "Antwortlänge", wahl=["kurz", "normal", "ausfuehrlich"], namen={"kurz": "kurz", "normal": "normal", "ausfuehrlich": "ausführlich"}),
     Option("sparmodus", "bool", True, G, "Sparmodus", "Kürzerer Verlauf, knappes Gedächtnis: weniger Token."),
     Option("prompt_cache", "bool", True, G, "Zwischenspeicher (Claude)",

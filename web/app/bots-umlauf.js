@@ -80,7 +80,7 @@
   }
 
   // ------------------------------------------------------------------ Info-Karte
-  const ANB = { "": "wie Jarvis", ollama: "Ollama (lokal)", openai: "ChatGPT", gemini: "Gemini", claude: "Claude" };
+  const ANB = { "": "wie Jarvis", ollama: "Ollama (lokal)", openai: "ChatGPT", gemini: "Gemini", openrouter: "OpenRouter", claude: "Claude" };
   const ART = { text: "Text", bild: "Bild", sprache: "Sprache", sehen: "Sehen", suche: "Suche", code: "Code" };
   function karteZeigen(b, fest) {
     const c = b.cfg, st = B.stat[c.id] || {};

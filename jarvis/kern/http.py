@@ -173,7 +173,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------------ Antworten
     def _schutz(self):
-        for k, v in sicherheit.SCHUTZ_KOPF:
+        for k, v in sicherheit.schutz_kopf(self.path.split("?", 1)[0]):
             self.send_header(k, v)
 
     def json_senden(self, code, obj, extra=()):

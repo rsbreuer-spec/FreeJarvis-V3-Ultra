@@ -139,8 +139,8 @@ class Sehen(object):
                 text = " ".join(b.get("text", "") for b in j.get("content") or [] if b.get("type") == "text")
                 u = j.get("usage") or {}
                 z = {"ein": u.get("input_tokens") or 0, "aus": u.get("output_tokens") or 0}
-            elif a in ("openai", "gemini"):
-                so = anbieter.als_openai(s) if a == "gemini" else s
+            elif a in anbieter.OPENAI_ARTIG:
+                so = anbieter.als_openai(s, a)
                 basis, key = (so.get("openai_url") or "").rstrip("/"), so.get("openai_key") or ""
                 body = {"model": modell, "messages": [{"role": "user", "content": [
                     {"type": "text", "text": frage},

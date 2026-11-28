@@ -57,7 +57,7 @@ FELDER = [
     Option("art", "wahl", "text", titel="Art", wahl=list(ARTEN), namen=ARTEN),
     Option("rolle", "text", "", titel="Kurzbeschreibung", max_laenge=140),
     Option("auftrag", "text", "", titel="Auftrag", max_laenge=4000),
-    Option("anbieter", "wahl", "", titel="KI des Bots", wahl=["", "ollama", "openai", "gemini", "claude"],
+    Option("anbieter", "wahl", "", titel="KI des Bots", wahl=["", "ollama", "openai", "gemini", "openrouter", "claude"],
            namen=dict(anbieter.NAMEN, **{"": "wie Jarvis"})),
     Option("modell", "text", "", titel="Modell", max_laenge=120),
     Option("api_url", "url", "", titel="Eigene Adresse"),
@@ -204,7 +204,7 @@ class Team(object):
             b[a + "_url"] = bot["api_url"]
         if a == "claude" and bot.get("api_url"):
             pass                            # Claude hat eine feste Adresse, eine eigene wird ignoriert
-        if bot.get("api_key") and a in ("claude", "openai", "gemini"):
+        if bot.get("api_key") and a in ("claude", "openai", "gemini", "openrouter"):
             b[a + "_key"] = bot["api_key"]
         b["_maxtok"] = 4000 if bot.get("art") == "code" else 2500
         return b

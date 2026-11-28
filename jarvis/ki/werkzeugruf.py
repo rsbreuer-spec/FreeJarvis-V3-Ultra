@@ -78,8 +78,8 @@ def anfrage(s, a, modell, verlauf, werkzeuge_schema, maxtok=3000):
             aufrufe = [{"id": b.get("id"), "name": str(b.get("name") or ""), "args": b.get("input") if isinstance(b.get("input"), dict) else {}}
                        for b in inhalt if isinstance(b, dict) and b.get("type") == "tool_use"]
             verlauf["msgs"].append({"role": "assistant", "content": inhalt})
-        elif a in ("openai", "gemini"):
-            so = anb.als_openai(s) if a == "gemini" else s
+        elif a in anb.OPENAI_ARTIG:
+            so = anb.als_openai(s, a)
             basis, key = (so.get("openai_url") or "").rstrip("/"), so.get("openai_key") or ""
             body = {"model": modell, "messages": verlauf["msgs"],
                     "tools": [{"type": "function", "function": {"name": t["name"], "description": t["beschreibung"],
@@ -132,7 +132,7 @@ def anfrage(s, a, modell, verlauf, werkzeuge_schema, maxtok=3000):
                 nachricht["tool_calls"] = m["tool_calls"]
             verlauf["msgs"].append(nachricht)
     except urllib.error.HTTPError as e:
-        _fehler(e, {"claude": "Claude", "openai": "API", "gemini": "Gemini"}.get(a, "Ollama"))
+        _fehler(e, {"claude": "Claude", "openai": "API", "gemini": "Gemini", "openrouter": "OpenRouter"}.get(a, "Ollama"))
     except netz.NetzFehler as e:
         raise anb.KIFehler(str(e))
     except (urllib.error.URLError, OSError, ValueError) as e:
@@ -145,7 +145,7 @@ def ergebnisse(a, verlauf, antwort, texte):
     if a == "claude":
         verlauf["msgs"].append({"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": c["id"], "content": t} for c, t in zip(antwort.aufrufe, texte)]})
-    elif a in ("openai", "gemini"):
+    elif a in anb.OPENAI_ARTIG:
         for c, t in zip(antwort.aufrufe, texte):
             verlauf["msgs"].append({"role": "tool", "tool_call_id": c["id"], "content": t})
     else:

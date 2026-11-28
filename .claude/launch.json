@@ -1,0 +1,24 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "freejarvis",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "jarvis", "--kein-browser", "--port", "5050"],
+      "port": 5050
+    },
+    {
+      "name": "bonsai",
+      "runtimeExecutable": "E:\\KI-Modelle\\bonsai\\runtime\\llama-server.exe",
+      "runtimeArgs": [
+        "-m", "E:\\KI-Modelle\\bonsai\\Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
+        "--alias", "bonsai-2.5-27b",
+        "--host", "127.0.0.1", "--port", "8080",
+        "-ngl", "99", "-fa", "on", "-c", "32768", "-np", "1",
+        "-ctk", "q8_0", "-ctv", "q8_0", "--jinja", "-lm", "none", "--sleep-idle-seconds", "600",
+        "--spec-type", "draft-mtp", "--spec-draft-n-min", "0", "--spec-draft-n-max", "3", "--spec-draft-p-min", "0"
+      ],
+      "port": 8080
+    }
+  ]
+}

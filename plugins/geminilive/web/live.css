@@ -1,0 +1,43 @@
+/* Gemini Live plugin for Project FreeJarvis */
+body { margin: 0; background: var(--grund); color: var(--text); font-family: var(--schrift); }
+.live { display: grid; grid-template-columns: minmax(340px, 1fr) minmax(360px, 1.1fr); grid-template-rows: auto 1fr;
+  height: 100vh; gap: 14px; padding: 14px; box-sizing: border-box; }
+.kopf { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; padding: 10px 16px;
+  background: var(--flaeche); border: 1px solid var(--rand); border-radius: var(--radius); }
+.zurueck { color: var(--leise); text-decoration: none; }
+.status { padding: 2px 10px; border-radius: 99px; background: var(--flaeche-2); font-size: .85em; }
+.status.an { background: var(--akzent-weich); color: var(--akzent-glanz); }
+.status.fehler { background: color-mix(in srgb, var(--gefahr) 25%, transparent); color: var(--gefahr); }
+#kosten { margin-left: auto; font-size: .85em; }
+.buehne { display: flex; flex-direction: column; align-items: center; gap: 12px; min-height: 0; }
+#orb { width: 280px; height: 280px; }
+.knoepfe { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.knopf { background: var(--flaeche-2); color: var(--text); border: 1px solid var(--rand-stark); border-radius: 99px;
+  padding: 9px 18px; font: inherit; cursor: pointer; }
+.knopf:disabled { opacity: .4; cursor: default; }
+.knopf.gross { background: var(--akzent-mittel); border-color: var(--akzent); font-weight: 600; }
+.knopf.aktiv { background: var(--akzent-weich); border-color: var(--akzent); }
+.hinweis { margin: 0; font-size: .85em; }
+.verlauf { flex: 1; width: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.zeile { max-width: 85%; padding: 8px 12px; border-radius: 12px; background: var(--flaeche); line-height: 1.4; }
+.zeile.nutzer { align-self: flex-end; background: var(--akzent-weich); }
+.zeile.werkzeug { align-self: center; font-size: .82em; color: var(--leise); background: none; }
+.freigabe { width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid var(--warn); border-radius: 12px;
+  background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.freigabe pre { white-space: pre-wrap; font-family: var(--mono); font-size: .8em; max-height: 160px; overflow: auto; }
+.freigabe .knopf { margin-right: 8px; }
+.leinwand { background: var(--flaeche); border: 1px solid var(--rand); border-radius: var(--radius); padding: 22px;
+  overflow: auto; min-height: 0; }
+.leinwand .leer { margin-top: 30%; text-align: center; }
+.leinwand h2 { margin: 0 0 14px; }
+.leinwand h3 { margin: 18px 0 6px; }
+.leinwand table { border-collapse: collapse; width: 100%; }
+.leinwand th, .leinwand td { border-bottom: 1px solid var(--rand); padding: 7px 10px; text-align: left; }
+.leinwand th { color: var(--akzent-glanz); }
+.leinwand ol.plan { counter-reset: s; list-style: none; padding: 0; }
+.leinwand ol.plan li { counter-increment: s; position: relative; padding: 10px 12px 10px 48px; margin-bottom: 8px;
+  background: var(--flaeche-2); border-radius: 10px; }
+.leinwand ol.plan li::before { content: counter(s); position: absolute; left: 12px; top: 8px; width: 26px; height: 26px;
+  border-radius: 50%; background: var(--akzent-mittel); text-align: center; line-height: 26px; font-weight: 600; }
+.leinwand canvas { width: 100%; height: 340px; }
+@media (max-width: 860px) { .live { grid-template-columns: 1fr; grid-template-rows: auto auto auto; height: auto; } }

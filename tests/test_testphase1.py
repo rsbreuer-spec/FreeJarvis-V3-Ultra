@@ -64,7 +64,7 @@ class Testphase1(ChatBasis):
 
     def test_anbieter_klar_benannt(self):
         o = self.app.einstellungen.optionen["anbieter"].beschreibung()
-        self.assertEqual(o["wahl"], ["ollama", "claude", "openai", "gemini"])
+        self.assertEqual(o["wahl"], ["ollama", "claude", "openai", "gemini", "openrouter"])
         self.assertEqual(o["namen"]["openai"].split()[0], "ChatGPT")
         self.assertEqual(o["namen"]["gemini"], "Gemini (Google)")
 
