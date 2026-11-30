@@ -3,7 +3,8 @@
 
 - Timer und Erinnerungen („Erinnere mich in 10 Minuten an den Tee“)
 - Webseiten öffnen („Öffne YouTube“, „Öffne heise.de“)
-- Wetter, Systemwerte, Weck-Briefing („Guten Morgen“, „Lagebericht“)
+- Wetter (auch „Wetter in München“, „Regnet es am Samstag?“, „Stell den Wetter-Ort auf Ulm“), Systemwerte,
+  Weck-Briefing („Guten Morgen“, „Lagebericht“)
 - eigene Routinen: Satz -> Aktion (Webseite, Timer, Briefing, fester Text)
 
 Ausgeführt wird im Browser (Timer läuft dort, Webseite öffnet sich dort). Der Server liefert Aktionen und echte Daten.
@@ -67,6 +68,38 @@ HOEFLICH_RE = re.compile(r"^\s*(?:bitte\s+)?(?:kannst|könntest|koenntest|würde
 
 
 PERSONA_RE = re.compile(r"^\s*(?:persönlichkeit|persoenlichkeit|persona|profil)\s*:\s*(.+)$", re.I)
+
+# "Switch the model" sentences, matched against the whole sentence. True: clearly a switch, so an unknown name gets an
+# answer; False ("nimm …"): everyday wording, only acted on when the name is a favourite.
+_ZWISCHEN = r" (?:(?:mal|bitte|jetzt|wieder) )*"
+_WECHSEL = r"(?:wechsel|wechsle|wechsele)"
+WECHSEL_RES = tuple((re.compile(r"^(?:%s)$" % muster), stark) for muster, stark in (
+    (r"(?:schalt|schalte|" + _WECHSEL[3:] + _ZWISCHEN + r"um (?:auf|zu) (.+)", True),
+    (r"(?:schalt|schalte)" + _ZWISCHEN + r"(?:auf|zu) (.+?) um", True),
+    (_WECHSEL + _ZWISCHEN + r"(?:auf|zu) (.+)", True),
+    (r"(?:auf|zu) (.+?) (?:umschalten|wechseln)", True),
+    (r"(?:schalt|schalte)" + _ZWISCHEN + r"auf (.+)", False),
+    (r"(?:nimm|nutze|nutz|benutze|benutz)" + _ZWISCHEN + r"(.+)", False),
+    (r"(lokal|cloud)", True),
+))
+
+
+def wechsel_erkennen(text, name="Jarvis"):
+    """(target, clear wording) if the sentence asks for another model, otherwise None."""
+    u = " ".join((text or "").lower().split()).strip(" .!?")
+    anrede = "|".join(re.escape(n) for n in {"jarvis", (name or "jarvis").lower()})
+    u = re.sub(r"^(?:(?:hey|hallo|ok|okay)[ ,]+)?(?:(?:%s)\b[ ,:!.]*)?" % anrede, "", u)
+    u = re.sub(r"^(?:bitte |jetzt )*(?:(?:kannst|könntest|koenntest|würdest|wuerdest|magst) du )?(?:bitte |mal |jetzt )*",
+               "", u)
+    u = re.sub(r"(?:[ ,]+bitte)+$", "", u)
+    if VERNEINT_RE.search(u):
+        return None
+    for muster, stark in WECHSEL_RES:
+        m = muster.match(u)
+        if m:
+            ziel = m.group(1).strip(" ,")
+            return ziel, stark or bool(re.match(r"(?:das |die )?(?:modell|ki) ", ziel))
+    return None
 
 
 def _norm(t):
@@ -199,6 +232,22 @@ class Befehle(object):
                 e.direkt = "Das Profil kenne ich nicht. Vorhanden: %s." % (", ".join(p["name"] for p in profile) or "keine")
             e.hinzu({"typ": "persona", "aktiv": self.app.einstellungen.wert("persona_aktiv")})
             return e
+        wetter = self.app.dienste.get("wetter")
+        if wetter:
+            from jarvis.module.wetter import ort_befehl
+            neuer_ort = ort_befehl(text)
+            if neuer_ort:
+                e.direkt = wetter.ort_setzen(neuer_ort)
+                e.hinzu({"typ": "wetter_ort", "ort": self.app.einstellungen.wert("ort")})
+                return e
+        wahl = self.app.dienste.get("modellwahl")
+        wm = wahl and wechsel_erkennen(text, s.get("name"))
+        if wm:
+            antwort = wahl.sprachbefehl(*wm)
+            if antwort is not None:
+                e.direkt = antwort
+                e.hinzu({"typ": "modell_gewechselt"})        # the Zentrale updates its model list
+                return e
         briefing = bool(BRIEF_RE.search(u))
         for r in s.get("routinen") or []:
             satz = _norm(r.get("satz"))
@@ -248,7 +297,6 @@ class Befehle(object):
             e.fremd = any(a.get("typ") in ("nachrichten", "videos") for a in e.aktionen)
             return e
 
-        wetter = self.app.dienste.get("wetter")
         if briefing:
             sw = systemwerte.messen(self.app.daten)
             ww = wetter.jetzt() if wetter else {"fehler": "Wetter-Modul aus", "ort": ""}
@@ -262,9 +310,15 @@ class Befehle(object):
                     "Höchstens sechs Sätze.")
         else:
             if WETTER_RE.search(u) and wetter and not w:
-                from jarvis.module.wetter import kurzsatz, satz as wetter_satz
-                ww = wetter.jetzt()
-                e.hinzu({"typ": "wetter", "wetter": ww}, wetter_satz(ww), kurzsatz(ww))
+                from jarvis.module.wetter import kurzsatz, ort_aus_satz, satz as wetter_satz, tag_aus_satz
+                ort, sicher = ort_aus_satz(text)
+                tag = tag_aus_satz(u)
+                ww = wetter.jetzt(ort, tag)
+                if ort and not sicher and ww.get("unbekannt"):     # "für Gartenarbeit" is no place
+                    ww = wetter.jetzt(None, tag)
+                # the browser's weather note shows a current temperature, which a forecast does not have
+                typ = "wetter_vorschau" if ww.get("tag") else "wetter"
+                e.hinzu({"typ": typ, "wetter": ww}, wetter_satz(ww), kurzsatz(ww))
             if SYS_RE.search(u):
                 sw = systemwerte.messen(self.app.daten)
                 e.hinzu({"typ": "system", "system": sw}, systemwerte.satz(sw), None)

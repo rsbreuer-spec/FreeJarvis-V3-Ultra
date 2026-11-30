@@ -1,8 +1,10 @@
 # Project FreeJarvis · © Max Kröner · Lizenz: PolyForm Noncommercial 1.0.0 (siehe LICENSE)
-"""Modul wetter: aktuelles Wetter und Tagesvorschau über Open-Meteo (ohne Schlüssel).
+"""Modul wetter: aktuelles Wetter und Vorhersage (bis 7 Tage) für jeden Ort über Open-Meteo (ohne Schlüssel).
 
 Gesendet wird nur der Ortsname (zur Ortssuche) bzw. die Koordinaten. Bei „Strikt lokal“ wird nichts abgerufen.
 """
+import datetime
+import re
 import threading
 import time
 import urllib.parse
@@ -30,6 +32,120 @@ WMO = {0: ("klar", "sonne"), 1: ("überwiegend klar", "sonne"), 2: ("teils bewö
        96: ("Gewitter mit Hagel", "gewitter"), 99: ("Gewitter mit Hagel", "gewitter")}
 
 
+# ------------------------------------------------------------------ what a German sentence asks for
+WOCHENTAGE = ("montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag")
+_TAG_RE = re.compile(r"\b((?:nächste[nmr]?|kommende[nmr]?)\s+)?(%s|sonnabend)(?:s|früh|morgen|vormittag|mittag|"
+                     r"nachmittag|abend|nacht)?\b" % "|".join(WOCHENTAGE))
+_WORT_RE = re.compile(r"[\w'’\-]+(?:\.(?=\w)[\w\-]+)*\.?|[,;:?!()]")
+_VERBINDER = {"an", "am", "im", "ob", "vor", "der", "dem", "in"}      # "an der Enz", "am Main", "Weil der Stadt"
+_ARTIKEL = {"der", "die", "das", "den", "dem", "des", "ein", "eine", "einem", "einer", "einen"}
+_ENDE = set(WOCHENTAGE) | _ARTIKEL | set(
+    "heute morgen übermorgen sonnabend wochenende woche gerade jetzt aktuell momentan derzeit zur aus denn so bitte "
+    "eigentlich mal früh abend vormittag nachmittag mittag nacht uhr wird werden ist sein sieht regnen regnet "
+    "schneien schneit scheint geben gibt und oder aber ob wie was wann nächste nächsten nächstes kommende kommenden "
+    "für in bei zu warm kalt sonnig grad aussehen noch auch dann".split())
+_KEIN_ORT = set(
+    "mein meine meinem meiner meinen dein deine deinem deiner unser unsere unserem unserer euer eurem ihr ihrem "
+    "ihrer sein seinem seiner dieser diesem diese welcher welchem welche etwa ca circa ungefähr mich mir dich dir "
+    "uns euch ihn ihm sie ordnung draußen draussen drinnen zukunft prozent celsius fahrenheit wenigen paar einigen "
+    "zwei drei vier fünf sechs sieben acht neun zehn nähe region gegend".split())
+_WETTERWORT = {"regen", "schnee", "sonne", "wind", "sturm", "nebel", "gewitter", "hitze", "kälte", "frost", "wetter"}
+
+
+def ort_aus_satz(text):
+    """(place named in the sentence, True if it followed "in") or ("", False). "Wetter in Frankfurt am Main"."""
+    worte = _WORT_RE.findall(text or "")
+    klein = [w.lower().rstrip(".") for w in worte]
+    for i, vor in enumerate(klein):
+        if vor not in ("in", "bei", "für", "fuer"):
+            continue
+        j, ort = i + 1, []
+        if j >= len(worte) or klein[j] in _KEIN_ORT or (vor != "in" and klein[j] in _WETTERWORT):
+            continue
+        if klein[j:j + 2] == ["den", "haag"]:
+            return "Den Haag", vor == "in"
+        while j < len(worte) and len(ort) < 6 and worte[j][0] not in ",;:?!()":
+            if ort and klein[j] in _VERBINDER:
+                k = j
+                while k < len(worte) and klein[k] in _VERBINDER:
+                    k += 1
+                if k < len(worte) and worte[k][0].isalpha() and klein[k] not in _ENDE | _KEIN_ORT:
+                    ort += worte[j:k + 1]
+                    j = k + 1
+                    continue
+                break
+            if klein[j] in _ENDE or (klein[j].isdigit() and (ort or len(klein[j]) != 5)):
+                break
+            ort.append(worte[j])
+            j += 1
+        name = " ".join(ort).strip(" .-")
+        if name and not name.isdigit():
+            return name[:80], vor == "in"
+    return "", False
+
+
+def tag_aus_satz(text):
+    """The day a sentence asks about, as text for tag_versatz(); "" = now."""
+    u = (text or "").lower()
+    m = _TAG_RE.search(u)
+    if m:
+        return (m.group(1) or "") + m.group(2)
+    if "übermorgen" in u:
+        return "übermorgen"
+    u = re.sub(r"\b(?:heute|guten|am|jeden)\s+morgen\b", " ", u)
+    return "morgen" if re.search(r"\bmorgen\b", u) else ""
+
+
+def tag_versatz(tag, heute=None):
+    """(days from today, German words for that day). ValueError for anything else."""
+    t = " ".join(str(tag or "").lower().split()).strip(" .!?")
+    heute = heute or datetime.date.today()
+    if t in ("", "heute", "jetzt", "aktuell"):
+        return 0, ""
+    if t in ("morgen", "übermorgen", "uebermorgen"):
+        return (1, "morgen") if t == "morgen" else (2, "übermorgen")
+    m = _TAG_RE.search(t)
+    if m:
+        wd = WOCHENTAGE.index("samstag" if m.group(2) == "sonnabend" else m.group(2))
+        n = (wd - heute.weekday()) % 7
+        if not n and m.group(1):
+            n = 7
+        return n, "am " + WOCHENTAGE[wd].title() if n else ""
+    try:
+        n = (datetime.date.fromisoformat(t) - heute).days
+    except ValueError:
+        n = -1
+    if not 0 <= n <= 7:
+        raise ValueError("Vorhersage gibt es nur für heute, morgen und die nächsten 7 Tage")
+    return n, ("am " + WOCHENTAGE[(heute.weekday() + n) % 7].title()) if n else ""
+
+
+_ORT_SETZEN_RE = re.compile(
+    r"^\s*(?:(?:hey|hallo|ok|okay)[\s,]+)?(?:jarvis[\s,:!.]+)?(?:bitte\s+)?(?:(?:kannst|könntest|würdest)\s+du\s+)?"
+    r"(?:(?:bitte|mal|jetzt)\s+)*(?:(?:stell|stelle|setz|setze|änder|ändere|aendere|wechsel|wechsle|mach|mache)\s+)?"
+    r"(?:(?:bitte|mal|jetzt)\s+)*(?:(?:den|meinen|mein|der)\s+)?wetter[\s\-]?(?:stand)?ort\s+(?:(?:bitte|mal|jetzt)\s+)*"
+    r"(?:auf|zu|nach)\s+(.+)$", re.I)
+
+
+def ort_befehl(text):
+    """"Stell den Wetter-Ort auf Ulm" -> "Ulm", otherwise None."""
+    m = _ORT_SETZEN_RE.match((text or "").strip().rstrip(" .!?"))
+    if not m:
+        return None
+    ort = m.group(1)
+    while True:
+        kurz = re.sub(r"[\s,]+(?:um|ein|bitte|stellen|setzen|ändern|umstellen|wechseln|danke)$", "", ort, flags=re.I)
+        if kurz == ort:
+            break
+        ort = kurz
+    ort = ort.strip(" .,!?\"'„“")
+    return ort if ort and len(ort) <= 80 and not re.search(r"\bnicht\b", ort, re.I) else None
+
+
+class OrtUnbekannt(ValueError):
+    pass
+
+
 class Wetter(object):
     def __init__(self, app):
         self.app = app
@@ -52,13 +168,17 @@ class Wetter(object):
             j = netz.json_anfrage(GEO_URL + "?" + q, erlaubt=ERLAUBT, zeit=8, grenze=200_000)
             r = (j.get("results") or [None])[0]
             if not isinstance(r, dict):
-                raise ValueError("Ort '%s' nicht gefunden" % ort)
+                mit_plz = re.match(r"^\d{5}\s+(\D.*)$", ort)            # the search knows no "71665 Vaihingen"
+                if mit_plz:
+                    return self.ort_suchen(mit_plz.group(1))
+                raise OrtUnbekannt("Ort '%s' nicht gefunden" % ort)
             return float(r["latitude"]), float(r["longitude"]), str(r.get("name") or ort)[:80]
         return self._gemerkt("geo:" + ort.lower(), 86400, holen)
 
-    def jetzt(self):
+    def jetzt(self, ort=None, tag=None):
+        """Weather now (tag empty or "heute") or the forecast of one day, for the home place or any other one."""
         s = self.app.einstellungen.alle()
-        ort = (s.get("ort") or "Berlin").strip()
+        ort = (str(ort or "").strip() or (s.get("ort") or "Berlin").strip())[:80]
         if s.get("strikt_lokal"):
             return {"fehler": "Strikt lokal ist an, deshalb wird kein Wetter aus dem Internet geladen.", "ort": ort}
 
@@ -66,33 +186,75 @@ class Wetter(object):
             lat, lon, name = self.ort_suchen(ort)
             q = urllib.parse.urlencode({"latitude": lat, "longitude": lon,
                                         "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day",
-                                        "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
-                                        "timezone": "auto", "forecast_days": 1})
+                                        "daily": "weather_code,temperature_2m_max,temperature_2m_min,"
+                                                 "precipitation_probability_max,wind_speed_10m_max",
+                                        "timezone": "auto", "forecast_days": 8})
             j = netz.json_anfrage(WETTER_URL + "?" + q, erlaubt=ERLAUBT, zeit=8, grenze=200_000)
             c, d = j["current"], j.get("daily") or {}
             text, symbol = WMO.get(int(c["weather_code"]), ("wechselhaft", "wolkig"))
             if symbol == "sonne" and not c.get("is_day", 1):
                 symbol = "mond"
 
-            def erst(k):
-                v = (d.get(k) or [None])[0]
+            def wert(k, i):
+                reihe = d.get(k) or []
+                v = reihe[i] if i < len(reihe) else None
                 return None if v is None else round(float(v))
+            tage = []
+            for i, datum in enumerate(d.get("time") or []):
+                t_text, t_symbol = WMO.get(wert("weather_code", i), ("wechselhaft", "wolkig"))
+                tage.append({"datum": str(datum), "text": t_text, "symbol": t_symbol,
+                             "tmax": wert("temperature_2m_max", i), "tmin": wert("temperature_2m_min", i),
+                             "regen": wert("precipitation_probability_max", i), "wind": wert("wind_speed_10m_max", i)})
             return {"ort": name, "temp": round(float(c["temperature_2m"])), "gefuehlt": round(float(c["apparent_temperature"])),
                     "text": text, "symbol": symbol, "wind": round(float(c.get("wind_speed_10m") or 0)),
-                    "tmax": erst("temperature_2m_max"), "tmin": erst("temperature_2m_min"),
-                    "regen": erst("precipitation_probability_max"), "quelle": "Open-Meteo"}
+                    "tmax": wert("temperature_2m_max", 0), "tmin": wert("temperature_2m_min", 0),
+                    "regen": wert("precipitation_probability_max", 0), "quelle": "Open-Meteo", "tage": tage}
         try:
-            return self._gemerkt("wetter:" + ort.lower(), 600, holen)
+            versatz, wann = tag_versatz(tag)
+            alles = self._gemerkt("wetter:" + ort.lower(), 600, holen)
+            if not versatz:
+                return {k: v for k, v in alles.items() if k != "tage"}
+            if versatz >= len(alles["tage"]) or alles["tage"][versatz]["tmax"] is None:
+                raise ValueError("für %s liegt keine Vorhersage vor" % wann)
+            return dict(alles["tage"][versatz], ort=alles["ort"], tag=wann, quelle="Open-Meteo")
+        except OrtUnbekannt as e:
+            return {"fehler": str(e), "ort": ort, "unbekannt": True}
         except Exception as e:
             return {"fehler": (str(e)[:160] or type(e).__name__), "ort": ort}
+
+    def ort_setzen(self, ort):
+        """Changes the home place (setting "ort"). Returns the spoken answer."""
+        s = self.app.einstellungen.alle()
+        bisher = s.get("ort") or "Berlin"
+        name = ""
+        if not s.get("strikt_lokal"):
+            try:
+                name = self.ort_suchen(ort)[2]
+            except OrtUnbekannt:
+                return "Den Ort %s finde ich nicht. Der Wetter-Ort bleibt %s." % (ort, bisher)
+            except Exception:
+                return "Ich konnte %s gerade nicht prüfen. Der Wetter-Ort bleibt %s." % (ort, bisher)
+        # the user's own wording finds the same place again; a lower-case one gets the proper spelling
+        neu = (name or ort.title()) if ort == ort.lower() else ort
+        fehler, _ = self.app.einstellungen.aendern({"ort": neu})
+        if fehler:
+            return "Der Ort ließ sich nicht speichern. Der Wetter-Ort bleibt %s." % bisher
+        return "Der Wetter-Ort ist jetzt %s." % neu
 
 
 def satz(w):
     if w.get("fehler"):
         return "Wetter für %s: nicht abrufbar (%s). Sag ehrlich, dass das Wetter gerade nicht lädt." % (w.get("ort"), w["fehler"])
-    t = "Wetter in %s jetzt: %s Grad (gefühlt %s), %s, Wind %s km/h" % (w["ort"], w["temp"], w["gefuehlt"], w["text"], w["wind"])
-    if w.get("tmax") is not None:
-        t += ", heute %s bis %s Grad" % (w["tmin"], w["tmax"])
+    if w.get("tag"):
+        t = "Wettervorhersage für %s %s (%s): %s, %s bis %s Grad" % (w["ort"], w["tag"], w["datum"], w["text"], w["tmin"],
+                                                                   w["tmax"])
+        if w.get("wind") is not None:
+            t += ", Wind bis %s km/h" % w["wind"]
+    else:
+        t = "Wetter in %s jetzt: %s Grad (gefühlt %s), %s, Wind %s km/h" % (w["ort"], w["temp"], w["gefuehlt"], w["text"],
+                                                                           w["wind"])
+        if w.get("tmax") is not None:
+            t += ", heute %s bis %s Grad" % (w["tmin"], w["tmax"])
     if w.get("regen") is not None:
         t += ", Regenwahrscheinlichkeit bis %s Prozent" % w["regen"]
     return t + ". Quelle: Open-Meteo."
@@ -102,6 +264,11 @@ def kurzsatz(w):
     """Fertige Antwort ohne KI (Sparmodus)."""
     if w.get("fehler"):
         return "Das Wetter lädt gerade nicht: %s." % w["fehler"]
+    if w.get("tag"):
+        t = "In %s %s: %s, %s bis %s Grad." % (w["ort"], w["tag"], w["text"], w["tmin"], w["tmax"])
+        if w.get("regen") is not None:
+            t += " Regenwahrscheinlichkeit %s Prozent." % w["regen"]
+        return t
     t = "In %s sind es %s Grad, %s." % (w["ort"], w["temp"], w["text"])
     if w.get("tmax") is not None:
         t += " Heute %s bis %s Grad." % (w["tmin"], w["tmax"])

@@ -1,14 +1,21 @@
 # Project FreeJarvis · © Max Kröner · Lizenz: PolyForm Noncommercial 1.0.0 (siehe LICENSE)
-"""Echte Werte des Rechners: CPU, Arbeitsspeicher, Festplatte, Laufzeit. Ohne Zusatzpakete
+"""Echte Werte des Rechners: CPU, Arbeitsspeicher, Festplatte, Laufwerke, Laufzeiten. Ohne Zusatzpakete
 (Windows über ctypes, Linux über /proc, macOS soweit möglich)."""
+import collections
 import os
 import shutil
 import sys
 import threading
 import time
 
-_CPU = {"vorher": None, "zeit": 0.0, "wert": None}
+CPU_FENSTER = 10.0          # seconds the CPU value is averaged over
+LAUFWERK_ALTER = 10.0       # seconds the drive list is reused (the widget asks every few seconds)
+KNAPP_ANTEIL = 0.10         # a drive is low below 10 % free ...
+KNAPP_GB = 30               # ... or below 30 GB free
+_CPU = {"verlauf": collections.deque(), "wert": None}        # verlauf: (time, idle, total)
+_LAUFWERKE = {"zeit": None, "liste": []}
 _SPERRE = threading.Lock()
+_GESTARTET = time.monotonic()          # imported while Jarvis starts: the base of "Jarvis läuft seit"
 
 
 def _cpu_probe():
@@ -36,24 +43,67 @@ def _cpu_probe():
 
 
 def cpu_prozent():
+    """Average load over the last CPU_FENSTER seconds: the newest counters against the oldest ones still in the window.
+    Without an older reading (first call, long pause) a short sample is taken."""
     with _SPERRE:
-        jetzt = time.time()
-        if _CPU["vorher"] and jetzt - _CPU["zeit"] < 0.6 and _CPU["wert"] is not None:
-            return _CPU["wert"]
-        a = _CPU["vorher"] if (_CPU["vorher"] and jetzt - _CPU["zeit"] < 20) else None
-        if a is None:
+        verlauf = _CPU["verlauf"]
+        while verlauf and time.monotonic() - verlauf[0][0] > CPU_FENSTER:
+            verlauf.popleft()
+        if not verlauf:
             a = _cpu_probe()
             if a is None:
                 return None
+            verlauf.append((time.monotonic(),) + a)
             time.sleep(0.3)
         b = _cpu_probe()
         if b is None:
             return None
-        di, dt = b[0] - a[0], b[1] - a[1]
-        _CPU["vorher"], _CPU["zeit"] = b, time.time()
-        if dt > 0:
-            _CPU["wert"] = max(0.0, min(100.0, 100.0 * (1 - di / dt)))
+        jetzt = time.monotonic()
+        _, leer, gesamt = verlauf[0]
+        if b[1] > gesamt:
+            _CPU["wert"] = max(0.0, min(100.0, 100.0 * (1 - (b[0] - leer) / (b[1] - gesamt))))
+        if jetzt - verlauf[-1][0] >= 1:              # many callers at once must not flood the history
+            verlauf.append((jetzt,) + b)
         return _CPU["wert"]
+
+
+def _laufwerk_pfade():
+    """Roots of the local drives: fixed and removable on Windows (no network shares, no CD), "/" elsewhere."""
+    if os.name != "nt":
+        return ["/"]
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        maske = k.GetLogicalDrives()
+        pfade = ["%s:\\" % chr(65 + i) for i in range(26) if maske & (1 << i)]
+        return [p for p in pfade if k.GetDriveTypeW(p) in (2, 3)]          # DRIVE_REMOVABLE, DRIVE_FIXED
+    except Exception:
+        return []
+
+
+def laufwerke():
+    """[{name, frei, gesamt (GB), belegt (%), knapp}] for every local drive that answers."""
+    with _SPERRE:
+        if _LAUFWERKE["zeit"] is not None and time.monotonic() - _LAUFWERKE["zeit"] < LAUFWERK_ALTER:
+            return list(_LAUFWERKE["liste"])
+        liste = []
+        for pfad in _laufwerk_pfade():
+            try:
+                du = shutil.disk_usage(pfad)
+            except OSError:
+                continue                                    # e.g. a card reader without a card
+            if du.total <= 0:
+                continue
+            frei = du.free / 2 ** 30                        # same "GB" as the Windows Explorer
+            liste.append({"name": pfad.rstrip("\\") or pfad, "frei": round(frei), "gesamt": round(du.total / 2 ** 30),
+                          "belegt": round(100 * (du.total - du.free) / du.total),
+                          "knapp": frei < KNAPP_GB or du.free < KNAPP_ANTEIL * du.total})
+        _LAUFWERKE["zeit"], _LAUFWERKE["liste"] = time.monotonic(), liste
+        return list(liste)
+
+
+def jarvis_laufzeit_s():
+    return time.monotonic() - _GESTARTET
 
 
 def ram_gb():
@@ -121,8 +171,11 @@ def messen(pfad="."):
         w["platte_frei"] = round(du.free / 1e9)
     except OSError:
         w["platte"] = w["platte_frei"] = None
+    w["laufwerke"] = laufwerke()
     up = laufzeit_s()
-    w["laufzeit"] = None if up is None else dauer(up)
+    w["laufzeit"] = None if up is None else dauer(up)            # the operating system
+    w["jarvis_laufzeit"] = dauer(jarvis_laufzeit_s())
+    w["windows"] = os.name == "nt"
     warn = []
     if w["cpu"] is not None and w["cpu"] >= 85:
         warn.append("CPU %d Prozent" % w["cpu"])

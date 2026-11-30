@@ -21,13 +21,21 @@ import urllib.error
 import urllib.parse
 
 from jarvis.ki import anbieter
-from jarvis.kern import netz
+from jarvis.kern import netz, sprechtext
 from jarvis.kern.einstellungen import Option
 from jarvis.kern.http import JarvisFehler
 
 NAME = "stimme"
 TITEL = "Stimme"
 G = "stimme"
+# Local speech programs and models (Whisper, Piper). Used to prefill the paths if the files exist.
+STIMME_ORDNER = os.environ.get("JARVIS_STIMME_ORDNER", r"E:\KI-Modelle\stimme")
+
+
+def standard_pfad(*teile):
+    pfad = os.path.join(STIMME_ORDNER, *teile) if STIMME_ORDNER else ""
+    return pfad if pfad and os.path.isfile(pfad) else ""
+
 FUELL_STANDARD = """[start]
 Moment, ich schau mir das an.
 Alles klar, ich kümmere mich drum.
@@ -69,9 +77,9 @@ OPTIONEN = [
            "siehe Anleitung). ElevenLabs: Cloud-Stimme.", wahl=["browser", "piper", "elevenlabs", "aus"], namen={"browser": "Browser", "piper": "Piper (lokal)", "elevenlabs": "ElevenLabs (Cloud)", "aus": "aus"}),
     Option("satzweise", "bool", True, G, "Satzweise vorlesen",
            "Die Stimme beginnt nach dem ersten Satz, nicht erst nach der ganzen Antwort."),
-    Option("piper_pfad", "text", "", G, "Piper-Programm",
+    Option("piper_pfad", "text", standard_pfad("piper", "piper.exe"), G, "Piper-Programm",
            "Voller Pfad zu piper.exe (Windows) bzw. piper. Download: github.com/rhasspy/piper (Releases).", max_laenge=400),
-    Option("piper_stimme", "text", "", G, "Piper-Stimme",
+    Option("piper_stimme", "text", standard_pfad("piper", "de_DE-thorsten-high.onnx"), G, "Piper-Stimme",
            "Voller Pfad zur Stimmdatei *.onnx (daneben muss die gleichnamige *.onnx.json liegen), z. B. de_DE-thorsten-medium.onnx.",
            max_laenge=400),
     Option("mikro", "wahl", "aus", G, "Mikrofon",
@@ -164,21 +172,34 @@ class Stimme(object):
         except OSError:
             pass
 
+    def piper_grund(self, s):
+        """Why Piper cannot speak, or "" if it can."""
+        prog, modell = (s.get("piper_pfad") or "").strip(), (s.get("piper_stimme") or "").strip()
+        if os.path.basename(prog).lower() not in ("piper", "piper.exe") or not os.path.isfile(prog):
+            return "Piper: Programm nicht gefunden. In den Einstellungen den Pfad zu piper.exe eintragen."
+        if not modell.lower().endswith(".onnx") or not os.path.isfile(modell) or not os.path.isfile(modell + ".json"):
+            return "Piper: Stimme nicht gefunden (*.onnx mit *.onnx.json daneben)."
+        return ""
+
     def piper(self, s, text):
         """Lokale Stimme: startet das eingestellte Piper-Programm (keine Shell, feste Argumente, Zeitlimit).
         Gibt WAV-Daten zurück. Nur Programme mit dem Namen piper/piper.exe und Stimmen *.onnx."""
-        prog, modell = (s.get("piper_pfad") or "").strip(), (s.get("piper_stimme") or "").strip()
-        if os.path.basename(prog).lower() not in ("piper", "piper.exe") or not os.path.isfile(prog):
-            raise JarvisFehler(409, "Piper: Programm nicht gefunden. In den Einstellungen den Pfad zu piper.exe eintragen.")
-        if not modell.lower().endswith(".onnx") or not os.path.isfile(modell) or not os.path.isfile(modell + ".json"):
-            raise JarvisFehler(409, "Piper: Stimme nicht gefunden (*.onnx mit *.onnx.json daneben).")
+        grund = self.piper_grund(s)
+        if grund:
+            raise JarvisFehler(409, grund)
+        prog, modell = s["piper_pfad"].strip(), s["piper_stimme"].strip()
+        text = text.strip()[:MAX_TEXT]
+        if (s.get("sprache") or "de-DE").startswith("de"):
+            text = sprechtext.sprechtext(text)
+        if not text:
+            raise JarvisFehler(400, "Nichts zum Vorlesen.")
         os.makedirs(self.ordner_tmp, exist_ok=True)
         ziel = os.path.join(self.ordner_tmp, "teil-%s.wav" % uuid.uuid4().hex)
         tempo = float(s.get("tempo") or 1.0)
         try:
             ergebnis = piper_ausfuehren([prog, "--model", modell, "--output_file", ziel,
                                          "--length_scale", "%.2f" % (1.0 / max(0.5, min(2.0, tempo)))],
-                                        text.strip()[:MAX_TEXT].encode("utf-8"))
+                                        text.encode("utf-8"))
             if ergebnis != 0 or not os.path.isfile(ziel):
                 raise JarvisFehler(502, "Piper konnte nicht sprechen (Rückgabe %s)." % ergebnis)
             with open(ziel, "rb") as f:
@@ -230,6 +251,9 @@ def einrichten(app):
     def sprechen(a):
         s = app.einstellungen.alle()
         art = s.get("stimme")
+        # The offline fallback voice speaks with Piper, whatever the usual voice is (unless voice output is off)
+        if a.daten.get("ersatz") is True and s.get("ersatz_an") and art != "aus":
+            art = "piper"
         if art not in ("elevenlabs", "piper"):
             raise JarvisFehler(409, "Weder ElevenLabs noch Piper ist als Stimme gewählt.")
         gid, idx, teil = a.daten.get("gespraech"), a.daten.get("nachricht"), a.daten.get("teil")

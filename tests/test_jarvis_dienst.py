@@ -33,7 +33,7 @@ class DienstTest(unittest.TestCase):
         launch = args[args.index("-ngl"):]
         self.assertEqual(konfig, plugin)
         self.assertEqual(launch, plugin)
-        self.assertEqual(plugin[plugin.index("-c") + 1], "65536")
+        self.assertEqual(plugin[plugin.index("-c") + 1], "98304")
         self.assertIn("--metrics", plugin)
 
     def test_skripte_nur_ascii(self):

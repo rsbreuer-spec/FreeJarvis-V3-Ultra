@@ -1,0 +1,11 @@
+/* Anwesenheit plugin: the watcher in the header of the Live page and of the Zentrale */
+.waechter { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; padding: 2px 10px; border-radius: 99px;
+  background: var(--flaeche-2); font-size: .85em; white-space: nowrap; }
+.waechter.aktiv { background: var(--akzent-weich); color: var(--akzent-glanz); }
+.waechter .knopf.klein { padding: 3px 10px; font-size: .9em; }
+.waechter select { background: var(--flaeche); color: var(--text); border: 1px solid var(--rand); border-radius: 8px; font: inherit; max-width: 160px; }
+.zentrale .oben .waechter { margin-left: 0; }
+.zentrale .oben .waechter > span { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.zentrale .oben .waechter select { width: auto; max-width: 130px; padding: 2px 6px; }
+@media (max-width: 1300px) { .zentrale .oben .waechter select { display: none; } }
+@media (max-width: 760px) { .zentrale .oben .waechter { display: none; } }

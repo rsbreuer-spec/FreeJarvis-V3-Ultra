@@ -159,6 +159,18 @@ class LokalKiTest(ServerTest):
         self.assertIsNone(j["kontext"])
         kontext.assert_not_called()
 
+    def test_status_meldet_knappen_grafikspeicher(self):
+        grenze = self.m.GPU_KNAPP_MB
+        for g, erwartet in (({"belegt_mb": 3900, "gesamt_mb": 16311}, (12411, False)),
+                            ({"belegt_mb": 16311 - grenze, "gesamt_mb": 16311}, (grenze, False)),
+                            ({"belegt_mb": 16311 - grenze + 1, "gesamt_mb": 16311}, (grenze - 1, True)),
+                            (None, (None, False))):
+            with mock.patch.object(self.m, "prozesse", return_value=[]), mock.patch.object(self.m, "gpu", return_value=g):
+                s, _, j = self.get("/api/plugin/lokalki/status")
+            self.assertEqual(s, 200, j)
+            self.assertEqual((j["gpu_frei_mb"], j["gpu_knapp"]), erwartet, g)
+            self.assertEqual(j["gpu"], g)
+
     def test_fremdes_programm_wird_nie_gestartet(self):
         boese = os.path.join(self.ordner, "cmd.exe")
         open(boese, "w").close()

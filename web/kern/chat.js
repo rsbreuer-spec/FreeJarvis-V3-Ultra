@@ -6,16 +6,20 @@
   const J = window.Jarvis;
   const $ = (id) => document.getElementById(id);
   let gespraech = null, laeuft = false, werte = {}, fuell = { an: false, saetze: {} }, fuellZaehler = 0, fuellGesagt = new Set(), antwortDa = false;
+  let ersatzStimme = false;             // offline fallback voice: Piper speaks instead of the browser voice
+
+  // During a Live call (plugin geminilive) the classic chat stays silent and leaves the state display to the call.
+  const live = () => !!(window.JarvisLive && window.JarvisLive.aktiv());
 
   // Füllsätze: nur zu echten Arbeitsschritten, höchstens 4 je Antwort, keine Wiederholung, nie während Jarvis antwortet
   function fuellsatz(art) {
-    if (!fuell.an || werte.stimme === "aus" || antwortDa || fuellZaehler >= 4) return;
+    if (!fuell.an || werte.stimme === "aus" || antwortDa || fuellZaehler >= 4 || live()) return;
     if ("speechSynthesis" in window && speechSynthesis.speaking) return;
     const liste = (fuell.saetze[art] || []).filter((x) => !fuellGesagt.has(x));
     if (!liste.length) return;
     const satz = liste[Math.floor(Math.random() * liste.length)];
     fuellGesagt.add(satz); fuellZaehler++;
-    if ((werte.stimme === "elevenlabs" || werte.stimme === "piper") && !botStimme) return fuellsatzServer(art, (fuell.saetze[art] || []).indexOf(satz), satz);
+    if ((werte.stimme === "elevenlabs" || mitPiper()) && !botStimme) return fuellsatzServer(art, (fuell.saetze[art] || []).indexOf(satz), satz);
     browserStimme(satz);
   }
 
@@ -26,10 +30,10 @@
     const meinNr = Sprecher.nr;
     try {
       const r = await fetch("/api/stimme", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json", "X-Jarvis": "1" },
-        body: JSON.stringify({ fuellsatz: art, nr }) });
+        body: JSON.stringify({ fuellsatz: art, nr, ersatz: ersatzWunsch() }) });
       if (!r.ok) throw new Error(String(r.status));
       const blob = await r.blob();
-      if (antwortDa || meinNr !== Sprecher.nr) return;               // zu spät: die Antwort läuft schon
+      if (antwortDa || meinNr !== Sprecher.nr || live()) return;     // zu spät: die Antwort läuft schon
       if (fuellAudio) fuellAudio.pause();
       fuellAudio = new Audio(URL.createObjectURL(blob)); fuellAudio.volume = werte.lautstaerke ?? 1;
       fuellAudio.play().catch(() => { /* Autoplay gesperrt: dann eben still */ });
@@ -58,7 +62,7 @@
     return h;
   }
 
-  // Aktionen, die der Server erkannt hat, führt der Browser aus.
+  // Aktionen, die der Server erkannt hat, führt der Browser aus. Bei „freigabe“ kommt die Karte zurück.
   function aktion(e) {
     if (e.typ === "gedaechtnis") hinweis("Gedächtnis: " + (e.text || e.aktion));
     else if (e.typ === "timer") timer(e.sek, e.text);
@@ -71,7 +75,7 @@
     } else if (e.typ === "wetter" && e.wetter && !e.wetter.fehler) hinweis("Wetter " + e.wetter.ort + ": " + e.wetter.temp + " °C, " + e.wetter.text);
     else if (e.typ === "ha") hinweis("Home Assistant: " + e.info, !e.ok);
     else if (e.typ === "pc") hinweis("PC · " + e.text + ": " + e.info, !e.ok);
-    else if (e.typ === "freigabe") freigabe(e);
+    else if (e.typ === "freigabe") return freigabe(e);
     else if (e.typ === "bild" && /^\/api\/bilder\/datei\?name=[\w.]+$/.test(e.url || "")) {
       const fig = J.el("figure", { class: "bild" });
       fig.append(J.el("img", { src: e.url, alt: e.wunsch || "Bild", loading: "lazy" }), J.el("figcaption", {}, e.wunsch || e.name));
@@ -158,17 +162,18 @@
     karte.appendChild(zeile);
     $("nachrichten").appendChild(karte);
     $("nachrichten").scrollTop = $("nachrichten").scrollHeight;
+    return karte;
   }
 
   // Vorlesen. Browser-Stimme: bei „Strikt lokal“ nur Stimmen, die der Browser als lokal meldet (sonst stumm).
   // ElevenLabs: der Server entscheidet, ob die Antwort dorthin darf; wenn nicht, liest die Browser-Stimme.
-  const zustand = (z) => { if (J.zustand) J.zustand(z); };
+  const zustand = (z) => { if (J.zustand && !live()) J.zustand(z); };
   const vorlesenEnde = () => { zustand("bereit"); window.dispatchEvent(new CustomEvent("jarvis-vorlesen-ende")); };
 
   // Welche Browser-Stimme? Bei „Strikt lokal“ nur eine, die der Browser als lokal meldet (sonst null = stumm).
   let botStimme = null;              // Sprach-Bot: {sprache, stimme} nur für die laufende Antwort
   function stimmeWaehlen() {
-    if (!("speechSynthesis" in window)) return null;
+    if (!("speechSynthesis" in window) || live()) return null;
     const stimmen = speechSynthesis.getVoices();
     if (botStimme) {
       const s = botStimme, klein = (s.stimme || "").toLowerCase(), basis = s.sprache.split("-")[0];
@@ -181,6 +186,10 @@
     if (werte.strikt_lokal && (!v || !v.localService)) return null;
     return v || "standard";
   }
+  // Does Piper on this PC read out? Either chosen as the voice, or as the offline fallback instead of the browser voice.
+  const mitPiper = () => werte.stimme === "piper" || (ersatzStimme && werte.stimme === "browser");
+  const ersatzWunsch = () => (ersatzStimme && werte.stimme !== "elevenlabs") || undefined;
+
   function aeusserung(text, v) {
     const u = new SpeechSynthesisUtterance(text);
     if (v && v !== "standard") u.voice = v;
@@ -204,25 +213,84 @@
   // Satzweise vorlesen mit der Browser-Stimme, schon während die Antwort entsteht (Phase 6): Jeder fertige Satz
   // geht sofort in die Warteschlange des Browsers. Abkürzungen („z. B.“) und Zahlen („1. Mai“) trennen nicht.
   const ABK = new Set(["z", "b", "bzw", "ca", "usw", "etc", "dr", "nr", "st", "vgl", "d", "h", "u", "a", "o", "s", "ggf", "inkl", "evtl", "mio", "mrd", "bspw", "str", "jh", "prof", "hr", "fr", "tel", "abs", "bzgl"]);
-  function satzGrenze(text) {
-    let letzte = 0;
+  function satzEnden(text) {
+    const enden = [];
     for (const m of text.matchAll(/[.!?…:;]+["'»)\]]*\s|\n/g)) {
       const wort = text.slice(0, m.index).split(/\s/).pop() || "";
       if (m[0] !== "\n" && (/\d$/.test(wort) || ABK.has(wort.replace(/^\(/, "").toLowerCase().split(".").pop()))) continue;
-      letzte = m.index + m[0].length;
+      enden.push(m.index + m[0].length);
     }
-    return letzte;
+    return enden;
+  }
+  const satzGrenze = (text) => satzEnden(text).pop() || 0;
+  function inSaetze(text) {
+    const grenzen = [0, ...satzEnden(text), text.length];
+    return grenzen.slice(1).map((e, i) => text.slice(grenzen[i], e).trim()).filter(Boolean);
+  }
+
+  // Piper, sentence by sentence: one sentence is synthesised after the other (ahead of the playback), played in order.
+  // A new Sprecher.nr drops everything that is still queued.
+  let laden = Promise.resolve(), spielen = Promise.resolve(), serverAudio = null;
+  async function piperHolen(text) {
+    const r = await fetch("/api/stimme", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json", "X-Jarvis": "1" },
+      body: JSON.stringify({ text, ersatz: ersatzStimme || undefined }) });
+    if (r.status === 400) return false;                 // nothing to say (e.g. only a code block)
+    return r.ok ? r.blob() : null;
+  }
+  function abspielen(blob, nr) {
+    return new Promise((fertig) => {
+      const audio = serverAudio = new Audio(URL.createObjectURL(blob)); audio.volume = werte.lautstaerke ?? 1;
+      audio.onplay = () => { if (nr === Sprecher.nr) zustand("sprechen"); };
+      audio.onended = audio.onerror = audio.onpause = fertig;
+      audio.play().catch(fertig);
+    });
+  }
+  function browserSatz(text) {                          // Piper failed: the browser voice, if one is allowed
+    const v = stimmeWaehlen();
+    if (!v) return Promise.resolve();
+    return new Promise((fertig) => { const u = aeusserung(text, v); u.onend = u.onerror = fertig; speechSynthesis.speak(u); });
+  }
+  function piperSagen(text, nr) {
+    const geladen = laden = laden.then(() => (nr === Sprecher.nr ? piperHolen(text) : false)).catch(() => null);
+    spielen = spielen.then(async () => {
+      const blob = await geladen;
+      if (nr !== Sprecher.nr || live() || blob === false) return;
+      await (blob ? abspielen(blob, nr) : browserSatz(text));
+    }).catch(() => { /* one sentence stays silent, the next one follows */ });
+    return spielen;
+  }
+  function verstummen() {
+    laden = spielen = Promise.resolve();
+    fuellsatzStoppen();
+    if (serverAudio) serverAudio.pause();
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
+  }
+
+  // A whole text at once (announcements, answers about a photo or from Twitch): Piper if it stands in, and the event
+  // "jarvis-vorlesen-ende" at the end either way.
+  async function ansagen(text, perPiper) {
+    if (!perPiper && !(ersatzStimme && mitPiper())) return browserStimme(text, true);
+    if (!text || live()) return;
+    Sprecher.nr++; Sprecher.aktiv = false; verstummen();
+    const nr = Sprecher.nr;
+    zustand("sprechen");                                // at once, so the microphone does not hear it
+    let letzter = Promise.resolve();
+    for (const satz of inSaetze(text)) letzter = piperSagen(satz, nr);
+    await letzter;
+    if (nr === Sprecher.nr) vorlesenEnde();
   }
   const Sprecher = {
-    nr: 0, aktiv: false, puffer: "", gesprochen: 0, offen: 0, fertig: false, stimme: null,
+    nr: 0, aktiv: false, puffer: "", gesprochen: 0, offen: 0, fertig: false, stimme: null, piper: false, unterbrochen: false,
     start() {
-      this.nr++; this.puffer = ""; this.gesprochen = 0; this.offen = 0; this.fertig = false;
-      this.stimme = werte.stimme === "browser" && werte.satzweise !== false ? stimmeWaehlen() : null;
-      this.aktiv = !!this.stimme;
-      if (this.aktiv) speechSynthesis.cancel();
+      this.nr++; this.puffer = ""; this.gesprochen = 0; this.offen = 0; this.fertig = false; this.unterbrochen = false;
+      const satzweise = werte.satzweise !== false;
+      this.piper = satzweise && mitPiper() && !botStimme && !live();
+      this.stimme = !this.piper && satzweise && werte.stimme === "browser" ? stimmeWaehlen() : null;
+      this.aktiv = this.piper || !!this.stimme;
+      if (this.aktiv) verstummen();
     },
     delta(t) {
-      if (!this.aktiv) return;
+      if (!this.aktiv || this.unterbrochen) return;
       this.puffer += t;
       const rest = this.puffer.slice(this.gesprochen), g = satzGrenze(rest);
       if (g > 0) { this.gesprochen += g; this.sagen(rest.slice(0, g)); }
@@ -231,13 +299,17 @@
       text = text.trim();
       if (!text) return;
       fuellsatzStoppen();
-      const nr = this.nr, u = aeusserung(text, this.stimme);
+      const nr = this.nr;
+      const gesagt = () => { if (nr !== this.nr) return; this.offen--; if (this.offen <= 0 && this.fertig) vorlesenEnde(); };
       this.offen++;
+      if (this.piper) { piperSagen(text, nr).then(gesagt); return; }
+      const u = aeusserung(text, this.stimme);
       u.onstart = () => { if (nr === this.nr) zustand("sprechen"); };
-      u.onend = u.onerror = () => { if (nr !== this.nr) return; this.offen--; if (this.offen <= 0 && this.fertig) vorlesenEnde(); };
+      u.onend = u.onerror = gesagt;
       speechSynthesis.speak(u);
     },
     ende(text) {
+      if (this.unterbrochen) { vorlesenEnde(); return; }
       // Den Rest sprechen. Endtext und Strom stimmen normalerweise überein; wenn nicht, nur den Rest des Stroms.
       const quelle = text && text.startsWith(this.puffer.slice(0, this.gesprochen)) ? text : this.puffer;
       this.sagen(quelle.slice(this.gesprochen));
@@ -250,7 +322,7 @@
   async function serverStimme(index) {
     fuellsatzStoppen();
     const holen = (teil) => fetch("/api/stimme", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json", "X-Jarvis": "1" },
-      body: JSON.stringify({ gespraech, nachricht: index, teil }) }).then(async (r) => (r.ok ? { blob: await r.blob(), teile: +(r.headers.get("X-Jarvis-Teile") || 1) } : null));
+      body: JSON.stringify({ gespraech, nachricht: index, teil, ersatz: ersatzWunsch() }) }).then(async (r) => (r.ok ? { blob: await r.blob(), teile: +(r.headers.get("X-Jarvis-Teile") || 1) } : null));
     const nr = ++Sprecher.nr;
     let jetzt = await holen(0).catch(() => null);
     if (!jetzt) return false;
@@ -258,9 +330,10 @@
     for (let i = 0; i < anzahl && jetzt && nr === Sprecher.nr; i++) {
       const naechster = i + 1 < anzahl ? holen(i + 1).catch(() => null) : Promise.resolve(null);
       await new Promise((fertig) => {
-        const audio = new Audio(URL.createObjectURL(jetzt.blob)); audio.volume = werte.lautstaerke ?? 1;
+        const audio = serverAudio = new Audio(URL.createObjectURL(jetzt.blob)); audio.volume = werte.lautstaerke ?? 1;
         audio.onplay = () => zustand("sprechen");
-        audio.onended = audio.onerror = fertig;
+        audio.onended = audio.onerror = audio.onpause = fertig;
+        if (nr !== Sprecher.nr) return fertig();
         audio.play().catch(fertig);
       });
       jetzt = await naechster;
@@ -272,12 +345,28 @@
   async function vorlesen(text, index) {
     const u = document.getElementById("untertitel");
     if (u) u.textContent = text.length > 240 ? text.slice(0, 237) + " …" : text;
+    if (live()) return;
     if (Sprecher.aktiv) { Sprecher.ende(text); return; }
     if (!text || werte.stimme === "aus") { vorlesenEnde(); return; }
-    if (!botStimme && (werte.stimme === "elevenlabs" || werte.stimme === "piper") && gespraech && index !== undefined) {
-      try { if (await serverStimme(index)) return; } catch (x) { /* Browser-Stimme */ }
+    if (!botStimme && (werte.stimme === "elevenlabs" || mitPiper()) && gespraech && index !== undefined) {
+      try { if (await serverStimme(index)) return; } catch (x) { /* weiter unten */ }
+      if (ersatzStimme) return ansagen(text, true);     // e.g. ElevenLabs without internet
     }
     browserStimme(text, true);
+  }
+
+  // Stops whatever is being read out right now (a Live call starts).
+  function still() {
+    Sprecher.nr++; Sprecher.aktiv = false;
+    verstummen();
+    const u = document.getElementById("untertitel");
+    if (u) u.textContent = "";
+  }
+
+  // The user interrupts (microphone button, fist gesture): quiet now, the rest of a running answer stays unread.
+  function unterbrechen() {
+    Sprecher.nr++; Sprecher.unterbrochen = true;
+    verstummen();
   }
 
   function timer(sek, text) {
@@ -291,7 +380,7 @@
       zeile.replaceChildren(J.icon("wecker"), text);
       zeile.classList.add("fehler");
       document.title = "Wecker: " + text;
-      try { browserStimme(text); } catch (x) { /* ohne Stimme */ }
+      try { if (ersatzStimme && mitPiper()) ansagen(text); else browserStimme(text); } catch (x) { /* ohne Stimme */ }
     };
     tick();
   }
@@ -380,11 +469,13 @@
     }
   }
 
-  window.JarvisChat = { blase, hinweis, senden, laeuft: () => laeuft, gespraech: () => gespraech, werte: () => werte, vorlesen: (t) => browserStimme(t, true) };
+  window.JarvisChat = { blase, hinweis, aktion, still, unterbrechen, senden, laeuft: () => laeuft, gespraech: () => gespraech, werte: () => werte, vorlesen: (t) => ansagen(t) };
 
   document.addEventListener("DOMContentLoaded", async () => {
     const ws = await J.api("/api/einstellungen");
     if (ws.werte) { werte = ws.werte; $("titel").textContent = werte.name; }
+    const h = await J.api("/api/hoeren");
+    ersatzStimme = !!(h.ok && h.stimme);
     const fs = await J.api("/api/fuellsaetze");
     if (fs.ok) fuell = { an: fs.an, saetze: fs.saetze || {} };
     const m = await J.api("/api/ki/modelle");

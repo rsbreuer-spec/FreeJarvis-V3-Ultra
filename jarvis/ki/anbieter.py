@@ -212,11 +212,7 @@ def modelle_openrouter(s):
         return sorted(ids)
     try:
         ids = _gemerkt("openrouter:" + str(hash(key)), 3600, holen)
-        favoriten = [z.strip() for z in (s.get("openrouter_favoriten") or "").splitlines() if z.strip()]
-        if favoriten:
-            ids = [f for f in favoriten if f in ids]
-        return {"ok": bool(ids), "modelle": ids,
-                "fehler": "" if ids else "Keine Modelle gefunden (Favoriten prüfen)." if favoriten else "Keine Modelle gefunden."}
+        return {"ok": bool(ids), "modelle": ids, "fehler": "" if ids else "Keine Modelle gefunden."}
     except urllib.error.HTTPError as e:
         return {"ok": False, "modelle": [], "fehler": "OpenRouter: " + fehler_text(e)}
     except Exception as e:
@@ -249,6 +245,9 @@ def modell_waehlen(s):
     if m:
         return a, m
     liste = LISTEN[a](s).get("modelle", [])
+    if a == "openrouter":            # hundreds of models: choose among the favourites, if there are any
+        favoriten = [f["modell"] for f in s.get("modell_favoriten") or [] if f.get("anbieter") == a]
+        liste = [m for m in favoriten if m in liste] or liste
     if a in ("claude", "gemini", "openrouter"):
         bevorzugt = [x for x in liste if ("sonnet" if a == "claude" else "flash") in x] or liste
         return a, (bevorzugt[0] if bevorzugt else "")

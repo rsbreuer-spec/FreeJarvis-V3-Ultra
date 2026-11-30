@@ -15,7 +15,7 @@
   if (!cv) return;
   const ctx = cv.getContext("2d");
   const TAU = Math.PI * 2;
-  const K = { zustand: "bereit", pegel: 0, mic: 0, sprache: 0, denken: 0, hoeren: 0, puls: 0, t: 0, farbe: [54, 214, 255],
+  const K = { zustand: "bereit", pegel: 0, ausgabe: null, mic: 0, sprache: 0, denken: 0, hoeren: 0, puls: 0, t: 0, farbe: [54, 214, 255],
     breite: 0, hoehe: 0, dpr: 1, rx: 0, ry: 0, drehung: 0, stimme: 0 };
   const M = { x: -1e4, y: -1e4, sx: -1e4, sy: -1e4, an: 0, zuletzt: 0, wellen: [] };
 
@@ -90,12 +90,6 @@
     blo2.width = Math.max(1, Math.round(cv.width / 10)); blo2.height = Math.max(1, Math.round(cv.height / 10));
     ctx.setTransform(K.dpr, 0, 0, K.dpr, 0, 0);
   }
-  function mitte() {
-    const links = innerWidth > 1100 ? 362 : innerWidth > 760 ? 100 : 0;
-    const chat = document.getElementById("chat-panel");
-    const rechts = innerWidth > 760 && chat && !chat.classList.contains("zu") ? 452 : 0;
-    return { x: links + (innerWidth - links - rechts) / 2, y: innerHeight * 0.47, frei: innerWidth - links - rechts };
-  }
 
   // ------------------------------------------------------------------ Zeichnen
   function bild(jetzt) {
@@ -109,14 +103,15 @@
     K.denken += ((z === "denken" ? 1 : 0) - K.denken) * k(3);
     K.hoeren += ((z === "hoeren" ? 1 : 0) - K.hoeren) * k(4);
     K.mic += (K.pegel - K.mic) * k(K.pegel > K.mic ? 18 : 6);
-    // Die Browser-Stimme meldet keine Lautstärke: beim Sprechen lebendig nachgeahmt
-    const roh = K.sprache * (0.3 + 0.45 * Math.abs(Math.sin(K.t * 7.3) * Math.sin(K.t * 3.1 + 1)) + 0.25 * Math.abs(Math.sin(K.t * 13)));
+    // Die Browser-Stimme meldet keine Lautstärke: beim Sprechen lebendig nachgeahmt. Gemini Live liefert die echte.
+    const roh = K.sprache * (K.ausgabe !== null ? 0.15 + Math.min(1, K.ausgabe * 1.6) * 0.85
+      : 0.3 + 0.45 * Math.abs(Math.sin(K.t * 7.3) * Math.sin(K.t * 3.1 + 1)) + 0.25 * Math.abs(Math.sin(K.t * 13)));
     K.stimme += (roh - K.stimme) * k(roh > K.stimme ? 20 : 7);
     const stimme = K.stimme;
     K.puls *= Math.exp(-dt0 * 2);
 
-    const { x: cx, y: cy, frei } = mitte();
-    const R = Math.max(64, Math.min(K.hoehe * 0.17, frei * 0.2));
+    const { x: cx, y: cy, breite: frei, hoehe: hoch } = window.Jarvis.buehne();     // app/shell.js
+    const R = Math.max(64, Math.min(hoch, frei) * 0.235);       // the outer scale (2.13 R) just fits the stage
     window.JarvisOrbit = { x: cx, y: cy, r: R * 1.5 };
 
     // Maus: weich folgen, Neigung der Kugel
@@ -336,8 +331,17 @@
   // ------------------------------------------------------------------ Signale
   let aus = false;
   window.addEventListener("jarvis-thema", () => { aus = true; });          // eine andere Oberfläche übernimmt
-  window.addEventListener("jarvis-zustand", (e) => { const z = (e.detail || {}).zustand || "bereit"; if (z !== K.zustand) K.puls = 1; K.zustand = z; });
-  window.addEventListener("jarvis-pegel", (e) => { K.pegel = Math.max(0, Math.min(1, (e.detail || {}).pegel || 0)); });
+  window.addEventListener("jarvis-zustand", (e) => {
+    const z = (e.detail || {}).zustand || "bereit";
+    if (z === "fehler") return;                     // only a flash of colour (app/buehne.js), the state stays
+    if (z !== K.zustand) K.puls = 1;
+    K.zustand = z;
+  });
+  window.addEventListener("jarvis-pegel", (e) => {
+    const d = e.detail || {};
+    K.pegel = Math.max(0, Math.min(1, d.pegel || 0));
+    K.ausgabe = typeof d.ausgabe === "number" ? d.ausgabe : null;
+  });
   window.addEventListener("jarvis-werkzeug", () => { K.puls = 1; });
   window.addEventListener("jarvis-akzent", farbeLesen);
   window.addEventListener("resize", groesse);

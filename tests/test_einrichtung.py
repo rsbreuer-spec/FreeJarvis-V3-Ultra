@@ -222,10 +222,13 @@ class MitPlugins(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="jarvis-einrichtung-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         vorher = dict(sicherheit.CONNECT_ERLAUBT)
+        seiten = dict(sicherheit.CONNECT_SEITEN)
 
         def zurueck():
             sicherheit.CONNECT_ERLAUBT.clear()
             sicherheit.CONNECT_ERLAUBT.update(vorher)
+            sicherheit.CONNECT_SEITEN.clear()
+            sicherheit.CONNECT_SEITEN.update(seiten)
         self.addCleanup(zurueck)
         self.projekte = os.path.join(self.tmp, "projekte")
         for name in ("Eins", "Zwei", "_alt"):

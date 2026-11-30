@@ -53,6 +53,25 @@ class Dateien(unittest.TestCase):
             self.assertNotIn("eval(", js, datei)
             self.assertNotIn("new Function", js, datei)
 
+    def test_plugin_skripte_der_zentrale(self):
+        """Gemini Live and the room watcher: text only, no key in the browser, the ids they expect exist."""
+        plugins = os.path.join(helfer.WURZEL, "plugins")
+        ids = set(re.findall(r'id="([^"]+)"', lesen("index.html")))
+        for pid, name in (("geminilive", "live-kern.js"), ("geminilive", "live.js"), ("geminilive", "zentrale.js"),
+                          ("geminilive", "leinwand.js"), ("geminilive", "auflegen.js"), ("geminilive", "weckwort.js"),
+                          ("geminilive", "weckwort-worker.js"), ("geminilive", "weckwort-pipeline.js"),
+                          ("geminilive", "weckwort-mikro.js"), ("anwesenheit", "waechter.js")):
+            with open(os.path.join(plugins, pid, "web", name), encoding="utf-8") as f:
+                js = f.read()
+            for verboten in ("innerHTML", "insertAdjacentHTML", "eval(", "new Function", "gemini_key", "x-goog-api-key"):
+                self.assertNotIn(verboten, js, name)
+            if name == "zentrale.js":
+                eigene = {"live-anruf", "live-stumm", "live-kosten", "leinwand"}
+                for gesucht in re.findall(r'\$\("([a-z0-9-]+)"\)', js):
+                    self.assertIn(gesucht, ids | eigene, "%s sucht #%s" % (name, gesucht))
+        with open(os.path.join(plugins, "geminilive", "web", "live.js"), encoding="utf-8") as f:
+            self.assertNotIn("new WebSocket", f.read(), "die Verbindung gibt es nur in live-kern.js")
+
     def test_seiten_finden_ihre_elemente(self):
         for seite, skript in (("gehirn.html", "app/gehirn.js"), ("studio.html", "app/studio.js"), ("welt.html", "app/welt.js"),
                               ("einrichtung.html", "app/einrichtung.js")):
@@ -79,7 +98,9 @@ class Dateien(unittest.TestCase):
     def test_strikt_lokal_sperrt_spracheingabe(self):
         js = lesen("app", "stimme.js")
         self.assertIn("strikt_lokal", js)
-        self.assertRegex(js, r"if \(!SR \|\| M\.werte\.strikt_lokal\) return false")
+        # browser recognition (an online service) stays blocked; only the offline fallback voice may listen then
+        self.assertRegex(js, r"if \(!M\.lokal && \(!SR \|\| M\.werte\.strikt_lokal\)\) return false")
+        self.assertLess(js.index("if (M.lokal) return lokaleErkennung();"), js.index("new SR()"))
 
 
 class Einstellungen(ServerTest):

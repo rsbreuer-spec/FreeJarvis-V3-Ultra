@@ -1,9 +1,12 @@
 """Tests for the Gemini Live plugin (plugins/geminilive) and the per-page CSP extension in kern/sicherheit."""
 import importlib.util
+import io
+import json
 import os
 import shutil
 import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 
 from helfer import ServerTest, WURZEL
@@ -25,6 +28,11 @@ def _modul(plugin="geminilive"):
 
 
 class CspTest(unittest.TestCase):
+    def setUp(self):
+        p = mock.patch.dict(sicherheit.CONNECT_SEITEN, clear=True)
+        p.start()
+        self.addCleanup(p.stop)
+
     def tearDown(self):
         sicherheit.CONNECT_ERLAUBT.pop("/plugins/x/", None)
 
@@ -46,8 +54,32 @@ class CspTest(unittest.TestCase):
         self.assertIn("connect-src 'self';", self.csp("/plugins/x/%2e%2e/index.html"))
 
 
+    def test_genaue_seite_ohne_praefix(self):
+        for pfad in ("/", "/index.html"):
+            sicherheit.CONNECT_SEITEN[pfad] = lambda: ("wss://beispiel.test",)
+        for pfad in ("/", "/index.html"):
+            self.assertIn("connect-src 'self' wss://beispiel.test;", self.csp(pfad))
+        for pfad in ("", "//", "/einstellungen.html", "/gehirn.html", "/einrichtung.html", "/index.html/", "/index.htmlx",
+                     "/index", "/INDEX.HTML", "/%69ndex.html", "/./", "/x/../", "/api/status", "/api/chat",
+                     "/kern/chat.js", "/plugins/y/web/index.html"):
+            self.assertEqual(sicherheit.schutz_kopf(pfad), sicherheit.SCHUTZ_KOPF, pfad)
+
+    def test_genaue_seite_nur_solange_ziele_genannt_werden(self):
+        ziele = []
+        sicherheit.CONNECT_SEITEN["/"] = lambda: tuple(ziele)
+        self.assertEqual(sicherheit.schutz_kopf("/"), sicherheit.SCHUTZ_KOPF)
+        ziele.append("wss://beispiel.test")
+        self.assertIn("connect-src 'self' wss://beispiel.test;", self.csp("/"))
+        del ziele[:]
+        self.assertEqual(sicherheit.schutz_kopf("/"), sicherheit.SCHUTZ_KOPF)
+
+    def test_nur_connect_src_wird_erweitert(self):
+        sicherheit.CONNECT_SEITEN["/"] = lambda: ("wss://beispiel.test",)
+        self.assertEqual(self.csp("/").replace(" wss://beispiel.test", ""), sicherheit.CSP)
+
+
 class GeminiLiveTest(ServerTest):
-    module = ("system", "ki", "kosten", "gedaechtnis")
+    module = ("system", "ki", "kosten", "gedaechtnis", "websuche")
 
     @classmethod
     def setUpClass(cls):
@@ -69,6 +101,8 @@ class GeminiLiveTest(ServerTest):
     def tearDownClass(cls):
         super(GeminiLiveTest, cls).tearDownClass()
         sicherheit.CONNECT_ERLAUBT.pop("/plugins/geminilive/", None)
+        for seite in ("/", "/index.html"):
+            sicherheit.CONNECT_SEITEN.pop(seite, None)
         for name in set(werkzeuge.REGISTER) - cls.vorher:
             del werkzeuge.REGISTER[name]
 
@@ -81,7 +115,8 @@ class GeminiLiveTest(ServerTest):
                     name="Jarvis", persona="", persona_profile=[], persona_aktiv="",
                     geminilive_persoenlichkeit="swag", geminilive_anweisung="",
                     geminilive_gedaechtnis=False, geminilive_projekte=False, gedaechtnis_cloud=False,
-                    privat_weiche=True, privat_woerter="", claudecode_ordner="")
+                    privat_weiche=True, privat_woerter="", claudecode_ordner="", sprachmodus="gemini_live",
+                    websuche=False, suche_dienst="duckduckgo")
         self.ged = self.app.dienste["gedaechtnis"]
         if os.path.exists(self.ged.pfad):
             os.remove(self.ged.pfad)
@@ -119,6 +154,24 @@ class GeminiLiveTest(ServerTest):
         for teil in (self.m.GESPRAECH, self.m.SEHEN, self.m.SWAG, "Boss"):
             self.assertIn(teil, j["anweisung"])
         self.assertTrue(j["anweisung"].startswith("Du bist Jarvis,"))
+
+    def test_websuche_ueber_jarvis_werkzeuge(self):
+        self.setzen(websuche=True)
+        j = self.starten()
+        namen = [w["name"] for w in j["werkzeuge"]]
+        self.assertIn("websuche", namen)
+        self.assertIn("seite_lesen", namen)
+        self.assertIn(self.m.SUCHEN, j["anweisung"])
+        # no built-in Google Search: with it the free tier closes the whole Live session (quota error)
+        self.assertNotIn("googleSearch", json.dumps(j))
+
+    def test_ohne_websuche_kein_suchauftrag(self):
+        for w in (dict(websuche=False), dict(websuche=True, geminilive_werkzeuge=False)):
+            self.setzen(**w)
+            j = self.starten()
+            self.assertNotIn(self.m.SUCHEN, j["anweisung"], w)
+            self.assertNotIn("websuche", [x["name"] for x in j["werkzeuge"]], w)
+        self.setzen(geminilive_werkzeuge=True)
 
     def test_swag_widerspricht_statt_ja_zu_sagen(self):
         text = self.starten()["anweisung"]
@@ -371,6 +424,62 @@ class GeminiLiveTest(ServerTest):
         self.setzen(geminilive_kostenlos=False)
         _, _, j = self.post("/api/plugin/geminilive/kosten", {"ein": 60, "aus": 60, "bild": 99999})
         self.assertAlmostEqual(j["usd"], 0.023, places=6)
+
+    def test_status_nennt_weckwort_und_auflegen(self):
+        self.setzen(geminilive_weckwort=False, geminilive_empfindlichkeit=8, geminilive_nur_anwesend=True,
+                    geminilive_stille_sekunden=45, geminilive_abschied="mach's gut; bis dann")
+        self.addCleanup(self.setzen, geminilive_weckwort=True, geminilive_empfindlichkeit=5,
+                        geminilive_nur_anwesend=False, geminilive_stille_sekunden=30)
+        j = self.get("/api/plugin/geminilive/status")[2]
+        self.assertEqual(j["weckwort"], {"an": False, "schwelle": 0.2, "nur_anwesend": True})
+        self.assertEqual(j["auflegen"], {"stille": 45, "saetze": ["mach's gut", "bis dann"]})
+
+    def test_sprachmodus(self):
+        option = self.app.einstellungen.optionen["sprachmodus"]
+        self.assertEqual((option.standard, option.wahl), ("gemini_live", ["gemini_live", "klassisch"]))
+        status = lambda: self.get("/api/plugin/geminilive/status")[2]
+        j = status()                                              # no key: classic, with the reason
+        self.assertEqual((j["modus"], j["bereit"]), ("klassisch", False))
+        self.assertIn("Schlüssel", j["grund"])
+        self.setzen(gemini_key="AIza-geheim")
+        j = status()
+        self.assertEqual((j["modus"], j["bereit"], j["grund"]), ("gemini_live", True, ""))
+        self.assertNotIn("AIza-geheim", str(j))
+        self.setzen(sprachmodus="klassisch")
+        self.assertEqual(status()["modus"], "klassisch")
+        self.setzen(sprachmodus="gemini_live", strikt_lokal=True)
+        self.assertEqual(status()["modus"], "klassisch")
+
+    def test_kostenlimit_bleibt_live_mit_grund(self):
+        """A reached limit must not silently fall back to the computer voice: the call reports why."""
+        self.setzen(gemini_key="AIza-geheim", kosten_limit=1.0)
+        with mock.patch.object(self.app.dienste["kosten"], "monat_usd", return_value=5.0):
+            j = self.get("/api/plugin/geminilive/status")[2]
+        self.assertEqual((j["modus"], j["bereit"]), ("gemini_live", False))
+        self.assertIn("Kostenlimit", j["grund"])
+
+    def test_fehlerarten(self):
+        for code, text, art in ((429, "Resource has been exhausted (e.g. check quota).", "kontingent"),
+                                (429, "", "kontingent"), (400, "You exceeded your current quota", "kontingent"),
+                                (0, "rate limit reached", "kontingent"), (400, "API key not valid.", "schluessel"),
+                                (403, "HTTP 403", "schluessel"), (401, "", "schluessel"),
+                                (500, "Internal error", ""), (0, "URLError", ""),
+                                (400, "User location is not supported.", "")):
+            self.assertEqual(self.m.fehler_art(code, text), art, (code, text))
+
+    def test_start_meldet_fehlerart(self):
+        """The Zentrale falls back to the classic mode on "kontingent" and "schluessel"."""
+        self.setzen(gemini_key="AIza-geheim")
+        for code, meldung, art in ((429, "Resource has been exhausted (e.g. check quota).", "kontingent"),
+                                   (400, "API key not valid. Please pass a valid API key.", "schluessel"),
+                                   (503, "The service is currently unavailable.", "")):
+            koerper = io.BytesIO(json.dumps({"error": {"code": code, "message": meldung}}).encode())
+            fehler = urllib.error.HTTPError(self.m.TOKEN_URL, code, "x", {}, koerper)
+            with mock.patch.object(self.m.netz, "json_anfrage", side_effect=fehler):
+                s, _, j = self.post("/api/plugin/geminilive/start", {})
+            self.assertEqual((s, j["art"]), (502, art), j)
+            self.assertIn(meldung, j["fehler"])
+            self.assertNotIn("AIza-geheim", str(j))
 
     def test_csp_auf_plugin_seite(self):
         s, r, _ = self.roh("GET", "/api/status")

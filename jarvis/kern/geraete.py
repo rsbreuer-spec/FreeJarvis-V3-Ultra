@@ -44,7 +44,8 @@ NAME_RE = re.compile(r"^[^\x00-\x1f<>]{1,40}$")
 # Was ein Gerät ohne besondere Rechte schreiben darf (POST). Alles andere braucht „einstellungen“.
 NUTZUNG = frozenset(("/api/chat", "/api/chat/loeschen", "/api/gedaechtnis/vorschlag", "/api/missionen",
                      "/api/missionen/stopp", "/api/sehen", "/api/stimme", "/api/workflows/starten",
-                     "/api/workflows/stopp", "/api/gesicht/erkennen", "/api/ki/vorwaermen"))
+                     "/api/workflows/stopp", "/api/gesicht/erkennen", "/api/ki/vorwaermen", "/api/hoeren",
+                     "/api/hoeren/start"))
 NUR_PC_RECHT = frozenset(("/api/freigabe", "/api/pc/antwort", "/api/pc/waehlen", "/api/pc/log"))
 # Ohne Gerät erreichbar (nur über HTTPS im Heimnetz): Kopplungsseite und was sie braucht.
 OEFFENTLICH = frozenset(("/koppeln.html", "/app/koppeln.js", "/app/koppeln.css", "/kern/design.css", "/kern/jarvis.js",
@@ -53,9 +54,9 @@ OEFFENTLICH = frozenset(("/koppeln.html", "/app/koppeln.js", "/app/koppeln.css",
                          "/manifest.webmanifest", "/symbole/jarvis-192.png", "/symbole/jarvis-512.png",
                          "/symbole/jarvis-maskierbar-192.png", "/symbole/jarvis-maskierbar-512.png",
                          "/symbole/apple-touch-icon.png"))
-# Verwaltung: nie über das Heimnetz (außer den öffentlichen Kopplungs-Routen und der Liste der Plugin-Oberflächen)
+# Verwaltung: nie über das Heimnetz (außer den öffentlichen Kopplungs-Routen und den Plugin-Listen der Zentrale)
 NUR_AM_PC = ("/api/geraete/", "/api/plugins", "/api/update/", "/api/system/neustart")
-GERAET_LESEN = frozenset(("/api/plugins/oberflaechen",))
+GERAET_LESEN = frozenset(("/api/plugins/oberflaechen", "/api/plugins/zentrale"))
 
 
 def _hash(geheim):

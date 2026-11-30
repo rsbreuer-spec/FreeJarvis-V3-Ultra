@@ -574,9 +574,10 @@
         [!d.strikt, d.strikt ? "„Strikt lokal“ ist an, Gemini Live ist gesperrt." : "Cloud ist erlaubt."]]);
       if (!d.schluessel && stand.am_pc) zuSchritt(zeile(z), "schluessel", "Zum Schlüssel");
       if (!d.schluessel || d.strikt) return;
-      nummernliste(z, ["Live-Seite öffnen (neuer Tab).", "„Gespräch starten“ drücken und das Mikrofon erlauben.",
-        "Sag zum Beispiel: „Hallo Jarvis, was kannst du?“ Mit Kopfhörern klappt das Unterbrechen am besten.", "Danach zurück in diesen Tab."]);
-      link(zeile(z), "Live-Seite öffnen", "/plugins/geminilive/web/index.html", "knopf");
+      if (stand.darf_speichern) formular(z, ["sprachmodus"]);
+      nummernliste(z, ["Zentrale öffnen (neuer Tab).", "Oben „Live starten“ drücken (oder den Mikrofon-Knopf unter dem Chat) und das Mikrofon erlauben.",
+        "Sag zum Beispiel: „Hallo Jarvis, was kannst du?“ Mit Kopfhörern klappt das Unterbrechen am besten.", "Auflegen und zurück in diesen Tab."]);
+      link(zeile(z), "Zentrale öffnen", "/", "knopf");
       bestaetigen(z, "Hat Jarvis geantwortet?");
     },
 

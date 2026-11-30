@@ -19,7 +19,7 @@ class OpenRouterAnbieter(unittest.TestCase):
     def setUp(self):
         anbieter.cache_leeren()
 
-    def test_modelle_preise_und_favoriten(self):
+    def test_modelle_und_preise(self):
         s = {"openrouter_key": "sk-or-geheim"}
         with mock.patch.object(anbieter.netz, "json_anfrage", return_value=LISTE) as a:
             r = anbieter.modelle_openrouter(s)
@@ -28,9 +28,10 @@ class OpenRouterAnbieter(unittest.TestCase):
         ein, aus = anbieter.openrouter_preis("google/gemini-2.5-flash")
         self.assertAlmostEqual(ein, 0.3)
         self.assertAlmostEqual(aus, 2.5)
+        favoriten = [{"namen": "Flash", "anbieter": "openrouter", "modell": "google/gemini-2.5-flash"}]
         with mock.patch.object(anbieter.netz, "json_anfrage", return_value=LISTE):
-            r = anbieter.modelle_openrouter(dict(s, openrouter_favoriten="google/gemini-2.5-flash\ngibts/nicht"))
-        self.assertEqual(r["modelle"], ["google/gemini-2.5-flash"])
+            r = anbieter.modelle_openrouter(dict(s, modell_favoriten=favoriten))
+        self.assertEqual(len(r["modelle"]), 2)                  # favourites no longer shorten the list
 
     def test_ohne_schluessel_und_strikt(self):
         self.assertIn("Schlüssel", anbieter.modelle_openrouter({})["fehler"])

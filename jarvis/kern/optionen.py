@@ -24,8 +24,22 @@ KERN = [
     Option("farbschema", "wahl", "dunkel", "aussehen", "Farbschema", "Automatisch folgt der Einstellung deines Systems.",
            wahl=["dunkel", "hell", "auto"], namen={"dunkel": "dunkel", "hell": "hell", "auto": "automatisch"}),
     Option("widgets", "liste", ["uhr", "wetter", "system", "kosten", "gedaechtnis"], "aussehen", "Widgets",
-           "Welche Kacheln auf der Hauptoberfläche stehen: uhr, wetter, system, kosten, ki (Plugin KI-Schalter), gedaechtnis.", max_eintraege=10,
+           "Welche Fenster auf der Hauptoberfläche stehen: uhr, wetter, system, kosten, ki (Plugin KI-Schalter), "
+           "gedaechtnis. Geht auch direkt dort über den Knopf „Widgets“.", max_eintraege=10,
            max_laenge=20),
+    # Colours of the orb per state (web/app/buehne.js)
+    Option("zustand_farbe_ruhe", "farbe", "#5c7a99", "aussehen", "Orb in Ruhe",
+           "Jarvis wartet: die Oberfläche ist gedimmt und atmet langsam."),
+    Option("zustand_farbe_hoeren", "farbe", "#14e394", "aussehen", "Orb beim Zuhören"),
+    Option("zustand_farbe_denken", "farbe", "#ffb020", "aussehen", "Orb beim Denken", "Pulsiert, während Jarvis arbeitet."),
+    Option("zustand_sprechen", "wahl", "grundfarbe", "aussehen", "Orb beim Sprechen",
+           "Er leuchtet hell und bewegt sich mit der Stimme. Bei Originalfarben und „Grundfarbe“ zeigt die Oberfläche "
+           "beim Sprechen ihre eigenen Farben.",
+           wahl=["grundfarbe", "eigene"], namen={"grundfarbe": "in meiner Grundfarbe", "eigene": "eigene Farbe"}),
+    Option("zustand_farbe_sprechen", "farbe", "#ff7a2f", "aussehen", "Eigene Farbe beim Sprechen",
+           "Gilt nur, wenn oben „eigene Farbe“ gewählt ist."),
+    Option("zustand_farbe_fehler", "farbe", "#ff3347", "aussehen", "Orb bei Fehlern",
+           "Kurzes Aufblinken, wenn etwas schiefgeht oder Gemini Live nicht erreichbar ist."),
     Option("bewegung", "wahl", "voll", "aussehen", "Bewegung", "„Wenig“ schaltet Partikel und Wackeln ab.",
            wahl=["voll", "wenig"], namen={"voll": "voll", "wenig": "wenig (schont Akku und Grafikkarte)"}),
     Option("maus_effekt", "bool", True, "aussehen", "Oberfläche reagiert auf die Maus",

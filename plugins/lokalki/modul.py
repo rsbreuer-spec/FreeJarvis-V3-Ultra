@@ -25,8 +25,16 @@ from jarvis.kern.einstellungen import Option
 NAME = "lokalki"
 TITEL = "KI-Schalter"
 G = "lokalki"
-STANDARD_ARGS = ("-ngl 99 -fa on -c 65536 -np 1 -ctk q8_0 -ctv q8_0 --jinja -lm none --sleep-idle-seconds 600 --metrics "
+# 96k context with an 8-bit KV cache takes about 10.2 GB of graphics memory (measured, RTX 5060 Ti 16 GB).
+# No --fit-ctx / --fit-target here: llama.cpp's --fit (on by default) never shrinks a context set with -c, and without
+# -c it starts at the model's 262144 with no upper limit. Under Windows it also does not reliably see memory used by
+# other programs. If graphics memory runs short, the server still loads (Windows moves data to RAM); the status
+# field gpu_knapp reports it.
+STANDARD_ARGS = ("-ngl 99 -fa on -c 98304 -np 1 -ctk q8_0 -ctv q8_0 --jinja -lm none --sleep-idle-seconds 600 --metrics "
                  "--spec-type draft-mtp --spec-draft-n-min 0 --spec-draft-n-max 3 --spec-draft-p-min 0")
+# Below this much free graphics memory the status says "short". With Bonsai loaded and the usual programs open about
+# 2 GB stay free, so the limit sits below that.
+GPU_KNAPP_MB = 1536
 OPTIONEN = [
     Option("lokalki_programm", "text", "", G, "llama-server-Programm",
            "Voller Pfad zu llama-server.exe (z. B. PrismML-Build).", max_laenge=400),
@@ -88,6 +96,12 @@ def gpu():
         return {"belegt_mb": belegt, "gesamt_mb": gesamt}
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None
+
+
+def gpu_lage(g):
+    """Status fields from a gpu() result: free graphics memory (None if unknown) and whether it is short."""
+    frei = g["gesamt_mb"] - g["belegt_mb"] if g else None
+    return {"gpu_frei_mb": frei, "gpu_knapp": frei is not None and frei < GPU_KNAPP_MB}
 
 
 def stoppen(prog):
@@ -204,9 +218,10 @@ def einrichten(app):
         ps = prozesse(s.get("lokalki_programm") or "")
         port = s.get("lokalki_port") or 8080
         ok = bool(ps) and bereit(port)
-        return {"ok": True, "eingerichtet": _pfad_ok(s.get("lokalki_programm") or ""),
+        g = gpu()
+        return {**gpu_lage(g), "ok": True, "eingerichtet": _pfad_ok(s.get("lokalki_programm") or ""),
                 "laeuft": bool(ps), "bereit": ok, "kontext": kontext(port, merker) if ok else None,
-                "ram_mb": sum(p["ram_mb"] for p in ps), "gpu": gpu(),
+                "ram_mb": sum(p["ram_mb"] for p in ps), "gpu": g,
                 "aktiv": s.get("anbieter") == "openai" and (s.get("openai_url") or "").rstrip("/") == lokal_url(s),
                 "name": s.get("lokalki_name"), "anbieter": s.get("anbieter"), "modell": s.get("modell"),
                 "cloud": {"anbieter": s.get("lokalki_cloud_anbieter"), "modell": s.get("lokalki_cloud_modell")}}

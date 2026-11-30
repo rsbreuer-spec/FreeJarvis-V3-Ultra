@@ -1,10 +1,11 @@
 {
   "id": "geminilive",
   "name": "Gemini Live",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "autor": "rsbreuer-spec",
-  "beschreibung": "Sprechen in Echtzeit mit Gemini Live: unterbrechen mitten im Satz, Jarvis-Werkzeuge, Leinwand für Pläne und Grafiken, Bildschirm teilen.",
+  "beschreibung": "Sprechen in Echtzeit mit Gemini Live, direkt in der Zentrale oder auf der eigenen Live-Seite: Weckwort „Hey Jarvis“ (lokal im Browser), unterbrechen mitten im Satz, Jarvis-Werkzeuge, Leinwand für Pläne und Grafiken, Bildschirm teilen.",
   "mindest_version": "3.0.0",
   "seite": "index.html",
+  "zentrale": ["leinwand.js", "live-kern.js", "auflegen.js", "weckwort.js", "zentrale.js"],
   "geraet_nutzung": ["/api/plugin/geminilive/start", "/api/plugin/geminilive/werkzeug", "/api/plugin/geminilive/kosten"]
 }

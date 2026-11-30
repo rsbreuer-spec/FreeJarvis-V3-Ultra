@@ -35,12 +35,7 @@
     return { x: B.w / 2, y: B.h * 0.46, r: Math.min(B.w, B.h) * 0.2 };
   }
   // Halbe Breite der freien Bühne zwischen Widgets und Chat: dort bleiben die Bahnen (nicht hinter dem Chat)
-  function freiHalb() {
-    const links = innerWidth > 1100 ? 362 : innerWidth > 760 ? 100 : 0;
-    const chat = document.getElementById("chat-panel");
-    const rechts = innerWidth > 760 && chat && !chat.classList.contains("zu") ? 452 : 0;
-    return Math.max(120, (innerWidth - links - rechts) / 2);
-  }
+  const freiHalb = () => Math.max(120, J.buehne().breite / 2);
   function geo() {
     const o = mitte(), half = freiHalb(), R = Math.max(70, Math.min(o.r || 150, half * 0.62)), k = clamp(Math.min(B.w, B.h) / 900, 0.65, 1.2);
     return { x: o.x, y: o.y, R, k, sq: 0.42, maxRf: Math.max(1.1, Math.min((half * 0.9) / R, (B.h * 0.42) / (R * 0.42))) };

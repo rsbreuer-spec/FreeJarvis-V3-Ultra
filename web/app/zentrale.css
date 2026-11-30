@@ -1,33 +1,95 @@
 /* Project FreeJarvis · © Max Kröner · Lizenz: PolyForm Noncommercial 1.0.0 (siehe LICENSE) */
-/* Project FreeJarvis · Zentrale (Hauptoberfläche) */
-body.zentrale { overflow: hidden; }
+/* Project FreeJarvis · Zentrale (Hauptoberfläche): Kopfzeile mit Navigation, große Mitte für den Orb, frei
+   schwebende Widget-Fenster links, Chat rechts. Unter 900 px alles untereinander. */
+body.zentrale {
+  overflow: hidden;
+  --kopf: 56px;                                   /* real header height, set by app/shell.js */
+  --oben: calc(var(--kopf) + 24px);
+  --chat: clamp(340px, 23vw, 440px);
+  --fenster: 232px;
+  --rechts: calc(var(--chat) + 24px);
+  --zone: calc(var(--fenster) + 24px);            /* kept free for widget windows left of the orb */
+}
+body.zentrale.ohne-widgets { --zone: calc(var(--chat) + 24px); }
+@media (min-width: 1700px) { body.zentrale, body.zentrale.ohne-widgets { --zone: calc(var(--fenster) * 2 + 34px); } }
+body.zentrale:has(#chat-panel.zu) { --rechts: var(--zone); }
 .thema-gl { position: fixed; top: 0; left: 0; height: 100vh; width: 100vw; z-index: 0; display: block; }
 #kern { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; }
-.zentrale .oben, .zentrale .schiene, .zentrale .widgets, .zentrale .buehne, .zentrale .chat-panel, .zentrale .schublade { position: fixed; z-index: 2; }
+.zentrale .oben, .zentrale .buehne, .zentrale .chat-panel, .zentrale .schublade { position: fixed; z-index: 2; }
 
-.oben { top: 12px; left: 12px; right: 12px; height: 54px; display: flex; align-items: center; gap: 14px; padding: 0 16px; border-radius: 999px; }
+/* ------------------------------------------------------------------ header */
+.zentrale .oben { z-index: 4; }
+.oben { top: 12px; left: 12px; right: 12px; min-height: 56px; display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 16px; border-radius: 28px; }
+.oben > * { flex: none; }
 .marke { display: flex; align-items: center; gap: 10px; }
 .marke strong { letter-spacing: .12em; text-transform: uppercase; font-size: 14px; }
 .ring.klein { width: 22px; height: 22px; border-width: 2px; }
-.modellwahl select { width: auto; max-width: 280px; padding: 5px 10px; border-radius: 999px; font-size: 13px; }
+.modellwahl { width: 210px; }
+.modellwahl select { width: 100%; padding: 5px 10px; border-radius: 999px; font-size: 13px; text-overflow: ellipsis; }
 .versteckt { display: none; }
-.zustand { font-size: 13px; min-width: 120px; }
-.werkzeuge { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+/* The status text gives way first; its dot has the colour of the orb */
+.oben > .zustand { flex: 0 1 150px; min-width: 70px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.zustand::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--orb-farbe, var(--akzent)); }
+.oben .werkzeuge { margin-left: 0; }
+.oben .werkzeuge:not(:has(> :not([hidden]))) { display: none; }
+.werkzeuge .knopf .ic { width: 18px; height: 18px; }
+#widget-knopf { font-size: 13px; padding: 7px 12px; gap: 6px; }
 
-.schiene { top: 80px; left: 12px; bottom: 12px; width: 76px; display: flex; flex-direction: column; gap: 6px; padding: 10px 8px; align-items: stretch; }
-.schiene button, .schiene a { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 4px; border: 1px solid transparent; border-radius: 12px; background: none; color: var(--text); font: inherit; font-size: 20px; cursor: pointer; text-decoration: none; }
-.schiene span { font-size: 10px; color: var(--leise); letter-spacing: .04em; }
-.schiene button:hover, .schiene a:hover { background: var(--flaeche-2); }
+.schiene { display: flex; align-items: center; gap: 2px; margin: 0 auto; }
+.schiene a, .schiene button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; min-width: 36px; padding: 0 10px; border: 1px solid transparent; border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 13px; text-decoration: none; white-space: nowrap; cursor: pointer; transition: background calc(.15s * var(--tempo)), border-color calc(.15s * var(--tempo)); }
+.schiene a:hover, .schiene button:hover { background: var(--flaeche-2); }
 .schiene button.aktiv { border-color: var(--akzent-mittel); background: var(--akzent-weich); }
 .schiene button:disabled { opacity: .35; cursor: default; }
-.schiene a.unten { margin-top: auto; }
+.schiene .ic { width: 18px; height: 18px; stroke-width: 1.5; }
+.schiene button.aktiv .ic, .schiene a:hover .ic { color: var(--akzent-glanz); }
+.schiene .trenner { width: 1px; height: 20px; margin: 0 6px; background: var(--rand-stark); }
+.schiene a:has(.offen) { border-color: var(--akzent); color: var(--akzent-glanz); }
 
-.widgets { top: 80px; left: 100px; width: 250px; bottom: 12px; display: flex; flex-direction: column; gap: 10px; overflow: auto; padding-right: 4px; }
-.kachel { padding: 12px 14px; border-radius: var(--radius); background: var(--flaeche); border: 1px solid var(--rand); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); }
-.kachel h3 { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--leise); margin-bottom: 6px; font-weight: 600; }
-.kachel .gross { font-size: 30px; font-weight: 300; line-height: 1.1; }
+/* Not enough room in one row: app/shell.js adds these step by step. Hidden labels stay readable for screen readers. */
+.oben.kompakt .schiene span, .oben.kompakt #widget-knopf span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.oben.kompakt .schiene a, .oben.kompakt .schiene button { padding: 0; }
+.oben.kompakt .schiene a:has(.offen) { width: 36px; }
+.oben.kompakt .schiene .trenner { margin: 0 3px; }
+.oben.kompakt #widget-knopf { padding: 7px 10px; }
+.zentrale .oben.enger .marke strong, .zentrale .oben.enger #live-kosten, .zentrale .oben.enger .waechter select { display: none; }
+.zentrale .oben.enger .waechter > span { max-width: 110px; }
+.oben.enger .modellwahl { width: 160px; }
+.oben.umbruch { flex-wrap: wrap; }
+.oben.umbruch .schiene { order: 9; flex: 1 0 100%; justify-content: center; }
+
+/* ------------------------------------------------------------------ widget menu and floating windows */
+.menue { position: fixed; inset: auto; margin: 0; min-width: 250px; max-height: calc(100vh - var(--oben) - 12px); overflow: auto; padding: 8px; color: var(--text); background: color-mix(in srgb, var(--grund-2) 94%, transparent); }
+.menue label { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+.menue label:hover { background: var(--flaeche-2); }
+.menue label small { margin-left: auto; color: var(--leise); font-size: 12px; }
+.menue label.gesperrt { opacity: .5; cursor: default; }
+.menue input { width: 16px; height: 16px; margin: 0; accent-color: var(--akzent); }
+.menue .knopf { width: 100%; justify-content: center; margin-top: 8px; font-size: 13px; }
+
+.fenster-ebene { position: fixed; inset: 0; z-index: 3; pointer-events: none; }
+.kachel { border-radius: var(--radius); background: color-mix(in srgb, var(--grund) 62%, transparent); border: 1px solid var(--rand); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); box-shadow: 0 10px 28px rgba(0, 0, 0, .28); }
+/* light scheme: the scenes of 2.1 stay dark behind the panels, so these need to be nearly opaque */
+html[data-schema="hell"] .kachel, html[data-schema="hell"] body.zentrale .glas { background: var(--flaeche-2); }
+html[data-schema="hell"] .kachel { box-shadow: var(--schatten); }
+.fenster { position: absolute; width: var(--fenster); pointer-events: auto; transition: border-color calc(.15s * var(--tempo)); }
+.fenster:not(.platziert) { visibility: hidden; }
+.fenster:hover, .fenster:focus-within { border-color: var(--rand-stark); }
+.fenster.zieht { border-color: var(--akzent); }
+.fenster-kopf { display: flex; align-items: center; gap: 2px; padding: 5px 5px 5px 14px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.fenster.zieht .fenster-kopf { cursor: grabbing; }
+.fenster-kopf h3 { flex: 1; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fenster-knopf { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--leise); cursor: pointer; }
+.fenster-knopf:hover { background: var(--flaeche-2); color: var(--text); }
+.fenster-knopf .ic { width: 15px; height: 15px; }
+.winkel { width: 7px; height: 7px; margin-top: -3px; border: solid currentColor; border-width: 0 1.6px 1.6px 0; transform: rotate(45deg); transition: transform calc(.18s * var(--tempo)) ease-out; }
+.fenster.zu .winkel { margin: 0 3px 0 0; transform: rotate(-45deg); }
+.fenster .rumpf { padding: 0 14px; }
+.fenster .inhalt { padding-bottom: 12px; }
+.fenster.zu .rumpf { height: 0; overflow: hidden; visibility: hidden; }
+
+.kachel .gross { font-size: 28px; font-weight: 300; line-height: 1.15; }
 .kachel .balken { height: 6px; border-radius: 3px; background: var(--flaeche-2); overflow: hidden; margin: 4px 0 8px; }
-.kachel .balken i { display: block; height: 100%; background: var(--akzent); box-shadow: 0 0 8px var(--akzent); transition: width calc(.6s * var(--tempo)); }
+.kachel .balken i { display: block; height: 100%; background: var(--akzent); transition: width calc(.6s * var(--tempo)); }
 .kachel ul { margin: 0; padding-left: 16px; font-size: 13px; }
 .kachel small { color: var(--leise); }
 .kachel .kosten-zahlen { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; }
@@ -37,40 +99,67 @@ body.zentrale { overflow: hidden; }
 .kachel .kosten-verlauf i { flex: 1; background: var(--akzent-mittel); border-radius: 2px 2px 0 0; }
 .kachel .kosten-verlauf i:last-child { background: var(--akzent); }
 .kachel .knopf.klein { margin-top: 8px; padding: 6px 12px; font-size: 12px; width: 100%; justify-content: center; }
+.kachel .warnzeile { display: block; margin-top: 6px; color: var(--warn); font-size: 13px; }
 
-.buehne { left: 362px; right: 452px; bottom: 40px; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
-.live { min-height: 24px; font-size: 18px; color: var(--akzent-glanz); text-align: center; }
-.untertitel { max-width: 640px; text-align: center; font-size: 16px; color: var(--text); opacity: .85; text-shadow: 0 2px 12px var(--grund); }
+/* System widget: drives and the two uptimes */
+.wert { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--leise); font-variant-numeric: tabular-nums; }
+.wert b { font-weight: 600; color: var(--text); }
+.kachel .laufwerke .balken { height: 4px; margin: 2px 0 6px; }
+.kachel .knapp .wert, .kachel .knapp .wert b { color: var(--warn); }
+.kachel .knapp .balken i { background: var(--warn); }
+.laufzeiten { display: grid; margin-top: 4px; border-top: 1px solid var(--rand); padding-top: 6px; }
 
-.chat-panel { top: 80px; right: 12px; bottom: 12px; width: 428px; display: flex; flex-direction: column; overflow: hidden; }
+/* ------------------------------------------------------------------ orb: stage and state colours (app/buehne.js) */
+.buehne { top: var(--oben); left: var(--zone); right: var(--rechts); bottom: 34px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 8px; pointer-events: none; }
+.live { min-height: 24px; font-size: 18px; color: var(--akzent-glanz); text-align: center; text-shadow: 0 2px 12px var(--grund); }
+.untertitel { max-width: 640px; text-align: center; font-size: 16px; color: var(--text); opacity: .9; text-shadow: 0 2px 12px var(--grund); }
+
+/* Three layers above the animation, whatever draws it: the hue of the state, dimming at rest, a glow around the orb */
+.orb-farbe, .orb-dunkel, .orb-glanz { position: fixed; z-index: 0; pointer-events: none; }
+.orb-farbe, .orb-dunkel { top: 0; left: 0; width: 100vw; height: 100vh; }
+.orb-farbe { background: var(--orb-farbe, transparent); mix-blend-mode: color; opacity: .92; transition: background-color calc(.45s * var(--tempo)), opacity calc(.45s * var(--tempo)); }
+.orb-dunkel { background: var(--grund); opacity: 0; transition: opacity calc(.5s * var(--tempo)); }
+.orb-glanz { width: var(--orb-d, 70vmin); height: var(--orb-d, 70vmin); translate: -50% -50%; border-radius: 50%; mix-blend-mode: screen; opacity: 0;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--orb-farbe) 40%, transparent), color-mix(in srgb, var(--orb-farbe) 30%, transparent) 48%, color-mix(in srgb, var(--orb-farbe) 10%, transparent) 74%, transparent); }
+html[data-schema="hell"] body:not([data-thema]) .orb-glanz { mix-blend-mode: multiply; }     /* light background */
+html[data-schema="hell"] body[data-thema] .orb-dunkel { background: #000; }                  /* dark scene */
+body.orb-original .orb-farbe { opacity: 0; }
+
+body[data-orb="ruhe"] .orb-dunkel { opacity: .5; animation: orb-ruhe-dunkel 6s ease-in-out infinite; }
+body[data-orb="ruhe"] .orb-glanz { opacity: .16; animation: orb-ruhe-glanz 6s ease-in-out infinite; }
+body[data-orb="hoeren"] .orb-glanz { opacity: calc(.6 + var(--orb-pegel, 0) * .4); scale: calc(1 + var(--orb-pegel, 0) * .16); }
+body[data-orb="denken"] .orb-dunkel { opacity: .1; animation: orb-denken-dunkel 1.15s ease-in-out infinite; }
+body[data-orb="denken"] .orb-glanz { opacity: .6; animation: orb-denken-glanz 1.15s ease-in-out infinite; }
+body[data-orb="sprechen"] .orb-glanz { opacity: calc(.4 + var(--orb-pegel, 0) * .6); scale: calc(.92 + var(--orb-pegel, 0) * .32); }
+body[data-orb="fehler"] .orb-farbe { transition: none; opacity: .95; }
+body[data-orb="fehler"] .orb-glanz { opacity: .9; animation: orb-fehler .45s ease-out 3; }
+@keyframes orb-ruhe-dunkel { 0%, 100% { opacity: .64; } 50% { opacity: .36; } }
+@keyframes orb-ruhe-glanz { 0%, 100% { opacity: .08; scale: .94; } 50% { opacity: .3; scale: 1.03; } }
+@keyframes orb-denken-dunkel { 0%, 100% { opacity: .38; } 50% { opacity: 0; } }
+@keyframes orb-denken-glanz { 0%, 100% { opacity: .2; scale: .9; } 50% { opacity: .85; scale: 1.08; } }
+@keyframes orb-fehler { 0% { opacity: .1; scale: .9; } 35% { opacity: 1; scale: 1.1; } 100% { opacity: .25; scale: 1; } }
+html[data-bewegung="wenig"] .orb-dunkel, html[data-bewegung="wenig"] .orb-glanz { animation: none !important; }
+
+/* ------------------------------------------------------------------ chat and conversations */
+.chat-panel { top: var(--oben); right: 12px; bottom: 12px; width: var(--chat); display: flex; flex-direction: column; overflow: hidden; }
 .chat-panel #nachrichten { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .chat-panel .eingabe { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--rand); align-items: flex-end; }
-.chat-panel textarea { flex: 1; resize: none; max-height: 160px; border-radius: 14px; }
+.chat-panel textarea { flex: 1; min-width: 0; resize: none; max-height: 160px; border-radius: 14px; }
+.chat-panel textarea:placeholder-shown { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mikro { flex: none; }
+#mikro .ic { width: 20px; height: 20px; }
 #mikro.an { background: var(--akzent); color: #000; box-shadow: 0 0 18px var(--akzent); }
 #mikro.gesperrt { opacity: .4; }
 .chat-panel.zu { display: none; }
 
-.schublade { top: 80px; left: 100px; width: 300px; bottom: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; z-index: 3 !important; }
+.schublade { top: var(--oben); left: 12px; width: 300px; bottom: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; z-index: 5 !important; }
+.zentrale .schublade { background: color-mix(in srgb, var(--grund-2) 90%, transparent); }
 .schublade #liste { overflow: auto; display: flex; flex-direction: column; gap: 4px; }
 .schublade #liste button { text-align: left; background: none; border: 1px solid transparent; color: var(--text); padding: 8px 10px; border-radius: 8px; cursor: pointer; font: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .schublade #liste button:hover, .schublade #liste button.aktiv { border-color: var(--rand); background: var(--flaeche-2); }
 
-@media (max-width: 1100px) { .widgets { display: none; } .buehne { left: 100px; } }
-@media (max-width: 760px) {
-  .schiene { top: auto; bottom: 0; left: 0; right: 0; width: auto; height: 64px; flex-direction: row; border-radius: 0; padding: 6px; }
-  .schiene a.unten { margin: 0; }
-  .chat-panel { left: 8px; right: 8px; width: auto; bottom: 72px; top: 76px; }
-  .buehne { display: none; }
-  .oben { left: 8px; right: 8px; gap: 8px; }
-  .zustand, .modellwahl { display: none; }
-  .schublade { left: 8px; right: 8px; width: auto; bottom: 72px; }
-}
-
-/* Symbole in Leiste und Kopf */
-.schiene .ic { width: 22px; height: 22px; stroke-width: 1.5; }
-.schiene button.aktiv .ic, .schiene a:hover .ic { color: var(--akzent-glanz); }
-.werkzeuge .knopf .ic { width: 18px; height: 18px; }
-#mikro .ic { width: 20px; height: 20px; }
+/* Plugin geminilive: its canvas panel lies over the stage */
+body.zentrale .live-leinwand { top: var(--oben); left: var(--zone); right: var(--rechts); max-height: calc(100vh - var(--oben) - 48px); }
 
 /* Kreisende Bots */
 #bots-ebene { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none; }
@@ -83,10 +172,34 @@ body.bot-hover { cursor: pointer; }
 .botkarte .arbeitet { color: var(--akzent-glanz); }
 .botkarte .zeile { margin-top: 6px; }
 
-/* Fußzeile: Lizenz und Copyright, dezent */
-.fuss { position: fixed; z-index: 2; left: 50%; transform: translateX(-50%); bottom: 10px; font-size: 11px; color: var(--leise); opacity: .7; display: flex; gap: 10px; }
+/* Fußzeile: Lizenz und Copyright, dezent, unter dem Orb */
+.fuss { position: fixed; z-index: 2; left: calc((var(--zone) + 100vw - var(--rechts)) / 2); transform: translateX(-50%); bottom: 10px; font-size: 11px; color: var(--leise); display: flex; gap: 10px; white-space: nowrap; }
 .fuss a { color: var(--leise); text-decoration: none; }
 .fuss a:hover { color: var(--akzent-glanz); }
-.fuss:has(a.offen) { opacity: 1; }
-.fuss a.offen { color: var(--akzent-glanz); text-decoration: underline; }
-@media (max-width: 760px) { .fuss { display: none; } }
+
+/* ------------------------------------------------------------------ narrow screens: one column, the page scrolls
+   (width also in app/widgets.js) */
+@media (max-width: 899px) {
+  html:has(> body.zentrale), body.zentrale { height: auto; }
+  body.zentrale { overflow: visible; min-height: 100vh; display: flex; flex-direction: column; gap: 8px; padding: 8px; --buehne-hoch: clamp(200px, 34vh, 320px); }
+  .zentrale .oben, .zentrale .buehne, .zentrale .chat-panel, .fenster-ebene, .fuss { position: relative; inset: auto; }
+  .oben { order: 1; flex-wrap: wrap; gap: 6px 8px; padding: 8px 10px; border-radius: var(--radius); }
+  .oben > .modellwahl { flex: 1 1 130px; width: auto; }
+  .oben > .zustand { flex: 1 1 90px; }
+  .oben::after { content: ""; order: 8; flex-basis: 100%; }          /* navigation and widget button: the last row */
+  .oben .schiene { order: 9; flex: 1 1 0; min-width: 0; justify-content: space-between; gap: 0; margin: 0; }
+  .oben #widget-knopf { order: 10; }
+  .oben .schiene span, .oben #widget-knopf span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .oben .schiene a, .oben .schiene button { flex: 0 1 40px; min-width: 0; padding: 0; height: 40px; }
+  .oben .schiene .trenner { margin: 0; }
+  .zentrale .oben .marke strong { display: none; }
+  .zentrale .buehne { order: 2; height: var(--buehne-hoch); flex: none; }
+  .zentrale .chat-panel { order: 3; width: auto; flex: none; height: max(360px, calc(100vh - var(--kopf) - var(--buehne-hoch) - 32px)); height: max(360px, calc(100dvh - var(--kopf) - var(--buehne-hoch) - 32px)); }
+  .zentrale .chat-panel.zu { display: none; }
+  .fenster-ebene { order: 4; display: flex; flex-direction: column; gap: 8px; pointer-events: auto; }
+  .fenster { position: relative; width: auto; }
+  .fenster-kopf { cursor: default; touch-action: auto; }
+  .fuss { order: 5; transform: none; justify-content: center; flex-wrap: wrap; }
+  .zentrale .schublade { left: 8px; right: 8px; width: auto; bottom: 8px; }
+  body.zentrale .live-leinwand { left: 8px; right: 8px; max-height: calc(100vh - var(--oben) - 16px); }
+}

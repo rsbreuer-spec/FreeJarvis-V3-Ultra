@@ -35,7 +35,7 @@ def _app_mit_plugins(daten, module):
 
 class GeraetePluginTest(HeimnetzBasis):
     """Loads the real plugins (a copy, so edits in the repository do not matter while the tests run)."""
-    module = ("system", "geraete", "ki", "kosten", "homeassistant", "pc")
+    module = ("system", "geraete", "ki", "kosten", "homeassistant", "pc", "erweiterungen")
 
     @classmethod
     def setUpClass(cls):
@@ -58,6 +58,8 @@ class GeraetePluginTest(HeimnetzBasis):
         for name in set(werkzeuge.REGISTER) - cls.vorher:
             del werkzeuge.REGISTER[name]
         sicherheit.CONNECT_ERLAUBT.pop("/plugins/geminilive/", None)
+        for seite in ("/", "/index.html"):
+            sicherheit.CONNECT_SEITEN.pop(seite, None)
         cls.umgebung.stop()
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
@@ -261,8 +263,57 @@ class GeraetePluginTest(HeimnetzBasis):
         for recht in ("camera=(self)", "microphone=(self)"):
             self.assertIn(recht, r.getheader("Permissions-Policy"))
         self.assertEqual(self.https("GET", "/plugins/geminilive/web/mikro.js", cookie=handy)[0], 200)
-        s, r, _ = self.https("GET", "/", cookie=handy)
-        self.assertIn("connect-src 'self';", r.getheader("Content-Security-Policy"))
+
+    # ------------------------------------------------------------------ Gemini Live in the Zentrale
+    def csp(self, pfad, cookie):
+        return self.https("GET", pfad, cookie=cookie)[1].getheader("Content-Security-Policy")
+
+    def test_csp_nur_zentrale_und_nur_solange_aktiv(self):
+        handy = self.geraet()
+        offen = "connect-src 'self' wss://generativelanguage.googleapis.com;"
+        for pfad in ("/", "/?x=1", "/index.html"):
+            self.assertIn(offen, self.csp(pfad, handy), pfad)
+        andere = ("/einstellungen.html", "/einrichtung.html", "/gehirn.html", "/studio.html", "/welt.html",
+                  "/lizenz.html", "/koppeln.html", "/kern/chat.js", "/app/shell.js", "/api/status", "/nix.html",
+                  "/plugins/anwesenheit/web/waechter.js")
+        for pfad in andere:
+            self.assertIn("connect-src 'self';", self.csp(pfad, handy), pfad)
+        try:
+            self.schalten("geminilive", False)
+            for pfad in ("/", "/index.html"):
+                self.assertIn("connect-src 'self';", self.csp(pfad, handy), pfad)
+        finally:
+            self.schalten("geminilive", True)
+        self.assertIn(offen, self.csp("/", handy))
+
+    def test_skripte_der_zentrale(self):
+        handy = self.geraet()
+        gl = ["/plugins/geminilive/web/" + n
+              for n in ("leinwand.js", "live-kern.js", "auflegen.js", "weckwort.js", "zentrale.js")]
+        an = "/plugins/anwesenheit/web/waechter.js"
+        skripte = lambda: self.https("GET", "/api/plugins/zentrale", cookie=handy)[2]["skripte"]
+        self.assertEqual(skripte(), [an] + gl)
+        for pfad in skripte():
+            self.assertEqual(self.https("GET", pfad, cookie=handy)[0], 200, pfad)
+        for pfad in ("/plugins/geminilive/web/leinwand.css", "/plugins/geminilive/web/zentrale.css",
+                     "/plugins/anwesenheit/web/waechter.css"):
+            self.assertEqual(self.https("GET", pfad, cookie=handy)[0], 200, pfad)
+        try:
+            self.schalten("geminilive", False)
+            self.assertEqual(skripte(), [an])
+        finally:
+            self.schalten("geminilive", True)
+        # switched on, but the Python code is not loaded yet (no restart): its scripts wait
+        geladen = {k: v for k, v in self.app.plugins.geladen.items() if k != "geminilive"}
+        with mock.patch.object(self.app.plugins, "geladen", geladen):
+            self.assertEqual(skripte(), [an])
+        # the other plugin lists stay closed for devices
+        self.assertEqual(self.https("GET", "/api/plugins", cookie=handy)[0], 403)
+
+    def test_sprachmodus_auf_dem_handy(self):
+        s, _, j = self.https("GET", GL + "status", cookie=self.geraet())
+        self.assertEqual((s, j["modus"]), (200, "gemini_live"))
+        self.assertNotIn("AIza-geheim", str(j))
 
 
 class ManifestTest(unittest.TestCase):
@@ -275,6 +326,14 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(m["geraet_pc"], ["/api/plugin/abc/laden"])
         self.assertEqual(m["geraet_ohne_pc"], {"abc_an": False, "abc_pfad": ""})
         self.assertNotIn("geraet_nutzung", self.pruefen())
+
+    def test_zentrale_skripte(self):
+        self.assertEqual(self.pruefen(zentrale=["a.js", "b-2_c.js"])["zentrale"], ["a.js", "b-2_c.js"])
+        self.assertNotIn("zentrale", self.pruefen())
+        for wert in ("a.js", ["../a.js"], ["web/a.js"], ["a.css"], ["a.min.js"], [".a.js"], ["a.js\n"], [5],
+                     ["https://example.org/a.js"], ["a.js"] * 11):
+            with self.assertRaises(plugins_mod.PluginFehler, msg=wert):
+                self.pruefen(zentrale=wert)
 
     def test_nur_eigene_routen(self):
         schlecht = ("/api/einstellungen", "/api/plugin/abcd/start", "/api/plugin/xyz/start", "/api/plugin/abc/",

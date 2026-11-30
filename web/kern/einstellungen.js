@@ -221,6 +221,7 @@
     if (aktiv === "datenschutz") datenschutzBild(inhalt);
     if (aktiv === "ki") for (const [a, n] of [["ollama", "Ollama"], ["openai", "ChatGPT"], ["gemini", "Gemini"], ["openrouter", "OpenRouter"], ["claude", "Claude"]]) unten.appendChild(testknopf("Test " + n, "/api/ki/testen", { anbieter: a }));
     if (aktiv === "mail") unten.appendChild(testknopf("Verbindung testen", "/api/mail/testen", {}));
+    if (aktiv === "stimme") unten.appendChild(testknopf("Ersatz-Stimme prüfen", "/api/hoeren/testen", {}));
     if (!opts.length) inhalt.appendChild(J.el("p", { class: "leise" }, "Keine Einstellungen in diesem Bereich."));
     else inhalt.appendChild(unten);
   }

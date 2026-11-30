@@ -41,7 +41,8 @@ Ein Plugin ist ein Programm. Ein Plugin mit `modul.py` hat dieselben Rechte wie 
 - Beim Einschalten wird eine Prüfsumme über alle Dateien gespeichert. Ändert sich danach eine Datei, ist das Plugin
   wieder aus, bis du erneut bestätigst.
 - Beim Installieren aus einer .zip werden Pfade, Größe (25 MB gepackt, 100 MB entpackt), Anzahl (500) und Dateiarten
-  geprüft. Programme und Systemskripte (.exe, .dll, .bat, .ps1, .sh …) werden abgelehnt.
+  geprüft. Programme und Systemskripte (.exe, .dll, .bat, .ps1, .sh …) werden abgelehnt. Erlaubt sind auch Modelle,
+  die im Browser laufen (.wasm, .onnx; Beispiel: das Weckwort von `geminilive`).
 - Ein fehlerhaftes Plugin wird beim Start übersprungen und unter Updates & Plugins gemeldet. Jarvis läuft weiter.
 
 **Installiere nur Plugins aus einer Quelle, der du vertraust.**
@@ -70,10 +71,14 @@ plugins/<id>/
   "beschreibung": "Was das Plugin tut, in einem Satz.",
   "mindest_version": "3.0.0",
   "oberflaeche": {"name": "Polarlicht", "beschreibung": "…", "farben": ["#020712", "#3dffb0", "#c9fff0"]},
-  "seite": "index.html"
+  "seite": "index.html",
+  "zentrale": ["zentrale.js"]
 }
 ```
 
+- `zentrale` (optional): Skripte aus `web/`, die die Zentrale nachlädt, solange das Plugin aktiv ist (höchstens 10,
+  in dieser Reihenfolge; Namen aus Buchstaben, Ziffern, `_` und `-`). Sie laufen nach dem Laden der Seite, also nicht
+  auf `DOMContentLoaded` warten.
 - `id`: Kleinbuchstaben, Ziffern und `_`, 2 bis 31 Zeichen. **Der Ordner muss genauso heißen.**
 - `mindest_version`: Ältere Jarvis-Versionen lehnen das Plugin dann mit klarer Meldung ab.
 - `oberflaeche`: nur, wenn `oberflaeche.js` dabei ist. In der Galerie heißt sie dann `p_<id>`.

@@ -12,6 +12,7 @@ import os
 import re
 import socket
 import ssl
+import time
 import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,7 +32,7 @@ DATEITYPEN = {
     ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".woff2": "font/woff2", ".wasm": "application/wasm",
     ".txt": "text/plain; charset=utf-8", ".webmanifest": "application/manifest+json",
     ".tflite": "application/octet-stream", ".binarypb": "application/octet-stream", ".data": "application/octet-stream",
-    ".bin": "application/octet-stream",
+    ".bin": "application/octet-stream", ".onnx": "application/octet-stream",
 }
 
 
@@ -265,10 +266,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.fehler_senden(405 if andere else 404, "Unbekannte Schnittstelle: " + pfad[:100])
         daten = {}
         if schreibend:
+            grenze = app.grenzen.get((methode, pfad), MAX_KOERPER)
             try:
-                daten = self._koerper(app.grenzen.get((methode, pfad), MAX_KOERPER))
+                daten = self._koerper(grenze)
             except JarvisFehler as e:
-                return self.fehler_senden(e.code, e.text)
+                self.fehler_senden(e.code, e.text)          # first the answer: rejected by the length alone
+                if e.code == 413:
+                    self._verwerfen(2 * grenze)
+                return
         query = {k: v[-1] for k, v in urllib.parse.parse_qs(teile.query, max_num_fields=50).items()} \
             if teile.query else {}
         anfrage = Anfrage(methode, pfad, query, daten, self.headers, app, self, geraet=geraet,
@@ -312,6 +317,22 @@ class Handler(BaseHTTPRequestHandler):
                 self.rfile.read(int(laenge))
             except OSError:
                 pass
+
+    def _verwerfen(self, hoechstens):
+        """After "too large": read and drop what the sender is still pushing, at most `hoechstens` bytes and a few
+        seconds. Closing with unread data makes Windows reset the connection, and the answer is lost."""
+        laenge = (self.headers.get("Content-Length") or "").strip()
+        rest = min(int(laenge), hoechstens) if laenge.isdigit() else 0
+        ende = time.monotonic() + 5
+        try:
+            self.connection.settimeout(1)
+            while rest > 0 and time.monotonic() < ende:
+                stueck = self.rfile.read1(min(rest, 65536))
+                if not stueck:
+                    break
+                rest -= len(stueck)
+        except (OSError, ValueError):
+            pass
 
     def _koerper(self, grenze=MAX_KOERPER):
         if self.headers.get("Transfer-Encoding"):

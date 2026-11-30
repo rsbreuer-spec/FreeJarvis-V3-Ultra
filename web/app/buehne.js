@@ -99,7 +99,7 @@
   function kippen(dt) {
     const m = B.maus, ok = mausAn && !(B.theme && B.theme.kippen === false) && m.an > 0.05;
     const kurve = (v) => { const a = Math.max(-1, Math.min(1, v)); return a * (0.35 + 0.65 * a * a); };
-    const zx = ok ? kurve((m.sx + versatz - innerWidth / 2) / (innerWidth / 2)) : 0, zy = ok ? kurve((m.sy - innerHeight / 2) / (innerHeight / 2)) : 0;
+    const zx = ok ? kurve((m.sx + versatz - innerWidth / 2) / (innerWidth / 2)) : 0, zy = ok ? kurve((m.sy + voben - innerHeight / 2) / (innerHeight / 2)) : 0;
     const h = Math.min(0.04, dt);
     for (const [w, k, v, z] of [[3.1, "kx", "vx", zx], [2.7, "ky", "vy", zy]]) { kipp[v] += (w * w * (z - kipp[k]) - 2 * w * kipp[v]) * h; kipp[k] += kipp[v] * h; }
     const ziele = [cv, ersatz.gl].filter(Boolean);
@@ -107,49 +107,120 @@
       kipp.kx = kipp.ky = kipp.vx = kipp.vy = 0; ziele.forEach((z) => { if (z.style.transform) z.style.transform = ""; }); return;
     }
     const t = "perspective(1600px) rotateX(" + (-kipp.ky * 3.2).toFixed(3) + "deg) rotateY(" + (kipp.kx * 4.2).toFixed(3) + "deg) scale(1.06)";
-    ziele.forEach((z) => { z.style.transformOrigin = (B._mx || innerWidth / 2) + "px 46%"; z.style.transform = t; });
+    ziele.forEach((z) => {
+      const eigen = z === cv ? [0, 0] : [versatz, voben];            // the WebGL canvas starts off screen
+      z.style.transformOrigin = (mitte.x - eigen[0]) + "px " + (mitte.y - eigen[1]) + "px"; z.style.transform = t;
+    });
   }
 
   // ------------------------------------------------------------------ Signale aus der Zentrale
-  let pegel = 0, wort = 0;
+  let pegel = 0, ausgabe = null, wort = 0;
   window.addEventListener("jarvis-zustand", (e) => {
-    const s = ZUSTAND[(e.detail || {}).zustand] || "idle";
+    const z = (e.detail || {}).zustand;
+    if (z === "fehler") return orbFehler();                    // a flash only, the state underneath stays
+    const s = ZUSTAND[z] || "idle";
     if (s !== B.state) { B.state = s; B.S.pulse = Math.min(1, B.S.pulse + 0.5); B.emit("state", s); }
+    ansicht = ANSICHT[z] || "ruhe";
+    orbZeigen();
+    orbBewegen();
   });
-  window.addEventListener("jarvis-pegel", (e) => { pegel = Math.max(0, Math.min(1, (e.detail || {}).pegel || 0)); });
+  window.addEventListener("jarvis-pegel", (e) => {
+    const d = e.detail || {};
+    pegel = Math.max(0, Math.min(1, d.pegel || 0));
+    ausgabe = typeof d.ausgabe === "number" ? Math.max(0, Math.min(1, d.ausgabe * 1.6)) : null;
+  });
   window.addEventListener("jarvis-werkzeug", (e) => { B.S.pulse = 1; B.emit("module", (e.detail || {}).name || ""); });
   const BLOCK = "button, a, input, select, textarea, .glas, .kachel, .botkarte";
   addEventListener("pointermove", (e) => {
     const m = B.maus;
     m.frei = !(e.target.closest && e.target.closest(BLOCK));
     if (!m.frei) return;
-    m.x = e.clientX - versatz; m.y = e.clientY; m.zuletzt = performance.now();
+    m.x = e.clientX - versatz; m.y = e.clientY - voben; m.zuletzt = performance.now();
   }, { passive: true });
   addEventListener("pointerdown", (e) => {
     if (e.button || (e.target.closest && e.target.closest(BLOCK))) return;   // nur Klicks auf den freien Hintergrund
-    B.maus.waves.push({ x: e.clientX - versatz, y: e.clientY, t: 0 }); if (B.maus.waves.length > 5) B.maus.waves.shift();
+    B.maus.waves.push({ x: e.clientX - versatz, y: e.clientY - voben, t: 0 }); if (B.maus.waves.length > 5) B.maus.waves.shift();
   });
 
-  // ------------------------------------------------------------------ Zeichnen
-  let W = 0, H = 0, DPR = 1, versatz = 0, letzt = performance.now(), aktiv = false, farbe = "grundfarbe", basis = "#36d6ff";
+  // ------------------------------------------------------------------ Zustandsfarben (Kern und jede Oberfläche)
+  // Three layers above the animation (styles in app/zentrale.css): hue, dimming at rest, glow around the orb. The
+  // colours come from the settings "zustand_…"; "fehler" only flashes.
+  const ANSICHT = { bereit: "ruhe", hoeren: "hoeren", denken: "denken", sprechen: "sprechen" };
+  const FARBEN = { ruhe: "#5c7a99", hoeren: "#14e394", denken: "#ffb020", fehler: "#ff3347" };
+  const FEHLER_MS = 1400;
+  let ansicht = "ruhe", orbWerte = {}, fehlerZeit = 0, orbPegel = 0, orbLaeuft = false;
+  const schicht = (klasse) => { const d = document.createElement("div"); d.className = klasse; d.setAttribute("aria-hidden", "true"); return d; };
+  const glanz = schicht("orb-glanz");
+  cv.after(schicht("orb-farbe"), schicht("orb-dunkel"), glanz);
 
-  function mitteX() {
-    // Mitte der freien Bühne zwischen Widgets und Chat (wie beim Kern)
-    const links = innerWidth > 1100 ? 362 : innerWidth > 760 ? 100 : 0;
-    const chat = document.getElementById("chat-panel");
-    const rechts = innerWidth > 760 && chat && !chat.classList.contains("zu") ? 452 : 0;
-    return links + (innerWidth - links - rechts) / 2;
+  function orbZeigen() {
+    const z = fehlerZeit ? "fehler" : ansicht;
+    const grund = z === "sprechen" && orbWerte.zustand_sprechen !== "eigene";          // speaking: the accent colour
+    document.body.dataset.orb = z;
+    document.body.style.setProperty("--orb-farbe", grund ? "var(--akzent)" : orbWerte["zustand_farbe_" + z] || FARBEN[z] || "var(--akzent)");
+    document.body.classList.toggle("orb-original", grund && orbWerte.oberflaeche_farbe === "original");
   }
+  function orbFehler() {
+    if (fehlerZeit) { clearTimeout(fehlerZeit); delete document.body.dataset.orb; void glanz.offsetWidth; }   // flash again
+    fehlerZeit = setTimeout(() => { fehlerZeit = 0; orbZeigen(); }, FEHLER_MS);
+    orbZeigen();
+  }
+  // Listening and speaking: the glow follows the level of the microphone or of the voice
+  function orbBewegen() {
+    if (orbLaeuft || (ansicht !== "hoeren" && ansicht !== "sprechen")) return;
+    orbLaeuft = true;
+    const schritt = (jetzt) => {
+      if (ansicht !== "hoeren" && ansicht !== "sprechen") { orbLaeuft = false; glanz.style.removeProperty("--orb-pegel"); return; }
+      const t = jetzt / 1000;
+      // the browser voice does not tell its level: imitated while Jarvis speaks. Gemini Live delivers the real one.
+      const ziel = ansicht === "hoeren" ? pegel : ausgabe !== null ? ausgabe : 0.2 + 0.75 * B.noise(t * 7) * (0.6 + 0.4 * Math.sin(t * 4.9));
+      orbPegel += (ziel - orbPegel) * (ziel > orbPegel ? 0.35 : 0.12);
+      glanz.style.setProperty("--orb-pegel", orbPegel.toFixed(3));
+      requestAnimationFrame(schritt);
+    };
+    requestAnimationFrame(schritt);
+  }
+  function orbOrt() {
+    const b = window.Jarvis.buehne();
+    glanz.style.left = b.x + "px"; glanz.style.top = b.y + "px";
+    glanz.style.setProperty("--orb-d", Math.round(Math.min(b.breite, b.hoehe) * 1.15) + "px");
+  }
+  // Errors that show up as a flash: a Live call that cannot be reached or breaks off, and error lines in the chat
+  let liveGehoert = false;
+  window.addEventListener("jarvis-mikro", () => {
+    const L = window.JarvisLive;
+    if (!L || liveGehoert) return;
+    liveGehoert = true;
+    L.on("ende", (e) => { if (e.fehler || e.grund) orbFehler(); });
+  });
+  document.addEventListener("DOMContentLoaded", () => {
+    const buehne = document.querySelector(".buehne"), verlauf = document.getElementById("nachrichten");
+    if (buehne) new ResizeObserver(orbOrt).observe(buehne);
+    addEventListener("resize", orbOrt);
+    if (verlauf) new MutationObserver((liste) => {
+      if (liste.some((m) => [...m.addedNodes].some((k) => k.matches && k.matches(".hinweis.fehler")))) orbFehler();
+    }).observe(verlauf, { childList: true });
+    orbOrt();
+  });
+  orbZeigen();
+
+  // ------------------------------------------------------------------ Zeichnen
+  const ZOOM = 1.22;                 // the scenes of 2.1 were drawn for a smaller orb
+  let W = 0, H = 0, DPR = 1, versatz = 0, voben = 0, mitte = { x: 0, y: 0, breite: 0, hoehe: 0 };
+  let letzt = performance.now(), aktiv = false, farbe = "grundfarbe", basis = "#36d6ff";
+
   function groesse() {
-    // Die Szene glaubt, sie sei mittig in einem breiteren Fenster; so steht ihre Mitte über der freien Bühne
-    // und ihr Hintergrund deckt trotzdem den ganzen Bildschirm.
-    const mx = mitteX(), halb = Math.max(mx, innerWidth - mx);
-    W = Math.round(halb * 2); H = innerHeight; versatz = mx - halb;
-    DPR = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt((B.theme && B.theme.scharf ? 1.2e7 : 2.8e6) / Math.max(1, W * H)));
+    // Die Szene glaubt, sie sei mittig in einem größeren Fenster; so steht ihre Mitte (um 46 % der Höhe) auf der
+    // Mitte der freien Bühne, sie erscheint größer, und ihr Hintergrund deckt trotzdem den ganzen Bildschirm.
+    // (a window without a size, e.g. a tab that is still hidden, must not turn the numbers into NaN: scenes would stop)
+    const b = window.Jarvis.buehne(), zoom = Math.max(1, Math.min(ZOOM, Math.min(b.breite, b.hoehe) / (innerHeight * 0.6 || 1)));
+    W = Math.round(Math.max(b.x, innerWidth - b.x) * 2 * zoom); versatz = b.x - W / 2;
+    H = Math.round(Math.max(innerHeight * zoom, (innerHeight - b.y) / 0.54, b.y / 0.46)); voben = Math.round(b.y - 0.46 * H);
+    DPR = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt((B.theme && B.theme.scharf ? 1.2e7 : 2.8e6) / Math.max(1, innerWidth * innerHeight)));
     cv.width = Math.round(innerWidth * DPR); cv.height = Math.round(innerHeight * DPR);
-    if (ersatz.gl) { ersatz.gl.style.left = versatz + "px"; ersatz.gl.style.width = W + "px"; }
+    if (ersatz.gl) Object.assign(ersatz.gl.style, { left: versatz + "px", top: voben + "px", width: W + "px", height: H + "px" });
     if (B.theme && B.theme.resize) { try { B.theme.resize(W, H); } catch (e) { console.error(e); } }
-    B._mx = mx;
+    mitte = b;
   }
 
   function bild(jetzt) {
@@ -161,18 +232,20 @@
     S.speak += ((B.state === "speaking" ? 1 : 0) - S.speak) * k(4);
     S.think += ((B.state === "thinking" ? 1 : 0) - S.think) * k(3);
     S.listen += ((B.state === "listening" ? 1 : 0) - S.listen) * k(4);
-    // Die Browser-Stimme verrät keine Lautstärke: lebendig nachgeahmt, solange Jarvis spricht.
+    // Die Browser-Stimme verrät keine Lautstärke: lebendig nachgeahmt, solange Jarvis spricht. Gemini Live liefert die echte.
     wort += dt * 7;
-    const lv = B.state === "speaking" ? 0.25 + 0.55 * B.noise(wort) * (0.6 + 0.4 * Math.sin(wort * 0.7)) : 0;
+    const lv = B.state !== "speaking" ? 0 : ausgabe !== null ? 0.15 + 0.8 * ausgabe
+      : 0.25 + 0.55 * B.noise(wort) * (0.6 + 0.4 * Math.sin(wort * 0.7));
     S.level += (lv - S.level) * k(lv > S.level ? 22 : 8);
     S.mic += (pegel - S.mic) * k(pegel > S.mic ? 20 : 6);
     S.pulse *= Math.exp(-dt * 2.2);
     const m = B.maus; m.sx += (m.x - m.sx) * k(6); m.sy += (m.y - m.sy) * k(6);
     m.an += (((m.zuletzt && jetzt - m.zuletzt < 2500) ? 1 : 0) - m.an) * k(3);
     for (let i = m.waves.length - 1; i >= 0; i--) { m.waves[i].t += dt; if (m.waves[i].t > 3) m.waves.splice(i, 1); }
-    if (Math.abs(mitteX() - B._mx) > 1) groesse();
+    const b = window.Jarvis.buehne();                     // chat closed, widgets hidden, header taller …
+    if (["x", "y", "breite", "hoehe"].some((n) => Math.abs(b[n] - mitte[n]) > 1)) groesse();
     if (B.theme && B.theme.draw) {
-      ctx.setTransform(DPR, 0, 0, DPR, versatz * DPR, 0);
+      ctx.setTransform(DPR, 0, 0, DPR, versatz * DPR, voben * DPR);
       ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
       try { B.theme.draw(ctx, W, H, S); } catch (e) { console.error(e); B.theme.draw = null; }
       ctx.globalAlpha = 1; wellenZeichnen(ctx);
@@ -180,7 +253,7 @@
     kippen(dt);
     // Mittelpunkt für die kreisenden Bots (bots-umlauf.js), in Bildschirm-Koordinaten
     const o = B.orbit || { x: W / 2, y: H * 0.46, r: Math.min(W, H) * 0.2 };
-    window.JarvisOrbit = { x: o.x + versatz, y: o.y, r: o.r || 150 };
+    window.JarvisOrbit = { x: o.x + versatz, y: o.y + voben, r: o.r || 150 };
     if (wenig) setTimeout(() => requestAnimationFrame(bild), 250); else requestAnimationFrame(bild);
   }
 
@@ -204,7 +277,8 @@
   async function starten() {
     const ws = await window.Jarvis.api("/api/einstellungen");
     const w = ws.werte || {};
-    let t = window.JarvisThemen.find((x) => x.id === w.oberflaeche);
+    orbWerte = w; orbZeigen();
+    let t =window.JarvisThemen.find((x) => x.id === w.oberflaeche);
     let quelle = t ? "/themen/" + t.id + ".js" : "";
     if (!t && /^p_[a-z][a-z0-9_]{1,30}$/.test(w.oberflaeche || "")) {
       // Oberfläche aus einem Plugin: nur, wenn der Server sie als aktiv meldet, und nur von /plugins/<id>/oberflaeche.js

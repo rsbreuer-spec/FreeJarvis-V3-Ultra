@@ -13,6 +13,7 @@ plugin.json:
      "mindest_version": "3.0.0",
      "oberflaeche": {"name": "…", "beschreibung": "…", "farben": ["#05070d", "#36d6ff", "#ffffff"]},   (optional)
      "seite": "index.html",                                                                          (optional, in web/)
+     "zentrale": ["zentrale.js"],       (optional: Skripte in web/, die die Zentrale lädt, solange das Plugin aktiv ist)
      "geraet_nutzung": ["/api/plugin/<id>/…"],      (optional: POST-Routen, die jedes gekoppelte Gerät nutzen darf)
      "geraet_pc": ["/api/plugin/<id>/…"],           (optional: Routen, die das Geräte-Recht „pc“ brauchen)
      "geraet_ohne_pc": {"<id>_…": false}}           (optional: eigene Einstellungen, aus für Geräte ohne „pc“)
@@ -46,13 +47,16 @@ from .pfade import WURZEL, innerhalb
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
 DATEI_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
 ERLAUBT = {".py", ".js", ".css", ".json", ".md", ".txt", ".html", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif",
-           ".mp3", ".wav", ".ogg", ".woff2", ".csv"}
+           ".mp3", ".wav", ".ogg", ".woff2", ".csv", ".wasm", ".onnx"}
+# .wasm and .onnx: in-browser models (WebAssembly runs in the browser's sandbox, like the plugin's scripts)
 WEB_ENDUNGEN = {".js", ".css", ".json", ".html", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp3", ".wav",
-                ".ogg", ".woff2", ".txt", ".md", ".csv"}
+                ".ogg", ".woff2", ".txt", ".md", ".csv", ".wasm", ".onnx"}
 MAX_ZIP = 25_000_000                # gepackt
 MAX_ENTPACKT = 100_000_000          # entpackt (gegen „Zip-Bomben“)
 MAX_DATEIEN = 500
 MAX_GERAETE_EINTRAEGE = 30
+MAX_ZENTRALE = 10
+SKRIPT_RE = re.compile(r"[A-Za-z0-9_-]{1,60}\.js")
 ROUTE_RE = re.compile(r"[a-z0-9_-]+(/[a-z0-9_-]+)*")
 
 
@@ -106,6 +110,12 @@ def manifest_pruefen(m, jarvis_version):
         if not isinstance(seite, str) or not DATEI_RE.match(seite) or not seite.endswith(".html"):
             raise PluginFehler("„seite“ muss ein Dateiname wie index.html sein (liegt in web/).")
         out["seite"] = seite
+    zentrale = m.get("zentrale")
+    if zentrale is not None:
+        if not isinstance(zentrale, list) or len(zentrale) > MAX_ZENTRALE or not all(
+                isinstance(n, str) and SKRIPT_RE.fullmatch(n) for n in zentrale):
+            raise PluginFehler("„zentrale“ muss eine Liste von Skripten sein, z. B. [\"zentrale.js\"] (liegen in web/).")
+        out["zentrale"] = list(zentrale)
     out.update(_geraete_pruefen(m, pid))
     return out
 
@@ -276,6 +286,17 @@ class Plugins(object):
                             "farben": o["farben"], "skript": "/plugins/%s/oberflaeche.js" % p["id"],
                             "vorschau": "/plugins/%s/vorschau.jpg" % p["id"] if os.path.isfile(os.path.join(ordner(), p["id"], "vorschau.jpg")) else "",
                             "plugin": p["id"]})
+        return out
+
+    def zentrale_skripte(self):
+        """Scripts the main page loads (plugin.json "zentrale"), in manifest order. Only of active plugins, and for a
+        plugin with Python code only once that code is loaded (after the restart), because the scripts call its routes."""
+        out = []
+        for p in self.aktive():
+            if p["python"] and p["id"] not in self.geladen:
+                continue
+            out.extend("/plugins/%s/web/%s" % (p["id"], n) for n in p.get("zentrale", ())
+                       if self.datei("%s/web/%s" % (p["id"], n)))
         return out
 
     def datei(self, rel):

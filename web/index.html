@@ -23,6 +23,7 @@
 <script src="/app/themen-liste.js" defer></script>
 <script src="/app/buehne.js" defer></script>
 <script src="/kern/chat.js" defer></script>
+<script src="/app/hoeren-lokal.js" defer></script>
 <script src="/app/stimme.js" defer></script>
 <script src="/app/widgets.js" defer></script>
 <script src="/kern/gesten.js" defer></script>
@@ -42,6 +43,17 @@
   </label>
   <span id="modell" class="leise versteckt"></span>
   <span id="zustand" class="zustand leise" aria-live="polite">Bereit</span>
+  <!-- class "schiene": plugin geminilive finds the chat button through it -->
+  <nav class="schiene" aria-label="Bereiche">
+    <button type="button" data-ziel="chat" class="aktiv" title="Chat ein- oder ausblenden"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#chat"/></svg><span>Chat</span></button>
+    <button type="button" data-ziel="gespraeche" title="Gespräche"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#verlauf"/></svg><span>Gespräche</span></button>
+    <a href="/gehirn.html" title="Gehirn: Gedächtnis, Bots, Missionen"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#gehirn"/></svg><span>Gehirn</span></a>
+    <a href="/studio.html" title="Workflow-Studio"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#studio"/></svg><span>Studio</span></a>
+    <a href="/welt.html" title="Weltkarte und Nachrichten"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#welt"/></svg><span>Welt</span></a>
+    <i class="trenner" aria-hidden="true"></i>
+    <a href="/einstellungen.html" title="Einstellungen"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#einstellungen"/></svg><span>Einstellungen</span></a>
+    <a href="/einrichtung.html" title="Einrichtung"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#werkzeug"/></svg><span id="einrichtung-link">Einrichtung</span></a>
+  </nav>
   <span class="werkzeuge">
     <button type="button" class="knopf klein" id="k-kamera" hidden title="Kamera: ein Foto ansehen" aria-label="Kamera"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#kamera"/></svg></button>
     <button type="button" class="knopf klein" id="k-bildschirm" hidden title="Bildschirm: ein Foto ansehen" aria-label="Bildschirm"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#bildschirm"/></svg></button>
@@ -49,18 +61,12 @@
     <button type="button" class="knopf klein" id="k-gesicht" hidden title="Gesicht: wer sitzt vor der Kamera?" aria-label="Gesicht"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#gesicht"/></svg></button>
     <button type="button" class="knopf klein" id="k-gesten" hidden title="Gestensteuerung an/aus" aria-label="Gesten"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#hand"/></svg></button>
   </span>
+  <button type="button" id="widget-knopf" class="knopf klein leer" popovertarget="widget-menue" title="Widgets ein- und ausblenden"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#aussehen"/></svg><span>Widgets</span></button>
 </header>
 
-<nav class="schiene glas" aria-label="Bereiche">
-  <button type="button" data-ziel="chat" class="aktiv" title="Chat"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#chat"/></svg><span>Chat</span></button>
-  <button type="button" data-ziel="gespraeche" title="Gespräche"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#verlauf"/></svg><span>Gespräche</span></button>
-  <a href="/gehirn.html" class="nav" title="Gehirn: Gedächtnis, Bots, Missionen"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#gehirn"/></svg><span>Gehirn</span></a>
-  <a href="/studio.html" class="nav" title="Workflow-Studio"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#studio"/></svg><span>Studio</span></a>
-  <a href="/welt.html" class="nav" title="Weltkarte und Nachrichten"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#welt"/></svg><span>Welt</span></a>
-  <a href="/einstellungen.html" class="unten" title="Einstellungen"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#einstellungen"/></svg><span>Einstellungen</span></a>
-</nav>
+<div id="widget-menue" class="menue glas" popover aria-label="Widgets"></div>
 
-<aside id="widgets" class="widgets" aria-label="Widgets"></aside>
+<aside id="widgets" class="fenster-ebene" aria-label="Widgets"></aside>
 
 <main class="buehne">
   <div id="live" class="live" aria-live="polite"></div>
@@ -82,6 +88,6 @@
   </form>
 </section>
 
-<footer class="fuss"><span>Project FreeJarvis · © Max Kröner</span><a href="/lizenz.html">Lizenz</a><a href="/einrichtung.html" id="einrichtung-link">Einrichtung</a></footer>
+<footer class="fuss"><span>Project FreeJarvis · © Max Kröner</span><a href="/lizenz.html">Lizenz</a></footer>
 </body>
 </html>

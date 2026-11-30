@@ -68,7 +68,7 @@ class HarnessSkriptTest(unittest.TestCase):
             self.assertNotIn(name, u)
         self.assertEqual(os.path.normcase(u["CLAUDE_CONFIG_DIR"]),
                          os.path.normcase(os.path.join(self.heim, ".claude-bonsai")))
-        self.assertEqual(u["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "65536")
+        self.assertEqual(u["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "98304")
         for name in ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY", "DISABLE_ERROR_REPORTING",
                      "DISABLE_AUTOUPDATER"):
             self.assertEqual(u[name], "1", name)

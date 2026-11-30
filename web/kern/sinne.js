@@ -53,6 +53,12 @@
     C().vorlesen(r.antwort);
   }
 
+  // Während eines Live-Gesprächs schalten die Knöpfe die laufende Bildübertragung, sonst machen sie ein Foto.
+  function bildKnopf(quelle) {
+    if (window.JarvisLive && window.JarvisLive.aktiv()) window.JarvisLive.bildUmschalten(quelle);
+    else ansehen(quelle);
+  }
+
   // ---------- Gesicht: im Browser erkennen, nur 128 Merkmalswerte gehen an den eigenen Server
   let faceBereit = false;
   async function faceLaden() {
@@ -98,7 +104,7 @@
     const g = ev.detail, n = $("nachrichten");
     if (g.art === "faust") {
       document.querySelectorAll("[data-stopp]").forEach((b) => b.click());
-      if ("speechSynthesis" in window) speechSynthesis.cancel();
+      C().unterbrechen();
     } else if (g.art === "wischen" && (g.richtung === "oben" || g.richtung === "unten")) {
       n.scrollBy({ top: g.richtung === "oben" ? 300 : -300, behavior: "smooth" });
     } else if (g.art === "tippen") {
@@ -189,8 +195,8 @@
     if (werte.sehen_an) { $("k-kamera").hidden = $("k-bildschirm").hidden = $("k-objekte-l").hidden = false; }
     if (werte.gesicht_an) $("k-gesicht").hidden = false;
     if (werte.gesten_an) $("k-gesten").hidden = false;
-    $("k-kamera").addEventListener("click", () => ansehen("kamera"));
-    $("k-bildschirm").addEventListener("click", () => ansehen("bildschirm"));
+    $("k-kamera").addEventListener("click", () => bildKnopf("kamera"));
+    $("k-bildschirm").addEventListener("click", () => bildKnopf("bildschirm"));
     $("k-gesicht").addEventListener("click", gesicht);
     $("k-gesten").addEventListener("click", gestenUmschalten);
     if (werte.twitch_an) twitchAbholen();

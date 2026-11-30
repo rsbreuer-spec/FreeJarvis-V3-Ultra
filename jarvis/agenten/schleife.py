@@ -39,6 +39,7 @@ class Kontext(object):
         self.app, self.s, self.senden, self.cloud, self.ordner, self.privat = app, s, senden, cloud, ordner, privat
         self.fremd = False
         self.dateien = set()
+        self.fundstellen = set()                   # addresses from web searches of this run (tool seite_lesen)
 
 
 def verfuegbar(ktx, erlaubt=None):
@@ -137,7 +138,7 @@ class Lauf(object):
                                      % (name[:40], ", ".join(self.namen) or "keine"))
             args = w.argumente(args)
             schluessel = (name, json.dumps(args, sort_keys=True))
-            if schluessel in self.getan:
+            if schluessel in self.getan and name != "ki_modell_wechseln":    # switching back and forth is fine
                 raise WerkzeugFehler("Diese Anfrage wurde schon ausgeführt. Nutze das bisherige Ergebnis.")
             self.getan.add(schluessel)
             self.senden({"t": "mission", "phase": "werkzeug", "nr": nr, "werkzeug": name, "risiko": w.risiko,

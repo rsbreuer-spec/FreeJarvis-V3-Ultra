@@ -50,14 +50,24 @@ SCHUTZ_KOPF = (
 # Plugins may allow extra connect-src targets for their own pages only: {"/plugins/<id>/": ("wss://…",)}.
 # Registered in the plugin's einrichten(), so it only applies while the plugin is active.
 CONNECT_ERLAUBT = {}
+# Single core pages a plugin extends (plugin.json "zentrale"): {"/exact/path": function() -> targets}. The path must
+# match exactly, never as a prefix ("/" would cover everything). The function is asked on every request and returns
+# nothing once the plugin is switched off.
+CONNECT_SEITEN = {}
 
 
 def schutz_kopf(pfad):
-    for praefix, ziele in CONNECT_ERLAUBT.items():
+    ziele = []
+    for praefix, erlaubt in CONNECT_ERLAUBT.items():
         if pfad.startswith(praefix) and ".." not in pfad and "%" not in pfad:
-            csp = CSP.replace("connect-src 'self'", "connect-src 'self' " + " ".join(ziele))
-            return tuple((k, csp if k == "Content-Security-Policy" else v) for k, v in SCHUTZ_KOPF)
-    return SCHUTZ_KOPF
+            ziele.extend(erlaubt)
+            break
+    if pfad in CONNECT_SEITEN:
+        ziele.extend(CONNECT_SEITEN[pfad]())
+    if not ziele:
+        return SCHUTZ_KOPF
+    csp = CSP.replace("connect-src 'self'", "connect-src 'self' " + " ".join(ziele))
+    return tuple((k, csp if k == "Content-Security-Policy" else v) for k, v in SCHUTZ_KOPF)
 
 
 class Abgewiesen(Exception):

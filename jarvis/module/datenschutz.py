@@ -37,12 +37,19 @@ def uebersicht(app, s):
         pw = bool(s.get("privat_weiche"))
         zeile("Private Nachrichten", "schild", "werden erkannt und von der lokalen KI beantwortet. Läuft sie nicht, geht nichts raus."
               if pw else "gehen ebenfalls in die Cloud (Privat-Weiche ist aus).", not pw)
-    if strikt:
+    stimme, hoeren = app.dienste.get("stimme"), app.dienste.get("hoeren")
+    ersatz = bool(s.get("ersatz_an"))
+    if ersatz and hoeren and s.get("ersatz_erkennung") == "whisper" and not hoeren.grund(s):
+        zeile("Spracheingabe", "mikro", "Whisper erkennt deine Sprache auf diesem PC (Ersatz-Stimme). Gemini Live schickt "
+              "den Ton an Google, solange du es nutzt.", False)
+    elif strikt:
         zeile("Spracheingabe", "mikro", "aus (Strikt lokal). Bitte tippen.", False)
     else:
         zeile("Spracheingabe", "mikro", "läuft über einen Online-Dienst des Browsers (Chrome: Google, Edge: Microsoft)"
               + (", nur wenn du das Mikrofon einschaltest." if s.get("mikro") == "aus" else "."), True)
     st = s.get("stimme")
+    if ersatz and st == "browser" and stimme and not stimme.piper_grund(s):
+        st = "piper"                      # the fallback voice speaks instead of the browser voice
     if st == "aus":
         zeile("Sprachausgabe", "stimme", "aus.", False)
     elif st == "piper":
@@ -59,7 +66,12 @@ def uebersicht(app, s):
         zeile("Nachrichten & Weltkarte", "welt", "Nachrichten-Feeds, Live-Daten und Kartenkacheln (OpenStreetMap sieht deine "
               "IP und den Kartenausschnitt) kommen aus dem Internet.", True)
     if s.get("websuche") and not strikt:
-        if s.get("suche_dienst") == "searxng" and s.get("suche_url"):
+        if s.get("suche_dienst") in ("duckduckgo", "openrouter"):
+            ziel = "OpenRouter (kostet je Suche)" if s.get("suche_dienst") == "openrouter" else \
+                "DuckDuckGo" + (", ersatzweise an OpenRouter (kostet je Suche)" if s.get("openrouter_key") else "")
+            zeile("Websuche", "suche", "Suchbegriffe gehen an %s; beim Lesen einer Seite sieht deren Betreiber deine IP. "
+                  "Bei privaten Daten wird nicht gesucht." % ziel, True)
+        elif s.get("suche_dienst") == "searxng" and s.get("suche_url"):
             zeile("Websuche", "suche", "Suchbegriffe gehen an deine SearXNG-Instanz, die damit Suchmaschinen fragt. "
                   "Bei privaten Daten wird nicht gesucht.", True)
         elif a == "claude" and cloud:

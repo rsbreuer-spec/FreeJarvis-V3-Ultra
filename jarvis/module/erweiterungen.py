@@ -1,8 +1,8 @@
 # Project FreeJarvis · © Max Kröner · Lizenz: PolyForm Noncommercial 1.0.0 (siehe LICENSE)
 """Modul erweiterungen: Updates und Plugins verwalten (Einstellungen → Updates & Plugins).
 
-Alles hier geht nur am PC selbst, nie über das Heimnetz. Ausnahme: die Liste der Plugin-Oberflächen (nur lesen),
-damit die Zentrale auch auf dem Handy die gewählte Oberfläche zeigen kann.
+Alles hier geht nur am PC selbst, nie über das Heimnetz. Ausnahme: die Listen der Plugin-Oberflächen und der
+Plugin-Skripte der Zentrale (nur lesen), damit die Zentrale auch auf dem Handy vollständig ist.
 Siehe jarvis/kern/plugins.py und jarvis/kern/update.py.
 """
 from jarvis.kern import plugins as pl
@@ -30,6 +30,9 @@ def einrichten(app):
     def oberflaechen(a):
         return {"ok": True, "oberflaechen": [o for o in pg.oberflaechen() if pg.geladen.get(o["plugin"], {}).get("fehler", "") == ""
                                              and o["id"] in app.einstellungen.optionen["oberflaeche"].wahl]}
+
+    def zentrale(a):
+        return {"ok": True, "skripte": pg.zentrale_skripte()}
 
     def fehler(f):
         return 400, {"ok": False, "fehler": str(f)}
@@ -95,6 +98,7 @@ def einrichten(app):
 
     app.route("GET", "/api/plugins", liste)
     app.route("GET", "/api/plugins/oberflaechen", oberflaechen)
+    app.route("GET", "/api/plugins/zentrale", zentrale)
     app.route("POST", "/api/plugins/installieren", installieren, max_koerper=36_000_000)
     app.route("POST", "/api/plugins/schalten", schalten)
     app.route("POST", "/api/plugins/entfernen", entfernen)

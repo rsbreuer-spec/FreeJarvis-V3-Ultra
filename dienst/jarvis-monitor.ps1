@@ -1,14 +1,16 @@
-# Jarvis monitor: opens the Gemini Live page as its own full-screen app window on a chosen monitor.
+# Jarvis monitor: opens the Zentrale (main page, with the Live button) as its own full-screen app window on a chosen
+# monitor.
 # - starts the Jarvis server first if it is not running yet (port 5050)
 # - own browser profile, so camera/microphone permission is asked once and remembered
 # - background throttling off, so the room watcher keeps checking even when another window has focus
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File dienst\jarvis-monitor.ps1 -Monitor 3
 #         -Monitor  number of the screen (1 = primary). Without it, the last screen is used.
-#         -Seite    path inside Jarvis, default the Gemini Live page.
+#         -Seite    path inside Jarvis, default the Zentrale "/". Only the Live page:
+#                   -Seite /plugins/geminilive/web/index.html
 param(
     [int]$Monitor = 0,
-    [string]$Seite = "/plugins/geminilive/web/index.html",
+    [string]$Seite = "/",
     [int]$Port = 5050
 )
 

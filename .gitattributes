@@ -1,0 +1,2 @@
+# Checksummed third-party files must stay byte for byte (see plugins/geminilive/web/vendor/README.md)
+plugins/geminilive/web/vendor/** -text

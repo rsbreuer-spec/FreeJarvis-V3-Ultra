@@ -1,4 +1,4 @@
-/* Anwesenheit plugin: room watcher for the Jarvis monitor page.
+/* Anwesenheit plugin: room watcher for the Zentrale (only at the PC) and the Gemini Live page.
    1. Every N seconds a tiny 64x48 grey frame is compared with the previous one (motion).
    2. Only on motion: face-api finds a face and computes 128 numbers; /api/gesicht/erkennen compares them locally.
    3. The name (or nothing) goes to /api/plugin/anwesenheit/gesehen, which decides whether to greet.
@@ -11,12 +11,13 @@
   let ui = null;
 
   function zeile(text) {
-    const v = document.getElementById("verlauf");
+    if (window.JarvisChat) return window.JarvisChat.hinweis(text);          // Zentrale
+    const v = document.getElementById("verlauf");                           // Live page
     if (!v) return;
     const e = J.el("div", { class: "zeile werkzeug" }, text);
     v.appendChild(e); e.scrollIntoView({ block: "end" });
   }
-  function status(text, aktiv) { if (ui) { ui.text.textContent = text; ui.box.classList.toggle("aktiv", !!aktiv); } }
+  function status(text, aktiv) { if (ui) { ui.text.textContent = ui.text.title = text; ui.box.classList.toggle("aktiv", !!aktiv); } }
 
   async function faceLaden() {
     if (w.faceBereit) return;
@@ -95,15 +96,17 @@
   }
 
   function aufbauen() {
-    const kopf = document.querySelector(".kopf");
+    const zentrale = document.querySelector(".zentrale > .oben");
+    const kopf = zentrale || document.querySelector(".live > .kopf");
     if (!kopf) return null;
+    document.head.appendChild(J.el("link", { rel: "stylesheet", href: "/plugins/anwesenheit/web/waechter.css" }));
     const box = J.el("span", { class: "waechter" });
     const text = J.el("span", {}, "Raumwächter");
     const knopf = J.el("button", { class: "knopf klein" }, "Pause");
     const wahl = J.el("select", { class: "klein", title: "Kamera" });
     const video = J.el("video", { muted: true, playsinline: true, hidden: true });
     box.append(text, wahl, knopf, video);
-    kopf.insertBefore(box, document.getElementById("kosten"));
+    kopf.insertBefore(box, zentrale ? kopf.querySelector(".werkzeuge") : document.getElementById("kosten"));
     knopf.addEventListener("click", async () => {
       w.pause = !w.pause;
       knopf.textContent = w.pause ? "Fortsetzen" : "Pause";
@@ -114,14 +117,20 @@
     return { box, text, knopf, wahl, video };
   }
 
-  document.addEventListener("DOMContentLoaded", async () => {
+  async function los() {
     const s = await J.api(API + "status");
     if (!s.ok || !s.an) return;                        // plugin off or watcher disabled: stay invisible
+    // The Zentrale is also the phone app: there the watcher must not switch on the phone's camera unasked.
+    if (document.body.classList.contains("zentrale") && (await J.api("/api/status")).geraet) return;
     ui = aufbauen();
     if (!ui) return;
     w.an = true; w.sekunden = s.sekunden || 1;
     if (!s.gesicht_an) { status("Gesichtserkennung unter Einstellungen → Sehen einschalten", false); return; }
     try { await kameraAn(); } catch (e) { status("Kamera: " + (e.message || e.name), false); }
     document.addEventListener("visibilitychange", () => { if (document.hidden) status("Seite verdeckt: Browser drosselt die Prüfung", false); else if (!w.pause) status("wacht", true); });
-  });
+  }
+
+  // The Zentrale adds this script after the page has loaded, the Live page loads it with the page.
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", los);
+  else los();
 })();

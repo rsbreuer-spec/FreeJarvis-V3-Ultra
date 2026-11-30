@@ -13,6 +13,9 @@ WURZEL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if WURZEL not in sys.path:
     sys.path.insert(0, WURZEL)
 
+# Tests never pick up speech programs installed on this PC
+os.environ["JARVIS_STIMME_ORDNER"] = ""
+
 from jarvis.app import App  # noqa: E402
 
 
