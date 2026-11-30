@@ -1,6 +1,6 @@
 # Systemwächter plugin for Project FreeJarvis (Project FreeJarvis © Max Kröner, PolyForm Noncommercial 1.0.0)
 """The watchdog: runs in the background, watches processor, memory, graphics card, drives, network and the biggest
-programs, and speaks up in its widget.
+programs, and speaks up in its window. In the Zentrale it circles the orb as a bot; a click on it opens the window.
 
 What it may do on its own (and then writes one line about it):
   - unload the local AI after a long time without use, through the KI-Schalter's own function "freigeben"
@@ -41,8 +41,8 @@ schutz, messung, regeln = _part("schutz"), _part("messung"), _part("regeln")
 
 OPTIONEN = [
     Option("systemwaechter_an", "bool", True, G, "Systemwächter",
-           "Beobachtet im Hintergrund Prozessor, Speicher, Grafikkarte, Laufwerke und Netzwerk und meldet sich im Fenster "
-           "„Systemwächter“."),
+           "Beobachtet im Hintergrund Prozessor, Speicher, Grafikkarte, Laufwerke und Netzwerk. Er kreist als Bot um die "
+           "Mitte; ein Klick auf ihn öffnet sein Fenster. Ein Punkt am Bot zeigt eine neue Meldung."),
     Option("systemwaechter_selbst", "bool", True, G, "Harmloses selbst erledigen",
            "Ohne Frage darf er nur: die lokale KI entladen, wenn sie lange unbenutzt ist (Jarvis stellt dabei wie beim "
            "Knopf „Grafikkarte freigeben“ auf die Cloud-KI um), und liegengebliebene Hilfsprogramme von Jarvis beenden. "
@@ -54,7 +54,8 @@ OPTIONEN = [
            "Mit „Ja, machen“ bittet er das Programm, sich zu schließen. Er beendet es nicht mit Gewalt. Docker, Windows, "
            "Browser, Entwickler- und Sicherheitsprogramme sind immer ausgenommen."),
     Option("systemwaechter_tipps", "bool", True, G, "Auch Tipps geben",
-           "Zum Beispiel: großes Programm ungenutzt, Netzwerkkabel frei, WLAN-Stick und Kamera am selben USB-Anschluss."),
+           "Tipps kommen nur, wenn ein Messwert etwas belegt. Zurzeit: Die lokale KI ist seit 20 Minuten unbenutzt und "
+           "trotzdem noch wach."),
     Option("systemwaechter_ram_gb", "float", 3.0, G, "Warnen unter freiem Arbeitsspeicher (GB)",
            "Gemeldet wird, wenn zwei Minuten lang weniger frei ist.", minimum=0.5, maximum=32.0),
     Option("systemwaechter_cpu", "int", 85, G, "Warnen über Prozessorlast (%)", "Als Mittelwert über die Zeit darunter.",
@@ -62,24 +63,20 @@ OPTIONEN = [
     Option("systemwaechter_cpu_minuten", "int", 5, G, "Prozessorlast mitteln über (Minuten)",
            "Kurze Spitzen werden so nicht gemeldet.", minimum=1, maximum=60),
     Option("systemwaechter_vram_mb", "int", 700, G, "Warnen unter freiem Grafikspeicher (MB)",
-           "Gemeldet wird, wenn zwei Minuten lang weniger frei ist.", minimum=100, maximum=8000),
+           "Gemeldet wird, wenn zwei Minuten lang weniger frei ist. Solange die lokale KI wach ist, zählt das nicht: "
+           "Dann soll sie den Grafikspeicher belegen.", minimum=100, maximum=8000),
     Option("systemwaechter_platte_gb", "int", 20, G, "Warnen unter freiem Platz auf C: (GB)",
            "Er löscht nie etwas, er sagt nur Bescheid.", minimum=1, maximum=500),
-    Option("systemwaechter_programm_gb", "float", 1.5, G, "Tipp ab Programmgröße (GB)",
-           "So viel Arbeitsspeicher muss ein ungenutztes Programm belegen.", minimum=0.3, maximum=32.0),
-    Option("systemwaechter_programm_stunden", "int", 48, G, "Tipp nach Stunden ohne Nutzung",
-           "Ungenutzt heißt: nie im Vordergrund und fast ohne Rechenarbeit.", minimum=1, maximum=720),
     Option("systemwaechter_chat", "bool", True, G, "Auskunft im Chat",
            "Fragst du z. B. „Warum ruckelt YouTube?“, bekommt die KI den aktuellen Stand und die letzten Auffälligkeiten."),
     Option("systemwaechter_cloud", "bool", True, G, "Programmnamen an die Cloud-KI",
            "Aus: Eine KI aus dem Internet bekommt nur die Messwerte, nicht die Namen deiner Programme."),
 ]
 
-WIDGET = "systemwaechter"
 ASLEEP_HOLDS_GB = 0.5            # a sleeping local AI is only worth unloading if it still holds this much memory
 TICK_S = 5
 GAP_S = 120                      # a longer pause between two ticks was standby: start over measuring
-EVERY = {"processes": 10, "gpu": 30, "llama": 30, "drives": 60, "wlan": 300, "usb": 3600, "helpers": 60, "rules": 30}
+EVERY = {"processes": 10, "gpu": 10, "llama": 30, "drives": 60, "wlan": 300, "helpers": 60, "rules": 30}
 PROPOSAL_OPEN_S = 12 * 3600      # a question waits this long for a click
 CLOSE_WAIT_S = 8
 EVENT_AGE_S = 86400
@@ -93,7 +90,6 @@ ASK_RE = re.compile(
     r"\b(?:pc|rechner|computer|internet|netz|wlan|youtube|video\w*|stream|spiel|browser)\b|"
     r"\bwas (?:frisst|braucht|belegt|zieht|verbraucht)\b[^.?!]{0,60}"
     r"\b(?:ram|speicher|arbeitsspeicher|grafik\w*|cpu|prozessor|leistung|bandbreite)\b", re.I)
-_CAMERA_ADAPTER = re.compile(r"wi-?fi|wlan|wireless|802\.11", re.I)
 
 
 def display_name(name):
@@ -118,7 +114,6 @@ class Watchdog(object):
         self.lock = threading.RLock()
         self.acting = threading.RLock()                 # one action at a time
         self.inbox = regeln.Inbox(self.saved.get("inbox"))
-        self.memory = regeln.Apps(self.saved.get("apps"))
         self.done = self._entries("done")               # what was actually done: [{time, text}]
         self.events = self._entries("events")           # what was noticed: [{time, title, text}]
         self.jobs = {}                                  # message id -> waiting approval
@@ -137,12 +132,12 @@ class Watchdog(object):
         self.idle.reset()
         self.due = {}
         self.values = {"cpu": None, "cpu_avg": None, "ram": None, "gpu": None, "drives": [], "net": None, "wlan": []}
-        self.apps, self.bonsai, self.usb, self.adapters = [], None, [], []
+        self.apps, self.bonsai, self.adapters = [], None, []
         self._cpu_before = {}                           # (pid, created) -> (time, cpu seconds)
         self._active_problems = set()
         self._gave_up = set()                           # helpers that could not be ended
         self._unload_tried = None
-        self._ram_short = self._vram_short = 0          # seconds the shortage has lasted
+        self._ram_short = self._vram_short = self._wlan_weak = 0      # seconds the shortage has lasted
         self.started = None
 
     def settings(self):
@@ -151,8 +146,7 @@ class Watchdog(object):
     def save(self):
         with self.lock:
             now = self.clock()
-            data = dict(self.saved, inbox=self.inbox.saved(now), apps=self.memory.records, done=self.done[-KEEP:],
-                        events=self.events[-KEEP:])
+            data = dict(self.saved, inbox=self.inbox.saved(now), done=self.done[-KEEP:], events=self.events[-KEEP:])
             self.saved = data
             try:
                 dateien.json_schreiben(self.path, data)
@@ -199,7 +193,7 @@ class Watchdog(object):
             self.values["net"] = {"rx": sum(a["rx"] for a in rates), "tx": sum(a["tx"] for a in rates),
                                   "peak": net.get("peak"), "kinds": sorted({a["kind"] for a in up})} if up else None
         if self._is_due("processes", now):
-            self._measure_processes(s, now)
+            self._measure_processes(now)
         if self._is_due("gpu", now):
             gpu = self.system.gpu()
             with self.lock:
@@ -214,14 +208,13 @@ class Watchdog(object):
             wlan = self.system.wlan() if any(a["up"] and a["kind"] == netstats.WLAN for a in self.adapters) else []
             with self.lock:
                 self.values["wlan"] = wlan
-        if self._is_due("usb", now):
-            usb = self.system.usb_devices()
-            with self.lock:
-                self.usb = usb
         free, gpu = ram[1] if ram else None, self.values["gpu"]
         self._ram_short = self.sustain.seconds("ram", free is not None and free < s["systemwaechter_ram_gb"], now)
+        awake = bool(self.bonsai) and not self.bonsai["sleeping"]   # then the graphics memory is meant to be full
         self._vram_short = self.sustain.seconds(
-            "vram", bool(gpu) and gpu["total_mb"] - gpu["used_mb"] < s["systemwaechter_vram_mb"], now)
+            "vram", bool(gpu) and not awake and gpu["total_mb"] - gpu["used_mb"] < s["systemwaechter_vram_mb"], now)
+        self._wlan_weak = self.sustain.seconds(
+            "wlan", any(w["signal"] < regeln.WLAN_WEAK for w in self.values["wlan"]), now)
         if s.get("systemwaechter_selbst") and self._is_due("helpers", now):
             self.end_left_over_helpers()
         if now - self.started >= 60 and self._is_due("rules", now):
@@ -234,7 +227,7 @@ class Watchdog(object):
                                self.system.own_pid, self.system.own_session(), self.system.windows_dir, self.clock(),
                                whisper_path=(s.get("hoeren_programm") or "").strip(), worker_path=phonon.WORKER)
 
-    def _measure_processes(self, s, now):
+    def _measure_processes(self, now):
         snap = self._snapshot()
         foreground, windows = self.system.foreground_pid(), self.system.windows()
         cores, before = os.cpu_count() or 1, {}
@@ -254,18 +247,14 @@ class Watchdog(object):
         apps = []
         for g in groups.values():
             app = {"name": g["name"], "path": g["path"], "ram_gb": g["ram"] / 2 ** 30, "cpu": min(100.0, g["cpu"]),
-                   "foreground": any(p.pid == foreground for p in g["procs"]), "closable": False, "tippable": False}
+                   "foreground": any(p.pid == foreground for p in g["procs"]), "closable": False}
             # the rules are only asked for programs big or busy enough to be mentioned
             if app["ram_gb"] >= regeln.SMALL_GB or app["cpu"] >= regeln.USED_CPU:
                 blocks = {schutz.close_block(p, snap) for p in g["procs"]}
                 has_window = any(windows.get(p.pid) for p in g["procs"])
                 app["closable"] = blocks == {""} and has_window
-                browser = schutz.stem(g["procs"][0].name) in schutz.BROWSERS and \
-                    not any(schutz.is_docker(p, snap) for p in g["procs"])
-                app["tippable"] = bool(g["path"]) and (blocks == {""} or browser)
             apps.append(app)
         with self.lock:
-            self.memory.update(apps, now, s["systemwaechter_programm_gb"])
             self.apps = apps
 
     def _llama_processes(self, s, snap):
@@ -296,7 +285,6 @@ class Watchdog(object):
         return {"ram_gb": s["systemwaechter_ram_gb"], "cpu": s["systemwaechter_cpu"],
                 "cpu_minutes": s["systemwaechter_cpu_minuten"], "vram_mb": s["systemwaechter_vram_mb"],
                 "disk_gb": s["systemwaechter_platte_gb"], "tips": s["systemwaechter_tipps"],
-                "program_gb": s["systemwaechter_programm_gb"], "idle_h": s["systemwaechter_programm_stunden"],
                 "offer_close": s["systemwaechter_schliessen"],
                 "cloud_name": CLOUD_NAMES.get(s.get("lokalki_cloud_anbieter") or "gemini", "Cloud")}
 
@@ -306,20 +294,22 @@ class Watchdog(object):
             v, ram, gpu, b = self.values, self.values["ram"], self.values["gpu"], self.bonsai
             wlan_up = any(a["up"] and a["kind"] == netstats.WLAN for a in self.adapters)
             cable = [a for a in self.adapters if a["kind"] == netstats.ETHERNET]
-            shared = None
-            if wlan_up:
-                sticks = [d for d in self.usb if d["kind"] == "netz" and _CAMERA_ADAPTER.search(d["name"])]
-                shared = next(((w["name"], c["name"]) for w in sticks for c in self.usb
-                               if c["kind"] == "kamera" and c["controller"] == w["controller"]), None)
             offer = bool(b and b["idle_s"] is not None and b["idle_s"] >= regeln.OFFER_IDLE_S and not b["harness"]
                          and not s.get("strikt_lokal"))
             return {"ram_free": ram[1] if ram else None, "ram_short_s": self._ram_short,
                     "vram_free": gpu["total_mb"] - gpu["used_mb"] if gpu else None,
+                    "vram_total": gpu["total_mb"] if gpu else None,
                     "vram_short_s": self._vram_short, "cpu_avg": v["cpu_avg"], "drives": v["drives"],
-                    "wlan": v["wlan"], "cable_free": bool(wlan_up and cable and not any(a["up"] for a in cable)),
-                    "usb_shared": shared, "apps": [dict(a) for a in self.apps],
-                    "bonsai": {"offer_ram": offer and self._holds_memory(b), "offer_vram": offer and not b["sleeping"],
+                    "wlan": v["wlan"], "wlan_weak_s": self._wlan_weak,
+                    "cable_free": bool(wlan_up and cable and not any(a["up"] for a in cable)),
+                    "apps": [dict(a) for a in self.apps],
+                    "bonsai": {"offer_ram": offer and self._holds_memory(b),
+                               "offer_awake": offer and self._awake_unused(b),
                                "idle_s": b["idle_s"] or 0} if b else None}
+
+    @staticmethod
+    def _awake_unused(b):
+        return not b["sleeping"] and b["idle_s"] is not None and b["idle_s"] >= regeln.BONSAI_AWAKE_S
 
     @staticmethod
     def _holds_memory(b):
@@ -327,7 +317,8 @@ class Watchdog(object):
 
     def _still_possible(self, action):
         if action["type"] == "unload_bonsai":
-            return self.bonsai is not None
+            # the tip "still awake" is gone as soon as the local AI sleeps or is used again
+            return self.bonsai is not None and (not action.get("awake_only") or self._awake_unused(self.bonsai))
         return any(a["path"].lower() == action["path"].lower() for a in self.apps)
 
     def evaluate(self):
@@ -637,17 +628,6 @@ def _tool(ktx, args):
     return watchdog.report(names=not ktx.cloud or bool(ktx.s.get("systemwaechter_cloud")))
 
 
-def _show_widget_once(app, watchdog):
-    """The first time, the widget is switched on, so that questions can be seen. Switching it off again is respected."""
-    if watchdog.saved.get("widget_shown"):
-        return
-    widgets = list(app.einstellungen.wert("widgets") or [])
-    if WIDGET not in widgets:
-        app.einstellungen.aendern({"widgets": widgets + [WIDGET]})
-    watchdog.saved["widget_shown"] = True
-    watchdog.save()
-
-
 def einrichten(app):
     watchdog = Watchdog(app, messung.System())
     app.dienste[NAME] = watchdog
@@ -670,5 +650,4 @@ def einrichten(app):
             "„Warum ist der Rechner langsam?“. Liest nur.", {}, _tool, "lesen",
             verfuegbar=lambda k: bool(k.app.dienste.get(NAME) and k.s.get("systemwaechter_an")
                                       and k.s.get("systemwaechter_chat"))))
-    _show_widget_once(app, watchdog)
     app.hintergrund.append(watchdog.run)

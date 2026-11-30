@@ -151,12 +151,15 @@
   const glanz = schicht("orb-glanz");
   cv.after(schicht("orb-farbe"), schicht("orb-dunkel"), glanz);
 
+  const inGrundfarbe = (z) => z === "sprechen" && orbWerte.zustand_sprechen !== "eigene";   // speaking: the accent colour
+  const farbeVon = (z) => (inGrundfarbe(z) ? "var(--akzent)" : orbWerte["zustand_farbe_" + z] || FARBEN[z] || "var(--akzent)");
   function orbZeigen() {
     const z = fehlerZeit ? "fehler" : ansicht;
-    const grund = z === "sprechen" && orbWerte.zustand_sprechen !== "eigene";          // speaking: the accent colour
     document.body.dataset.orb = z;
-    document.body.style.setProperty("--orb-farbe", grund ? "var(--akzent)" : orbWerte["zustand_farbe_" + z] || FARBEN[z] || "var(--akzent)");
-    document.body.classList.toggle("orb-original", grund && orbWerte.oberflaeche_farbe === "original");
+    document.body.style.setProperty("--orb-farbe", farbeVon(z));
+    // all state colours by name, for whatever else shows the state (the status in the header)
+    for (const name of ["ruhe", "hoeren", "denken", "sprechen", "fehler"]) document.body.style.setProperty("--zustand-" + name, farbeVon(name));
+    document.body.classList.toggle("orb-original", inGrundfarbe(z) && orbWerte.oberflaeche_farbe === "original");
   }
   function orbFehler() {
     if (fehlerZeit) { clearTimeout(fehlerZeit); delete document.body.dataset.orb; void glanz.offsetWidth; }   // flash again

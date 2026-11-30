@@ -15,8 +15,10 @@ RESOLVE_S = 600             # a message disappears after its reason has been gon
 REPEAT_S = 3600             # at most one message per topic in this time
 REJECT_S = 7 * 86400        # a "no" is remembered this long
 OFFER_IDLE_S = 600          # the local AI is only offered for unloading after this long without use
-FORGET_APP_S = 36 * 3600    # a program not seen for this long starts over
-USED_CPU = 5.0              # percent of the whole processor: a program above this is "in use"
+BONSAI_AWAKE_S = 1200       # unused this long and still awake: it should have gone to sleep long ago
+WLAN_WEAK = 50              # WLAN signal in percent below which it counts as weak
+WLAN_WEAK_S = 360           # ... for this long, so that at least two readings (every 5 minutes) show it
+USED_CPU = 5.0              # percent of the whole processor: smaller programs are not looked at more closely
 SMALL_GB = 0.5              # closing a program smaller than this is not worth a question
 BUSY_CPU = 3.0              # for a RAM shortage only quiet programs are offered
 
@@ -94,34 +96,6 @@ class IdleClock(object):
         return now - self.since
 
 
-class Apps(object):
-    """Remembers since when a big program has not been used (in the foreground or busy)."""
-
-    def __init__(self, saved=None):
-        self.records = {k: dict(v) for k, v in (saved or {}).items()
-                        if isinstance(v, dict) and all(isinstance(v.get(n), (int, float)) for n in ("used", "seen"))}
-
-    def update(self, apps, now, threshold_gb):
-        """apps: [{path, ram_gb, cpu, foreground}]; sets app["idle_h"] on the big ones."""
-        for app in apps:
-            app["idle_h"] = 0.0
-            path = (app.get("path") or "").lower()
-            if not path:
-                continue
-            if app["ram_gb"] < threshold_gb:
-                self.records.pop(path, None)
-                continue
-            record = self.records.get(path)
-            if record is None or now - record["seen"] > FORGET_APP_S:
-                record = self.records[path] = {"used": now, "seen": now}
-            if app["foreground"] or app["cpu"] >= USED_CPU:
-                record["used"] = now
-            record["seen"] = now
-            app["idle_h"] = (now - record["used"]) / 3600
-        for path in [k for k, v in self.records.items() if now - v["seen"] > FORGET_APP_S]:
-            del self.records[path]
-
-
 def _finding(topic, kind, title, text, severity=0.0, step=None, action=None):
     return {"topic": topic, "kind": kind, "title": title, "text": text, "severity": float(severity), "step": step,
             "action": action}
@@ -131,15 +105,19 @@ def _close(app):
     return {"type": "close_program", "name": app["name"], "path": app["path"]}
 
 
-def _bonsai_question(view, cfg, allows, gains):
-    """(action, question) to unload the idle local AI, or (None, ""). gains: "ram" or "vram", only asked if unloading
-    would free some of that."""
+def _unload_question(cfg):
+    return (" Soll ich sie entladen? Jarvis nutzt dafür die Funktion „Grafikkarte freigeben“ (Cloud-KI: %s)."
+            % cfg["cloud_name"])
+
+
+def _bonsai_question(view, cfg, allows):
+    """(action, question) to unload the idle local AI when memory is short, or (None, ""). Only asked if unloading
+    would free some of it."""
     b = view.get("bonsai")
     action = {"type": "unload_bonsai"}
-    if not b or not b.get("offer_" + gains) or not allows(action):
+    if not b or not b.get("offer_ram") or not allows(action):
         return None, ""
-    return action, (" Die lokale KI ist seit %s unbenutzt. Soll ich sie entladen? Jarvis nutzt dafür die Funktion "
-                    "„Grafikkarte freigeben“ (Cloud-KI: %s)." % (duration(b["idle_s"] / 3600), cfg["cloud_name"]))
+    return action, " Die lokale KI ist seit %s unbenutzt.%s" % (duration(b["idle_s"] / 3600), _unload_question(cfg))
 
 
 def _close_question(apps, cfg, allows, wanted):
@@ -171,20 +149,21 @@ def findings(view, cfg, allows=lambda topic, severity, action: True):
         text = "Nur noch %s GB Arbeitsspeicher frei." % number(free)
         if by_ram:
             text += " Am meisten brauchen: %s." % _list(by_ram, lambda a: number(a["ram_gb"]) + " GB")
-        action, question = _bonsai_question(view, cfg, ok, "ram")
+        action, question = _bonsai_question(view, cfg, ok)
         if not action:
             action, question = _close_question(by_ram, cfg, ok,
                                                lambda a: a["ram_gb"] >= SMALL_GB and a["cpu"] < BUSY_CPU)
         out.append(_finding("ram", "problem", "Arbeitsspeicher knapp", text + question, severity, 1.0, action))
 
+    # While the local AI is awake the graphics memory is meant to be full: the watchdog does not count that time
+    # (modul.Watchdog.tick), so this is about something else.
     free = view.get("vram_free")
     if free is not None and view.get("vram_short_s", 0) >= SUSTAIN_S:
-        severity = -free
-        text = "Der Grafikspeicher ist fast voll: noch %d MB frei." % free
-        action, question = _bonsai_question(view, cfg, lambda a: allows("vram", severity, a), "vram")
-        if not action:
-            text += " Reicht er nicht, lagert Windows in den Arbeitsspeicher aus und alles wird langsamer."
-        out.append(_finding("vram", "problem", "Grafikspeicher voll", text + question, severity, 400, action))
+        text = ("Der Grafikspeicher ist seit %s fast voll: noch %d MB von %d MB frei."
+                % (duration(view["vram_short_s"] / 3600), free, view["vram_total"]))
+        if view.get("bonsai"):
+            text += " Die lokale KI ist es nicht, sie schläft."
+        out.append(_finding("vram", "problem", "Grafikspeicher voll", text, -free, 400))
 
     cpu = view.get("cpu_avg")
     if cpu is not None and cpu > cfg["cpu"]:
@@ -198,39 +177,31 @@ def findings(view, cfg, allows=lambda topic, severity, action: True):
     for drive in view.get("drives") or []:
         if drive["name"].upper() == "C:" and drive["frei"] < cfg["disk_gb"]:
             out.append(_finding("disk:C", "problem", "Laufwerk C: wird voll",
-                                "Auf C: sind nur noch %d GB frei. Windows braucht dort Platz für Updates und "
-                                "Auslagerung. Ich lösche nichts; räum z. B. Downloads auf oder verschiebe große Dateien."
-                                % drive["frei"], -drive["frei"], 5))
+                                "Auf C: sind nur noch %d GB von %d GB frei. Ich lösche nichts."
+                                % (drive["frei"], drive["gesamt"]), -drive["frei"], 5))
 
-    weak = [w for w in view.get("wlan") or [] if w["signal"] < 50]
-    if weak:
-        signal = min(w["signal"] for w in weak)
-        out.append(_finding("wlan", "problem", "WLAN-Signal schwach",
-                            "Das WLAN-Signal liegt bei %d %%. Näher an den Router oder ein Netzwerkkabel nutzen." % signal,
-                            100 - signal, 20))
+    weak = view.get("wlan") or []
+    if weak and view.get("wlan_weak_s", 0) >= WLAN_WEAK_S:
+        worst = min(weak, key=lambda w: w["signal"])
+        rate = " (Empfangsrate %d Mbit/s)" % worst["rx_rate"] if worst.get("rx_rate") is not None else ""
+        text = "Das WLAN-Signal ist seit %s schwach: zuletzt %d %%%s." % (
+            duration(view["wlan_weak_s"] / 3600), worst["signal"], rate)
+        if view.get("cable_free"):
+            text += " Der Anschluss für ein Netzwerkkabel ist frei."
+        out.append(_finding("wlan", "problem", "WLAN-Signal schwach", text, 100 - worst["signal"], 20))
 
-    if not cfg["tips"]:
-        return out
-    if view.get("cable_free"):
-        out.append(_finding("ethernet", "tipp", "Netzwerkkabel möglich",
-                            "Der Anschluss für ein Netzwerkkabel ist frei, genutzt wird WLAN. Ein Kabel ist meist "
-                            "schneller und stabiler."))
-    if view.get("usb_shared"):
-        wlan, camera = view["usb_shared"]
-        out.append(_finding("usb", "tipp", "USB: WLAN und Kamera zusammen",
-                            "„%s“ (WLAN) und „%s“ (Kamera) hängen am selben USB-Controller. Wenn Videoanrufe oder das "
-                            "Netz stocken, steck eines davon an einen anderen Anschluss, am besten direkt hinten am "
-                            "Rechner, und prüf, ob es besser wird." % (wlan, camera)))
-    asked = {action_key(f["action"]) for f in out}
-    for app in by_ram:
-        if action_key(_close(app)) in asked:
-            continue                                            # one question about a program is enough
-        if app["tippable"] and app["ram_gb"] >= cfg["program_gb"] and app.get("idle_h", 0) >= cfg["idle_h"]:
-            topic = "idle:" + app["path"].lower()
-            text = ("%s braucht rund %s GB Arbeitsspeicher und wurde seit %s nicht benutzt."
-                    % (app["name"], number(app["ram_gb"]), duration(app["idle_h"])))
-            action, question = _close_question([app], cfg, lambda a: allows(topic, app["ram_gb"], a), lambda a: True)
-            out.append(_finding(topic, "tipp", "Großes Programm ungenutzt", text + question, app["ram_gb"], 1.0, action))
+    # A tip follows the same rule as a problem: only when a reading shows that something is wrong, and it names it.
+    b = view.get("bonsai")
+    action = {"type": "unload_bonsai", "awake_only": True}
+    if (cfg["tips"] and b and b.get("offer_awake") and allows("bonsai", b["idle_s"], action)
+            and not any(action_key(f["action"]) == action_key(action) for f in out)):
+        used = ""
+        if view.get("vram_free") is not None:
+            used = " Auf der Grafikkarte sind %s GB von %s GB belegt." % (
+                number((view["vram_total"] - view["vram_free"]) / 1024), number(view["vram_total"] / 1024))
+        out.append(_finding("bonsai", "tipp", "Lokale KI schläft nicht",
+                            "Die lokale KI ist seit %s unbenutzt und trotzdem noch wach.%s%s"
+                            % (duration(b["idle_s"] / 3600), used, _unload_question(cfg)), b["idle_s"], None, action))
     return out
 
 

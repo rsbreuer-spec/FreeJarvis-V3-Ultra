@@ -28,7 +28,7 @@ STANDARD_MODULE = ("system", "geraete", "ki", "kosten", "gedaechtnis", "wetter",
                    "mail",
                    "pc", "stimme", "hoeren", "sehen", "gesicht", "gesten", "fenster", "bilder", "bots", "missionen", "faehigkeiten",
                    "twitch", "workflows", "chat", "zeitplaene", "datenschutz", "erweiterungen", "einrichtung",
-                   "netzwerk")
+                   "netzwerk", "stimmprofil")
 
 
 class App(object):

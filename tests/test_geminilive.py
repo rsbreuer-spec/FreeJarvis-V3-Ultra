@@ -116,7 +116,7 @@ class GeminiLiveTest(ServerTest):
                     geminilive_persoenlichkeit="swag", geminilive_anweisung="",
                     geminilive_gedaechtnis=False, geminilive_projekte=False, gedaechtnis_cloud=False,
                     privat_weiche=True, privat_woerter="", claudecode_ordner="", sprachmodus="gemini_live",
-                    websuche=False, suche_dienst="duckduckgo")
+                    websuche=False, suche_dienst="duckduckgo", geminilive_selbst_denken=True)
         self.ged = self.app.dienste["gedaechtnis"]
         if os.path.exists(self.ged.pfad):
             os.remove(self.ged.pfad)
@@ -287,24 +287,33 @@ class GeminiLiveTest(ServerTest):
         for geheim in ("geheimer Plan", "Geburtstag", "Hallo123"):
             self.assertNotIn(geheim, text)
 
-    def test_ungefiltertes_gedaechtnis_werkzeug_ersetzt(self):
-        self.notizen(("Privat: geheimer Plan", "", "2026-11-01"))
-        self.setzen(gedaechtnis_cloud=True)
-        j = self.starten()                                              # option off: tool offered as before
+    def test_gedaechtnis_werkzeug_sucht_gefiltert(self):
+        self.notizen(("Privat: geheimer Plan mit Espresso", "", "2026-11-01"), ("Er mag Espresso", "", "2026-11-01"))
+        j = self.mit_notizen_antwort()
         self.assertIn("gedaechtnis_lesen", [w["name"] for w in j["werkzeuge"]])
-        self.setzen(geminilive_gedaechtnis=True)
-        with mock.patch.object(self.m.netz, "json_anfrage", return_value={"name": "auth_tokens/zwei"}):
-            _, _, j2 = self.post("/api/plugin/geminilive/start", {"sitzung": j["sitzung"]})
-        self.assertEqual(j2["sitzung"], j["sitzung"])
-        namen = [w["name"] for w in j2["werkzeuge"]]
-        self.assertNotIn("gedaechtnis_lesen", namen)
-        self.assertIn("arbeit_liste", namen)
         _, _, antwort = self.roh("POST", "/api/plugin/geminilive/werkzeug",
                                  kopf={"Content-Type": "application/json", "X-Jarvis": "1"},
-                                 koerper=('{"sitzung": "%s", "name": "gedaechtnis_lesen", "args": {}}'
+                                 koerper=('{"sitzung": "%s", "name": "gedaechtnis_lesen", "args": {"suche": "Espresso"}}'
                                           % j["sitzung"]).encode())
-        self.assertIn("gibt es hier nicht", antwort)
+        self.assertIn("Er mag Espresso", antwort)
         self.assertNotIn("geheimer Plan", antwort)
+
+    def mit_notizen_antwort(self):
+        self.setzen(geminilive_gedaechtnis=True, gedaechtnis_cloud=True)
+        return self.starten()
+
+    def test_name_und_profil_zuerst(self):
+        self.notizen(("Der Nutzer ist Alex Beispiel", "Person", "2025-01-01"),
+                     *[("Notiz %03d %s" % (i, "x" * 150), "", "2026-11-01") for i in range(60)])
+        self.addCleanup(self.setzen, nutzer="")
+        self.assertIn("Dein Nutzer heißt Alex.", self.starten_mit(nutzer="Alex")["anweisung"])
+        text = self.mit_notizen(nutzer="Alex")
+        block = text.split("\n<<<\n")[1]
+        self.assertLess(block.index("Alex Beispiel"), block.index("Notiz 059"), "older, but part of the profile")
+
+    def starten_mit(self, **werte):
+        self.setzen(**werte)
+        return self.starten()
 
     def test_notizen_gekappt(self):
         self.notizen(*[("Notiz Nummer %03d %s" % (i, "x" * 150), "", "2026-11-01") for i in range(100)])
@@ -393,6 +402,39 @@ class GeminiLiveTest(ServerTest):
         with mock.patch.object(self.m.netz, "json_anfrage", return_value={"name": "auth_tokens/zwei"}):
             _, _, j2 = self.post("/api/plugin/geminilive/start", {"sitzung": j["sitzung"]})
         self.assertEqual(j2["sitzung"], j["sitzung"])
+
+    def test_standard_nur_mund(self):
+        """The default: Gemini only hears and speaks. The model chosen in the header thinks (through antwort_holen)."""
+        self.assertIs(self.m.OPTIONEN[[o.schluessel for o in self.m.OPTIONEN].index("geminilive_selbst_denken")].standard, False)
+        self.setzen(geminilive_selbst_denken=False, geminilive_gedaechtnis=True, gedaechtnis_cloud=True,
+                    persona="Sei frech.", geminilive_anweisung="Nenn mich Chef.")
+        self.notizen(("Ralph trinkt gern Espresso", "Vorlieben", "2026-11-01"))
+        j = self.starten()
+        self.assertIs(j["mund"], True)
+        self.assertEqual([w["name"] for w in j["werkzeuge"]], ["antwort_holen"])
+        self.assertEqual(j["werkzeuge"][0]["parameters"]["required"], ["text"])
+        self.assertTrue(j["anweisung"].startswith("Du bist nur die Stimme von Jarvis"))
+        for nicht in (self.m.SWAG, "Espresso", "Sei frech", "Nenn mich Chef", self.m.SEHEN):
+            self.assertNotIn(nicht, j["anweisung"], "nothing that belongs to the brain goes to Google")
+        for muss in ("antwort_holen", "wörtlich", "Moment, da hakt was", "[Hinweis der App, nicht vom Nutzer gesprochen]"):
+            self.assertIn(muss, j["anweisung"])
+        self.assertEqual(self.get("/api/plugin/geminilive/status")[2]["gehirn"], "modell")
+        # a reconnect keeps its id
+        with mock.patch.object(self.m.netz, "json_anfrage", return_value={"name": "auth_tokens/zwei"}):
+            _, _, j2 = self.post("/api/plugin/geminilive/start", {"sitzung": j["sitzung"]})
+        self.assertEqual(j2["sitzung"], j["sitzung"])
+
+    def test_gemini_denkt_selbst(self):
+        j = self.starten()                       # setUp: geminilive_selbst_denken=True
+        self.assertNotIn("mund", j)
+        self.assertIn("leinwand_zeigen", [w["name"] for w in j["werkzeuge"]])
+        self.assertEqual(self.get("/api/plugin/geminilive/status")[2]["gehirn"], "gemini")
+
+    def test_mund_weiss_wie_der_browser_es_nennt(self):
+        with open(os.path.join(os.path.dirname(self.m.__file__), "web", "live-kern.js"), encoding="utf-8") as f:
+            js = f.read()
+        self.assertIn('call.name === "antwort_holen"', js)
+        self.assertIn("[Hinweis der App, nicht vom Nutzer gesprochen]", js, "the hint MUND tells Gemini to obey")
 
     def test_kostenlimit(self):
         self.setzen(gemini_key="AIza-geheim", kosten_limit=1.0)

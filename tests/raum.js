@@ -54,6 +54,24 @@ gleich(R.orbGroesse({ x: 600, y: 400, d: 300 }, 50, fl), { x: 550, y: 350, d: 40
 assert.strictEqual(R.orbGroesse({ x: 600, y: 400, d: 300 }, -999, fl).d, 150);
 console.log("ok: orb home, aside, limits");
 
+// ------------------------------------------------------------ dock
+const dm = { b: 400, h: 66 };
+gleich(R.dockHeim(frei, dm, fl), { x: 498 + (958 - 400) / 2, y: 1080 - 24 - 66 }, "bottom, in the middle of the free area");
+gleich(R.dockHeim(R.frei(fl, 12, null), dm, fl).x, 760, "no windows: the middle of the screen");
+assert.strictEqual(R.dockHeim({ x: 1700, y: 80, b: 240, h: 600 }, dm, fl).x, 1920 - 8 - 400, "never off the screen");
+gleich(R.dockPlatz({ x: 0, y: 0 }, dm, fl), { x: 8, y: 80 }, "top left: below the header");
+gleich(R.dockPlatz({ x: 1, y: 1 }, dm, fl), { x: 1920 - 8 - 400, y: 1080 - 8 - 66 });
+gleich(R.dockPlatz({ x: 7, y: -3 }, dm, fl), { x: 1512, y: 80 }, "a broken memory stays on the screen");
+const gezogen = R.dockAnteil({ x: 300, y: 500 }, dm, fl);
+gleich(R.dockPlatz(gezogen, dm, fl), { x: 300, y: 500 }, "remembered where it was dropped");
+gleich(R.dockPlatz(R.dockAnteil({ x: -999, y: 9999 }, dm, fl), dm, fl), { x: 8, y: 1006 }, "cannot be dragged out");
+const klein = { breite: 1000, hoehe: 600, oben: 80 };
+gleich(R.dockPlatz(R.dockAnteil({ x: 1512, y: 1006 }, dm, fl), dm, klein), { x: 592, y: 526 }, "an edge stays an edge");
+const mitte = R.dockPlatz({ x: 0.5, y: 0.5 }, dm, klein);
+assert.ok(Math.abs(mitte.x + 200 - 500) <= 1, "the middle stays the middle");
+gleich(R.dockPlatz({ x: 1, y: 1 }, dm, { breite: 360, hoehe: 120, oben: 80 }), { x: 8, y: 80 }, "wider than the window");
+console.log("ok: the dock keeps its place relative to the window and stays visible");
+
 // ------------------------------------------------------------ where new windows of Jarvis go
 const ueberlappt = (a, b) => a.x < b.x + b.b && b.x < a.x + a.b && a.y < b.y + b.h && b.y < a.y + a.h;
 const belegt = [{ x: seite.x, y: seite.y, b: seite.d, h: seite.d }];

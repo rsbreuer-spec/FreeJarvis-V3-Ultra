@@ -327,18 +327,28 @@
     },
     netzwerk,
     kosten(box, f) {
+      let neu = "?neu=1";                              // opening the overview asks the provider again
       f.jede(async () => {
-        const k = await J.api("/api/kosten");
+        const k = await J.api("/api/kosten" + neu);
+        neu = "";
         box.replaceChildren();
         if (!k.ok) return;
         const eur = (v) => (v || 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
         const oben = J.el("div", { class: "kosten-oben" }), summe = J.el("div"), zahlen = J.el("div", { class: "kosten-zahlen" });
-        summe.append(J.el("div", { class: "gross" }, eur(k.monat.eur)), J.el("small", {}, "diesen Monat"));
-        for (const [name, v] of [["Stunde", k.stunde], ["Heute", k.heute], ["Woche", k.woche]]) {
-          const z = J.el("div"); z.append(J.el("b", {}, eur(v && v.eur)), J.el("small", {}, name)); zahlen.appendChild(z);
+        // sums: what the provider booked where it says so, else Jarvis' own count
+        // (without k.summen: the page is newer than the running server, which reads this file from disk)
+        const s = k.summen || { monat: k.monat.eur, heute: k.heute.eur, woche: k.woche.eur }, anbieter = k.anbieter || [];
+        const quelle = s.abrechnung ? "OpenRouter laut Abrechnung, der Rest von Jarvis gezählt" : "von Jarvis geschätzt";
+        summe.title = quelle + (s.gesamt == null ? "" : ". Gesamt: " + eur(s.gesamt));
+        summe.append(J.el("div", { class: "gross" }, eur(s.monat)), J.el("small", {}, "diesen Monat"));
+        for (const [name, v, titel] of [["Stunde", k.stunde.eur, "von Jarvis geschätzt"], ["Heute", s.heute, quelle], ["Woche", s.woche, quelle]]) {
+          const z = J.el("div", { title: titel }); z.append(J.el("b", {}, eur(v)), J.el("small", {}, name)); zahlen.appendChild(z);
         }
         oben.append(summe, zahlen);
         box.appendChild(oben);
+        const billed = anbieter.find((a) => a.id === "openrouter");
+        const mehrText = (a) => a.zeilen.concat(a.info).join("\n");
+        if (billed) box.appendChild(J.el("small", { title: mehrText(billed) }, billed.titel));
         if (k.verlauf && k.verlauf.length) {
           const max = Math.max(...k.verlauf.map((x) => x.eur), 0.0001), v = J.el("div", { class: "kosten-verlauf" });
           for (const x of k.verlauf) {
@@ -347,10 +357,14 @@
             v.appendChild(s);
           }
           const bild = J.el("div", { class: "kosten-bild" });
-          bild.append(v, J.el("small", {}, "letzte 14 Tage"));
+          bild.append(v, J.el("small", {}, "letzte 14 Tage (von Jarvis geschätzt)"));
           box.appendChild(bild);
         }
         const mehr = J.el("div", { class: "kosten-mehr" });
+        for (const a of anbieter) {
+          if (a !== billed) mehr.appendChild(J.el("small", { title: mehrText(a) }, a.titel));
+          for (const zeile of a.zeilen) mehr.appendChild(J.el("small", { title: mehrText(a) }, zeile));
+        }
         if (k.modelle && k.modelle.length) {
           const ul = J.el("ul", { class: "kosten-modelle" });
           for (const m of k.modelle.slice(0, 3)) {
@@ -358,7 +372,7 @@
           }
           mehr.appendChild(ul);
         }
-        if (k.limit) mehr.append(balken(100 * k.monat.eur / k.limit), J.el("small", {}, "Limit " + eur(k.limit) + (k.gesperrt ? " · erreicht" : "")));
+        if (k.limit) mehr.append(balken(100 * k.monat.eur / k.limit), J.el("small", {}, "Limit " + eur(k.limit) + " · von Jarvis gezählt " + eur(k.monat.eur) + (k.gesperrt ? " · erreicht" : "")));
         if (k.rest != null) mehr.appendChild(J.el("small", {}, "Guthaben ca. " + eur(k.rest)));
         box.appendChild(mehr);
       }, 60000);
@@ -420,7 +434,7 @@
   const LUECKE = 10;
   const FENSTER = 232;                                             // default width, --fenster in app/zentrale.css
   const GRENZEN = { minB: 190, minH: 96, maxB: 760 };
-  const VORRANG = ["system", "systemwaechter", "uhr", "ki", "netzwerk", "wetter", "kosten", "gedaechtnis"];   // no room: collapse from the end
+  const VORRANG = ["system", "uhr", "ki", "netzwerk", "wetter", "kosten", "gedaechtnis"];   // no room: collapse from the end
 
   // A window stays completely on the screen as far as it fits; its title bar is never under the header.
   function klemmen(x, y, breite, hoehe, fl) {
@@ -482,6 +496,7 @@
 
   // ------------------------------------------------------------------ windows
   const offen = new Map();              // id -> {el, kopf, inhalt, klappen, takte, ende}
+  const AUF_KLICK = new Set();          // windows of plugins that only open on a click (J.widgetZeigen)
   const spalten = () => (innerWidth >= 1700 ? 2 : 1);              // same width as in app/zentrale.css
   // One arrangement per screen size, and a second one for a window too small for two columns of widgets
   const speicher = () => "jarvis-fenster:" + screen.width + "x" + screen.height + ":" + spalten();
@@ -513,13 +528,15 @@
     geplant = false;
     merkLesen();
     const da = sichtbare();
-    document.body.classList.toggle("ohne-widgets", !da.length);
+    document.body.classList.toggle("ohne-widgets", da.every(([id]) => AUF_KLICK.has(id)));
     if (SCHMAL.matches) { for (const [id, f] of da) setzen(f, { zu: !!(merk[id] && merk[id].zu) }); return; }
     const liste = da.map(([id, f]) => {
       const kurz = f.kopf.offsetHeight + 2;
       return { id, kurz, voll: kurz + f.inhalt.offsetHeight, ort: merk[id] };
     });
-    const plaetze = J.fensterPlaetze(liste, flaeche());
+    // a window opened by a click lies on top: it never moves or collapses the others
+    const plaetze = J.fensterPlaetze(liste.filter((x) => !AUF_KLICK.has(x.id)), flaeche());
+    for (const x of liste) if (AUF_KLICK.has(x.id)) Object.assign(plaetze, J.fensterPlaetze([x], flaeche()));
     for (const [id, f] of da) if (ziehen !== id) setzen(f, plaetze[id]);
   }
   function planen() { if (!geplant) { geplant = true; requestAnimationFrame(anordnen); } }
@@ -576,7 +593,8 @@
     const kopf = J.el("div", { class: "fenster-kopf" }), rumpf = J.el("div", { class: "rumpf" }), inhalt = J.el("div", { class: "inhalt w-" + id });
     const klappen = J.el("button", { type: "button", class: "fenster-knopf klappen", "aria-label": TITEL[id] + " ein- oder ausklappen" });
     klappen.appendChild(J.el("i", { class: "winkel", "aria-hidden": "true" }));
-    const weg = J.mitIcon("button", { type: "button", class: "fenster-knopf weg", title: "Ausblenden", "aria-label": TITEL[id] + " ausblenden" }, "x");
+    const wort = AUF_KLICK.has(id) ? "Schließen" : "Ausblenden";
+    const weg = J.mitIcon("button", { type: "button", class: "fenster-knopf weg", title: wort, "aria-label": TITEL[id] + " " + wort.toLowerCase() }, "x");
     kopf.append(J.el("h3", {}, TITEL[id]), klappen, weg);
     rumpf.appendChild(inhalt); el.append(kopf, rumpf);
     $("widgets").appendChild(el);
@@ -584,6 +602,7 @@
     offen.set(id, f);
     klappen.addEventListener("click", () => umklappen(id));
     weg.addEventListener("click", () => {
+      if (AUF_KLICK.has(id)) { schliessen(id); planen(); return; }      // nothing to save: the bot opens it again
       waehlen(id, false);
       J.toast(TITEL[id] + " ausgeblendet. Wieder einblenden: Rechtsklick auf den Hintergrund oder Einstellungen → Aussehen.", false, 6000);
     });
@@ -604,12 +623,29 @@
 
   // A plugin adds its own widget (a script in plugins/<id>/web): fn(box, f) like the built-in ones above. The plugin
   // scripts load on their own time, so the widget is opened right away if it is switched on and the others are open.
+  // o.aufKlick: not part of the setting „Widgets“ and never opened by itself, only by J.widgetZeigen.
   let bereit = false;
-  J.widgetAnmelden = function (id, titel, fn) {
+  J.widgetAnmelden = function (id, titel, fn, o) {
     if (WIDGETS[id]) return;
     WIDGETS[id] = fn;
     TITEL[id] = titel;
-    if (bereit && (werte.widgets || []).includes(id)) { oeffnen(id); planen(); }
+    if (o && o.aufKlick) AUF_KLICK.add(id);
+    else if (bereit && (werte.widgets || []).includes(id)) { oeffnen(id); planen(); }
+  };
+  /* The click that opens such a window: unfolded and in front. neben {x, y, r}: what was clicked; the window opens
+     beside it as long as the user has not put it somewhere else. */
+  J.widgetZeigen = function (id, neben) {
+    if (!AUF_KLICK.has(id)) return;
+    merkLesen();
+    if (!merk[id] && neben) {
+      const abstand = (neben.r || 0) + 16, rechts = neben.x + abstand;
+      merk[id] = { x: rechts + FENSTER <= innerWidth - 8 ? rechts : neben.x - abstand - FENSTER, y: neben.y - 60 };
+    }
+    if (merk[id]) merk[id] = Object.assign({}, merk[id], { zu: false });
+    oeffnen(id);
+    J.raum.nachVorn(offen.get(id).el);
+    anordnen();
+    if (SCHMAL.matches) offen.get(id).el.scrollIntoView({ block: "nearest" });
   };
 
   // ------------------------------------------------------------------ menu „Widgets“
@@ -629,6 +665,7 @@
   function menueFuellen(menue) {
     menue.replaceChildren(J.el("strong", {}, "Widgets"));
     for (const [id, titel] of Object.entries(TITEL)) {
+      if (AUF_KLICK.has(id)) continue;
       const gesperrt = id === "wetter" && !!werte.strikt_lokal;
       const fehlt = offen.has(id) && offen.get(id).el.hidden;
       const zeile = J.el("label", { class: gesperrt ? "gesperrt" : "" });
@@ -675,7 +712,7 @@
     werte = ws.werte || {};
     merkLesen();                                     // before the first window: a quick click must not lose them
     menueEinrichten();
-    for (const id of werte.widgets || []) oeffnen(id);
+    for (const id of werte.widgets || []) if (!AUF_KLICK.has(id)) oeffnen(id);
     bereit = true;
     groessen.observe(document.querySelector(".oben"));
     addEventListener("resize", planen);

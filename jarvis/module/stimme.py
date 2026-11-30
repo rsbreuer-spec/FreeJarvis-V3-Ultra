@@ -41,6 +41,12 @@ def standard_pfad(*teile):
     pfad = os.path.join(STIMME_ORDNER, *teile) if STIMME_ORDNER else ""
     return pfad if pfad and os.path.isfile(pfad) else ""
 
+
+def nur_browser(s):
+    """The browser voice is wanted itself: "Browser" is chosen and the offline fallback voice must not replace it."""
+    return s.get("stimme") == "browser" and s.get("ersatz_stimme_lokal") is False
+
+
 FUELL_STANDARD = """[start]
 Moment, ich schau mir das an.
 Alles klar, ich kümmere mich drum.
@@ -80,7 +86,8 @@ OPTIONEN = [
     Option("stimme", "wahl", "browser", G, "Stimme",
            "Wer vorliest. Phonon: die neue Stimme auf diesem PC (Anton oder Jette). Piper: die ältere Stimme auf diesem "
            "PC; sie springt auch ein, wenn Phonon fehlt. Browser: Stimme des Browsers (ist die Ersatz-Stimme an, liest "
-           "stattdessen Phonon bzw. Piper vor). ElevenLabs: Stimme aus dem Internet.",
+           "stattdessen Phonon bzw. Piper vor, außer „Ersatz-Stimme statt Browser-Stimme“ ist aus). ElevenLabs: Stimme "
+           "aus dem Internet.",
            wahl=["browser", "phonon", "piper", "elevenlabs", "aus"],
            namen={"browser": "Browser", "phonon": "Phonon (lokal)", "piper": "Piper (lokal)",
                   "elevenlabs": "ElevenLabs (Cloud)", "aus": "aus"}),
@@ -296,8 +303,14 @@ def einrichten(app):
     def sprechen(a):
         s = app.einstellungen.alle()
         art = s.get("stimme")
+        zuruf = a.daten.get("phonon_stimme")
+        if zuruf is not None:
+            # called by name ("Jette, wie wird das Wetter?"): this Phonon voice for the conversation, whatever is set
+            if zuruf not in phonon.STIMMEN:
+                raise JarvisFehler(400, "Unbekannte Stimme.")
+            s["phonon_stimme"], art = zuruf, "phonon"
         # The offline fallback voice speaks locally, whatever the usual voice is (unless voice output is off)
-        if a.daten.get("ersatz") is True and s.get("ersatz_an") and art not in ("aus", "piper"):
+        if a.daten.get("ersatz") is True and s.get("ersatz_an") and art not in ("aus", "piper") and not nur_browser(s):
             art = "phonon"
         if art not in ("elevenlabs", "phonon", "piper"):
             raise JarvisFehler(409, "Weder ElevenLabs noch eine lokale Stimme ist gewählt.")

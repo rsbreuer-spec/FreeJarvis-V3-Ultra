@@ -41,7 +41,7 @@ function seite(opt = {}) {
 
 // A browser with a fake socket: the real weckwort.js, live-kern.js and weckwort-log.js
 async function anruf(opt = {}) {
-  const t = { sockets: [], worker: [], mikros: [], uhrzeit: 1700000000000 };
+  const t = { sockets: [], worker: [], mikros: [], lauscher: [], uhrzeit: 1700000000000 };
   const s = seite();
   const w = s.w;
   const element = () => ({ kinder: [], className: "", title: "", textContent: "", addEventListener() {}, appendChild(x) { this.kinder.push(x); }, remove() {} });
@@ -60,7 +60,7 @@ async function anruf(opt = {}) {
       terminate() {}
     },
     MessageChannel: class { constructor() { this.port1 = {}; this.port2 = {}; } },
-    AudioWorkletNode: class { constructor(ctx, name) { this.port = { postMessage: () => {} }; if (name === "mikro") t.mikros.push(this.port); } },
+    AudioWorkletNode: class { constructor(ctx, name) { this.port = { postMessage: () => {} }; (name === "mikro" ? t.mikros : t.lauscher).push(this.port); } },
     AudioContext: class {
       constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; this.audioWorklet = { addModule: async () => {} }; }
       createMediaStreamSource() { return { connect: () => {} }; }
@@ -97,7 +97,8 @@ async function anruf(opt = {}) {
     L: w.JarvisLive,
     alle: () => plain(w.JarvisWeckLog.eintraege()),
     treffer: async (wert) => { t.worker[0].onmessage({ data: { typ: "treffer", wert } }); await warten(); },
-    paket: (pegel) => t.mikros[t.mikros.length - 1].onmessage({ data: { pcm: new ArrayBuffer(1280), pegel } }),
+    // the microphone of a call by click, else the one the wake word listener handed over
+    paket: (pegel) => (t.mikros.length ? t.mikros : t.lauscher).slice(-1)[0].onmessage({ data: { pcm: new ArrayBuffer(1280), pegel } }),
     server: async (m) => { await sock().onmessage({ data: JSON.stringify(m) }); await warten(); },
     sock,
   });
@@ -199,7 +200,7 @@ const FAELLE = {
   async "hey jarvis to the first answer: every step, no token, no words"() {
     const t = await anruf();
     await t.treffer(0.912345);
-    t.paket(0.4); t.paket(0.01);                                 // said before Gemini listens: lost
+    t.paket(0.4); t.paket(0.01);                                 // said before Gemini listens: kept
     t.sock().onopen();
     await t.server({ setupComplete: {} });
     t.paket(0.3); t.paket(0.3);
@@ -210,10 +211,10 @@ const FAELLE = {
     t.L.stop("Aufgelegt.");
     const namen = t.alle().map((e) => e.e);
     const reihe = ["hoeren.start", "laden.worker-start", "laden.modelle-fertig", "laden.fertig", "mikro.offen", "audio.kontext",
-      "hoeren.verbunden", "treffer", "hoeren.stopp", "treffer.startet-live", "live.start", "live.mikro.anfragen", "live.mikro.offen",
+      "hoeren.verbunden", "treffer", "bestaetigung.ton", "treffer.startet-live", "hoeren.uebergabe", "live.start", "live.mikro.uebernommen",
       "live.wiedergabe.warten", "live.wiedergabe.bereit", "live.token.start", "live.token.antwort", "live.ws.aufbau",
       "live.mikro.erstes-paket", "live.ws.offen", "live.ws.setup-gesendet", "live.ws.setup-complete",
-      "live.audio.erstes-gesendet", "live.transkript.erstes-gehoert", "live.audio.erstes-empfangen",
+      "live.audio.erstes-gesendet", "live.puffer.nachgesendet", "live.transkript.erstes-gehoert", "live.audio.erstes-empfangen",
       "live.start-ignoriert", "live.ws.zu", "live.neuverbinden", "live.ende"];
     let ab = 0;
     for (const n of reihe) {
@@ -223,7 +224,8 @@ const FAELLE = {
     }
     const einer = (n) => t.alle().find((e) => e.e === n);
     assert.deepStrictEqual([einer("treffer").d.score, einer("treffer").d.schwelle], [0.912, 0.5]);
-    assert.deepStrictEqual([einer("live.ws.setup-complete").d.verloren_ms, einer("live.ws.setup-complete").d.davon_laut_ms], [80, 40]);
+    assert.deepStrictEqual([einer("live.ws.setup-complete").d.verloren_ms, einer("live.ws.setup-complete").d.davon_laut_ms], [0, 0]);
+    assert.deepStrictEqual([einer("live.puffer.nachgesendet").d.ms, einer("live.puffer.nachgesendet").d.bytes], [80, 2560]);
     assert.strictEqual(namen.filter((n) => n === "live.audio.erstes-gesendet").length, 1);
     assert.strictEqual(einer("live.ws.zu").d.code, 1011);
     await t.takt();
@@ -231,6 +233,16 @@ const FAELLE = {
     for (const nie of ["streng-geheim", "access_token", "wss://", "geheimer Satz", "\"pcm\""]) assert.ok(!alles.includes(nie), nie);
     assert.ok(t.sock().url.includes("streng-geheim"), "the socket itself still gets the token");
     assert.ok(t.gesendet.length > 0);
+  },
+  async "a call by click still counts the sound that came too early"() {
+    const t = await anruf();
+    t.L.start(); await warten();
+    t.paket(0.4); t.paket(0.01);
+    t.sock().onopen();
+    await t.server({ setupComplete: {} });
+    const d = t.alle().find((e) => e.e === "live.ws.setup-complete").d;
+    assert.deepStrictEqual([d.verloren_ms, d.davon_laut_ms], [80, 40]);
+    assert.ok(t.alle().some((e) => e.e === "live.mikro.offen") && !t.alle().some((e) => e.e === "live.puffer.nachgesendet"));
   },
   async "a hit that is not acted on says why"() {
     const t = await anruf();

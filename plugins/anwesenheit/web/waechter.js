@@ -7,7 +7,9 @@
       faces, the server is told so, once, and may ask who that is. Nothing is ever taught here.
    If the camera only delivers a black or frozen picture for 10 s (e.g. a virtual camera), the status line says so.
    The watcher itself sends no image. Only when you ask the chat what the camera sees, sinne.js takes ONE still here
-   (JarvisWaechter.foto) for the local vision AI. Text only via textContent. */
+   (JarvisWaechter.foto) for the local vision AI. Text only via textContent.
+   Privacy: if the camera can tilt (PTZ) and the browser may move it, "Pause" turns the lens all the way down before the
+   camera is released; "Fortsetzen" turns it back. */
 "use strict";
 (function () {
   const J = window.Jarvis;
@@ -27,9 +29,20 @@
   const SUCHE_PAUSE = 60000;             // while large motion goes on: at most one search per this time
   // When an unmatched face may count as a stranger: surely a face, large enough to compare, and seen more than once
   const FREMD_SICHERHEIT = 0.6, FREMD_BREITE = 60, FREMD_MIN = 2;
+  // Pan and tilt: ms the motors get before the camera is released, ms after a second try, ms at most altogether
+  const PTZ_FAHRT = 1500, PTZ_NOCHMAL = 800, PTZ_GRENZE = 5000;
+  const PTZ_HEIM = "anwesenheit-ptz-heim";           // where the camera looked before the pause, kept over a reload
+  const PTZ_GEFRAGT = "anwesenheit-ptz-gefragt";     // camera the permission was asked for without getting an answer
+  const PTZ_TIPP = { geht: "Pause: Kamera dreht sich weg",
+    kann_nicht: "Pause: Kamera aus – Wegdrehen kann diese Kamera nicht, Privatmodus an der Kamera selbst",
+    verboten: "Pause: Kamera aus – zum Wegdrehen fehlt die Berechtigung „Kamera schwenken und zoomen“",
+    offen: "Pause: Kamera aus" };
+  const PTZ_FRAGE = "Der Browser fragt gleich, ob Jarvis die Kamera bewegen darf. „Zulassen“: Pause dreht die Kamera "
+    + "weg. Nicht „Blockieren“ wählen – das sperrt die Kamera ganz.";
   const w = { an: false, pause: false, strom: null, timer: null, alt: null, gesichtZuletzt: 0, bewegungGemeldet: 0, faceBereit: false, sekunden: 1,
     bild: "", totSeit: 0, ohneBild: false,     // picture of the last round, black or frozen since, warning shown
-    gross: [], personZuletzt: 0, suche: null, sucheEnde: 0, sucht: false };
+    gross: [], personZuletzt: 0, suche: null, sucheEnde: 0, sucht: false,
+    ptz: null, lauf: 0 };                      // track that may move the camera; counts the releases of the camera
   let ui = null;
 
   // Diagnostic log: the one of the Gemini Live plugin (weckwort-log.js, daten/logs/weckwort.log), events "waechter.…".
@@ -236,6 +249,7 @@
       kamerasMelden().catch(() => {});
       throw e;
     }
+    if (w.pause) return kameraAus();                  // paused while the camera was opening: release it at once
     const spur = w.strom.getVideoTracks()[0], s = spur.getSettings ? spur.getSettings() : {};
     log("kamera.start", { geraet: spur.label, breite: s.width, hoehe: s.height, bilder_s: s.frameRate, video_breite: v.videoWidth,
       video_hoehe: v.videoHeight, pausiert: v.paused, bereit: v.readyState, stumm: spur.muted, wahl, ms: seit(t) });
@@ -247,13 +261,140 @@
     w.timer = setInterval(() => runde(v), Math.max(500, w.sekunden * 1000));
     status("wacht", true);
     kamerasFuellen();
+    ptzStart(s.deviceId, w.lauf).catch((e) => log("ptz.fehler", fehlerWerte(e)));    // beside the watcher, not before it
   }
   function kameraAus() {
     clearInterval(w.timer); w.timer = null; w.alt = null;
     w.bild = ""; w.totSeit = 0; w.ohneBild = false;
     w.gross = []; w.personZuletzt = 0; w.suche = null; w.sucheEnde = 0;
+    w.lauf++;
+    if (w.ptz) w.ptz.strom.getTracks().forEach((t) => t.stop());
+    w.ptz = null;
     if (w.strom) w.strom.getTracks().forEach((t) => t.stop());
     w.strom = null;
+  }
+
+  const warte = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  const merken = (k, v) => { try { if (v) localStorage.setItem(k, JSON.stringify(v)); else localStorage.removeItem(k); } catch (e) { /* only a convenience */ } };
+  const gemerkt = (k) => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; } };
+  const kannKippen = (c) => !!(c.tilt && c.tilt.max > c.tilt.min);
+  const imBereich = (bereich, wert) => Math.min(bereich.max, Math.max(bereich.min, wert || 0));
+
+  // "granted", "prompt", "denied" or "" (the browser does not know the permission)
+  async function recht(mitBewegen) {
+    try { return (await navigator.permissions.query(mitBewegen ? { name: "camera", panTiltZoom: true } : { name: "camera" })).state; }
+    catch (e) { return ""; }
+  }
+
+  // grund: why the camera cannot be turned away, "" if it can
+  function ptzMelden(grund, werte) {
+    ui.knopf.title = PTZ_TIPP[!grund ? "geht" : grund === "verboten" ? "verboten" : grund === "fehler" ? "offen" : "kann_nicht"];
+    log("ptz", Object.assign({ kann: !grund, grund: grund || undefined }, werte));
+    const heim = gemerkt(PTZ_HEIM);
+    if (grund && heim && spurJetzt() && heim.id === spurJetzt().getSettings().deviceId)
+      zeile("Raumwächter: Die Kamera zeigt noch weg und lässt sich nicht zurückdrehen – bitte an der Kamera zurückstellen.");
+  }
+
+  // After every start of the camera: can it be tilted? Asks once for the permission and turns a parked camera back.
+  // It opens a second track of the same camera for that, so the watcher's own stream stays as it is.
+  async function ptzStart(id, lauf) {
+    ui.knopf.title = PTZ_TIPP.offen;
+    const md = navigator.mediaDevices;
+    if (!id || !md.getSupportedConstraints || !md.getSupportedConstraints().tilt) return ptzMelden("browser");
+    const vorher = await recht(true);
+    if (lauf !== w.lauf) return;
+    if (vorher !== "granted" && vorher !== "prompt") return ptzMelden(vorher ? "verboten" : "browser");
+    if (vorher === "prompt") {
+      const g = gemerkt(PTZ_GEFRAGT);
+      if (g && g.id === id) return ptzMelden(g.grund);
+      log("ptz.fragen");
+      zeile(PTZ_FRAGE);
+    }
+    let strom;
+    try {
+      strom = await md.getUserMedia({ video: { deviceId: { exact: id }, width: { ideal: 1280 }, height: { ideal: 720 }, pan: true, tilt: true, zoom: true }, audio: false });
+    } catch (e) {
+      log("ptz.fehler", Object.assign({ schritt: "oeffnen" }, fehlerWerte(e)));
+      const grund = e.name === "NotAllowedError" ? "verboten" : "fehler";
+      if (grund === "verboten" && await recht(true) === "prompt") merken(PTZ_GEFRAGT, { id, grund });     // closed unanswered
+      if (await recht(false) === "denied") status("Kamera gesperrt – in den Website-Einstellungen „Kamera“ wieder erlauben", false, true);
+      if (lauf === w.lauf) ptzMelden(grund);
+      return;
+    }
+    let behalten = false;
+    try {
+      const spur = strom.getVideoTracks()[0];
+      let c = {};
+      for (let i = 0; i < 10 && lauf === w.lauf; i++) {                   // the ranges can arrive a moment later
+        c = spur.getCapabilities ? spur.getCapabilities() : {};
+        if (kannKippen(c)) break;
+        await warte(100);
+      }
+      if (lauf !== w.lauf) return;                                        // paused or another camera meanwhile
+      if (!kannKippen(c)) {
+        // no question appears if no camera at all can move, so it is not asked again for this one
+        if (await recht(true) === "prompt") merken(PTZ_GEFRAGT, { id, grund: "kamera" });
+        return ptzMelden("kamera");
+      }
+      const heim = gemerkt(PTZ_HEIM);
+      if (heim && heim.id === id) {
+        const ziel = { tilt: imBereich(c.tilt, heim.tilt) };
+        if (c.pan) ziel.pan = imBereich(c.pan, heim.pan);
+        try {
+          await spur.applyConstraints({ advanced: [ziel] });
+          merken(PTZ_HEIM);
+          log("ptz.zurueck", { ok: true, tilt: ziel.tilt, pan: ziel.pan });
+        } catch (e) { log("ptz.fehler", Object.assign({ schritt: "zurueck" }, fehlerWerte(e))); }
+        if (lauf !== w.lauf) return;
+      }
+      w.ptz = { id, strom, spur };
+      behalten = true;
+      const s = spur.getSettings();
+      ptzMelden("", { tilt: s.tilt, tilt_min: c.tilt.min, tilt_max: c.tilt.max, pan: s.pan,
+        pan_min: c.pan && c.pan.min, pan_max: c.pan && c.pan.max });
+    } finally { if (!behalten) strom.getTracks().forEach((t) => t.stop()); }
+  }
+
+  // Privacy: lens all the way down, pan to the middle. True if the camera reports that it arrived.
+  async function wegdrehen(p) {
+    const t = performance.now();
+    try {
+      const c = p.spur.getCapabilities(), s = p.spur.getSettings();
+      const ziel = { tilt: c.tilt.min };
+      if (c.pan) ziel.pan = imBereich(c.pan, 0);
+      // Saved before the first command. A camera that already looks down comes back to the middle instead.
+      merken(PTZ_HEIM, { id: p.id, tilt: imBereich(c.tilt, s.tilt > c.tilt.min ? s.tilt : 0), pan: c.pan ? imBereich(c.pan, s.pan) : 0 });
+      let ist, da = false, versuche = 0;
+      while (!da && versuche < 2) {
+        await p.spur.applyConstraints({ advanced: [ziel] });
+        await warte(versuche++ ? PTZ_NOCHMAL : PTZ_FAHRT);
+        ist = p.spur.getSettings().tilt;
+        da = ist === undefined || Math.abs(ist - ziel.tilt) <= (c.tilt.step || 0);
+      }
+      log("ptz.weg", { ok: da, tilt_ziel: ziel.tilt, tilt: ist, pan: ziel.pan, versuche, ms: seit(t) });
+      return da;
+    } catch (e) {
+      log("ptz.fehler", Object.assign({ schritt: "weg" }, fehlerWerte(e)));
+      return false;
+    }
+  }
+
+  // The camera is released in every case, also if turning it away fails or never ends
+  async function pausieren() {
+    clearInterval(w.timer); w.timer = null;
+    const p = w.ptz;
+    let weg = false;
+    if (p) {
+      status("Pause – Kamera dreht sich weg …", false);
+      ui.knopf.disabled = true;
+      weg = await Promise.race([wegdrehen(p), warte(PTZ_GRENZE).then(() => false)]);
+      ui.knopf.disabled = false;
+    }
+    kameraAus();
+    ui.knopf.title = weg ? "Fortsetzen: Kamera dreht sich zurück" : "";
+    if (!p) status("Pause (Kamera frei)", false);
+    else if (weg) status("Pause (Kamera weggedreht)", false);
+    else status("Pause (Kamera frei) – Wegdrehen hat nicht geklappt", false, true);
   }
 
   // One still of the running picture, for the question "can you see me?" in the chat. It opens no camera and keeps
@@ -296,7 +437,7 @@
     document.head.appendChild(J.el("link", { rel: "stylesheet", href: "/plugins/anwesenheit/web/waechter.css" }));
     const box = J.el("span", { class: "waechter" });
     const text = J.el("span", {}, "Raumwächter");
-    const knopf = J.el("button", { class: "knopf klein" }, "Pause");
+    const knopf = J.el("button", { class: "knopf klein", title: PTZ_TIPP.offen }, "Pause");
     const wahl = J.el("select", { class: "klein", title: "Kamera" });
     const video = J.el("video", { muted: true, playsinline: true, hidden: true });
     video.addEventListener("pause", () => log("video.angehalten", { versteckt: document.hidden }));
@@ -306,7 +447,7 @@
       w.pause = !w.pause;
       log("pause-knopf", { pause: w.pause });
       knopf.textContent = w.pause ? "Fortsetzen" : "Pause";
-      if (w.pause) { kameraAus(); status("Pause (Kamera frei)", false); }
+      if (w.pause) await pausieren();
       else { try { await kameraAn(); } catch (e) { status("Kamera: " + (e.message || e.name), false); } }
     });
     wahl.addEventListener("change", async () => { localStorage.setItem("anwesenheit-kamera", wahl.value); if (!w.pause) { kameraAus(); await kameraAn(); } });

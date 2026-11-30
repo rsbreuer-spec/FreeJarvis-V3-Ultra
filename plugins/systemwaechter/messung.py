@@ -251,35 +251,6 @@ class System(object):
     def sleep(self, seconds):
         time.sleep(seconds)
 
-    # ------------------------------------------------------------------ USB
-    def usb_devices(self):
-        """[{kind: "netz"|"kamera", name, controller}] of the plugged in network adapters and cameras on USB."""
-        if not WINDOWS:
-            return []
-        c = ctypes.WinDLL("cfgmgr32")
-        found = []
-        for kind, guid in (("netz", "{4d36e972-e325-11ce-bfc1-08002be10318}"),
-                           ("kamera", "{ca3e7ab9-b4c3-4ae6-8251-579ef933890f}"),
-                           ("kamera", "{6bdd1fc6-810f-11d0-bec7-08002be2092f}")):
-            flags = 0x200 | 0x100                           # of this class, plugged in
-            size = ctypes.c_uint32(0)
-            if c.CM_Get_Device_ID_List_SizeW(ctypes.byref(size), guid, flags) or size.value < 2:
-                continue
-            ids = ctypes.create_unicode_buffer(size.value)
-            if c.CM_Get_Device_ID_ListW(guid, ids, size.value, flags):
-                continue
-            for device in ids[:].split("\0"):
-                if not device.upper().startswith("USB\\"):
-                    continue
-                node = ctypes.c_uint32(0)
-                if c.CM_Locate_DevNodeW(ctypes.byref(node), device, 0):
-                    continue
-                name = _device_text(c, node, 0x0D) or _device_text(c, node, 0x01)
-                controller = _controller(c, node)
-                if name and controller:
-                    found.append({"kind": kind, "name": name, "controller": controller})
-        return found
-
 
 def _user():
     u = ctypes.WinDLL("user32")
@@ -316,28 +287,6 @@ def _command(handle):
         return None
     text = _Text.from_buffer(buffer)
     return ctypes.wstring_at(text.buffer, text.length // 2) if text.buffer else ""
-
-
-def _device_text(c, node, which):
-    buffer, size = ctypes.create_unicode_buffer(256), ctypes.c_uint32(512)
-    if c.CM_Get_DevNode_Registry_PropertyW(node, which, None, buffer, ctypes.byref(size), 0):
-        return ""
-    return buffer.value
-
-
-def _controller(c, node):
-    """Instance id of the USB host controller (the first PCI device above), or ""."""
-    for _ in range(12):
-        parent = ctypes.c_uint32(0)
-        if c.CM_Get_Parent(ctypes.byref(parent), node, 0):
-            return ""
-        ident = ctypes.create_unicode_buffer(512)
-        if c.CM_Get_Device_IDW(parent, ident, 512, 0):
-            return ""
-        if ident.value.upper().startswith("PCI\\"):
-            return ident.value.upper()
-        node = parent
-    return ""
 
 
 # ---------------------------------------------------------------------------------------------------------------- parse

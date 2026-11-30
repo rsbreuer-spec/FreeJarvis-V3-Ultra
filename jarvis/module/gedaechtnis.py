@@ -11,14 +11,19 @@ Selbst-Lernen (Einstellung „Lernen“):
   aus          Jarvis lernt nichts selbst, nur „Merk dir …“.
 
 Ablage: daten/gedaechtnis.json, höchstens 300 Einträge.
+
+Was eine KI davon bekommt (fuer_ki): immer ein Kurzprofil, dazu alles oder – wenn das zu viel ist – die Notizen, die
+zur Frage passen, aufgefüllt mit den neuesten. Cloud-KI nur mit „Gedächtnis auch an Cloud-KI“ und ohne Privates.
 """
 import datetime
+import math
 import os
 import re
 import threading
 import time
 import uuid
 
+from jarvis.ki import privat
 from jarvis.kern import dateien
 from jarvis.kern.einstellungen import Option
 from jarvis.kern.http import JarvisFehler
@@ -47,6 +52,92 @@ VERBOTEN_RE = re.compile(r"passwort|kennwort|password|\bpin\b|\btan\b|api[- ]?ke
 
 def _norm(t):
     return re.sub(r"[^a-z0-9äöüß ]", "", t.lower()).strip()
+
+
+# ------------------------------------------------------------------ what an AI gets
+PROFIL_MAX = 1500                    # characters of the short profile
+LOKAL_MAX = 12000                    # a local OpenAI-compatible server (long context) gets everything up to this size
+# Themes that describe the user, most important first, with how many notes each may put into the profile
+PROFIL_THEMEN = (("person", 3), ("wohnort", 2), ("vorlieben", 3), ("firma", 2), ("projekte", 2), ("kunden", 1),
+                 ("ziele", 1), ("arbeitsweise", 2))
+WOHNT_RE = re.compile(r"\bwohn(?:t|e|ort|haft)\b", re.I)
+_UMLAUTE = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
+_STOPP = frozenset(
+    "ich du er sie es wir ihr mein meine meinen meinem meiner dein deine deinen der die das den dem des ein eine einen "
+    "einem einer und oder aber ist sind bin bist war waren wie was wer wen wem wo wann warum wieso welche welcher "
+    "welches welchen mit von vom zu zum zur im in am an auf fuer ueber bei aus nach mir mich dir dich uns sich nicht "
+    "kein keine auch noch schon mal bitte hat habe haben hast gibt kann kannst koennen weiss weisst sag sage sagen "
+    "erzaehl denn doch so da dann nur jetzt heute alles etwas viel mehr".split())
+
+
+def zeile(it):
+    return "- %s%s (%s)" % ("[%s] " % it["thema"] if it.get("thema") else "", it["text"], it.get("datum", ""))
+
+
+def _worte(text):
+    return {w for w in re.findall(r"[a-z0-9]+", str(text or "").lower().translate(_UMLAUTE))
+            if len(w) > 1 and w not in _STOPP}
+
+
+def _aehnlich(a, b):
+    """1 same word, 0.6 related (German endings and compounds: "wohne/wohnt", "wunsch/songwunsch"), else 0."""
+    if a == b:
+        return 1.0
+    kurz, lang = sorted((a, b), key=len)
+    if len(kurz) < 4:
+        return 0.0
+    gleich = len(os.path.commonprefix((a, b)))
+    verwandt = lang.startswith(kurz) or (len(kurz) >= 5 and kurz in lang) or \
+        gleich >= 5 or (gleich >= 4 and gleich >= len(kurz) - 1)
+    return 0.6 if verwandt else 0.0
+
+
+def darf_in_cloud(s, it):
+    """May this note go to a cloud AI? Credentials and notes marked as private never. While the privacy switch
+    (privat_weiche) is on, neither does anything it recognises as private. A help, no guarantee."""
+    felder = (str(it.get("thema") or ""), it["text"])
+    if VERBOTEN_RE.search(" ".join(felder)):
+        return False
+    gruende = [g for f in felder for g in privat.erkennen(f, s.get("privat_woerter"))]
+    return not ("als privat markiert" in gruende or (gruende and s.get("privat_weiche")))
+
+
+def passend(items, frage, ohne=""):
+    """The notes that share words with the question, best first (rare words count more, newer wins a tie).
+    ohne: words that say nothing, e.g. the user's name."""
+    gesucht = _worte(frage) - _worte(ohne)
+    if not gesucht:
+        return []
+    worte = [_worte("%s %s" % (i.get("thema") or "", i["text"])) for i in items]
+    punkte = [0.0] * len(items)
+    for g in gesucht:
+        treffer = [max([_aehnlich(g, w) for w in ws] or [0.0]) for ws in worte]
+        haeufig = sum(1 for t in treffer if t)
+        if haeufig:
+            gewicht = math.log(1.0 + len(items) / float(haeufig))
+            punkte = [p + gewicht * t for p, t in zip(punkte, treffer)]
+    return [items[n] for n in sorted((n for n, p in enumerate(punkte) if p), key=lambda n: (-punkte[n], -n))]
+
+
+def _fuellen(kandidaten, grenze):
+    """The candidates, in their order, that still fit into `grenze` characters (a long one does not block the rest)."""
+    out, ids = [], set()
+    for it in kandidaten:
+        laenge = len(zeile(it)) + 1
+        if id(it) not in ids and laenge <= grenze:
+            grenze -= laenge
+            ids.add(id(it))
+            out.append(it)
+    return out
+
+
+def profil_notizen(items, grenze=PROFIL_MAX):
+    """The notes that say who the user is: first one of every theme, then a second one, and so on."""
+    je = [[i for i in items if WOHNT_RE.search(i["text"])][::-1][:1]]
+    for thema, hoechstens in PROFIL_THEMEN:
+        je.append([i for i in items if str(i.get("thema") or "").strip().lower() == thema][::-1][:hoechstens])
+    reihe = [liste[n] for n in range(max(len(x) for x in je)) for liste in je if n < len(liste)]
+    return _fuellen(reihe, grenze)
 
 
 def merk_text(t):
@@ -131,10 +222,46 @@ class Gedaechtnis(object):
             out.setdefault(it.get("thema") or "ohne Thema", []).append(it)
         return out
 
+    def fuer_ki(self, s, anbieter, cloud, frage="", grenze=None):
+        """The memory for the prompt of one AI, as (fest, passend), or None if this AI may not get it. fest stays the
+        same from question to question (profile, or everything if it fits), passend depends on the question.
+        anbieter and cloud describe the AI that answers. grenze: characters for the notes beyond the profile."""
+        if cloud and not s.get("gedaechtnis_cloud"):
+            return None
+        items = [i for i in self.alle() if not cloud or darf_in_cloud(s, i)]
+        if not items:
+            return "", ""
+        if grenze is None:
+            # Ollama and cloud AIs: a small context window or money per token
+            grenze = LOKAL_MAX if anbieter == "openai" and not cloud else 1500 if s.get("sparmodus") else 4000
+        profil = profil_notizen(items)
+        drin = {id(i) for i in profil}
+        rest = [i for i in items if id(i) not in drin]
+        kopf = []
+        if s.get("nutzer"):
+            kopf.append("- Name: %s" % s["nutzer"])
+            if s.get("ort"):
+                kopf.append("- Wohnort bzw. Ort laut Einstellungen: %s" % s["ort"])
+        fest = "Kurzprofil deines Nutzers (fragt er, wer er ist oder was du über ihn weißt, antworte daraus):\n" + \
+            "\n".join(kopf + [zeile(i) for i in profil])
+        if sum(len(zeile(i)) + 1 for i in rest) <= grenze:
+            if rest:
+                fest += "\nWeitere Notizen:\n" + "\n".join(zeile(i) for i in rest)
+            return fest, ""
+        wahl = {id(i) for i in _fuellen(passend(rest, frage, s.get("nutzer") or "") + rest[::-1], grenze)}
+        return fest, "\n".join(zeile(i) for i in rest if id(i) in wahl)
+
+    def nachschlagen(self, s, suche="", grenze=3000, cloud=False):
+        """For the tool gedaechtnis_lesen: the notes that fit the search words, then the newest."""
+        items = [i for i in self.alle() if not cloud or darf_in_cloud(s, i)]
+        wahl = _fuellen(passend(items, suche, s.get("nutzer") or "") + items[::-1], grenze)
+        drin = {id(i) for i in wahl}
+        return "\n".join(zeile(i) for i in (wahl if suche else items) if id(i) in drin)
+
     def text(self, grenze=4000):
         zeilen, groesse = [], 0
         for it in reversed(self.alle()):
-            z = "- %s%s (%s)" % ("[%s] " % it["thema"] if it.get("thema") else "", it["text"], it.get("datum", ""))
+            z = zeile(it)
             groesse += len(z)
             if groesse > grenze:
                 break

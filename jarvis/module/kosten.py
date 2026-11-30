@@ -8,12 +8,15 @@ Gezählt wird, was der Anbieter meldet. Meldet er nichts, wird geschätzt (3,5 Z
 Lokale KI kostet nichts, wird aber zur Übersicht mitgezählt.
 Ist ein Limit gesetzt, wird für ein Cloud-Modell ohne bekannten Preis nichts gesendet: sonst würde mit 0 gerechnet
 und das Limit griffe nie.
+Die Übersicht stellt daneben, was der Anbieter selbst gebucht hat (nur OpenRouter, siehe jarvis/ki/abrechnung.py).
+Das Limit rechnet weiter mit der eigenen Zählung.
 """
 import datetime
 import os
 import re
 import threading
 
+from jarvis.ki import abrechnung
 from jarvis.kern import dateien
 from jarvis.kern.einstellungen import Option
 
@@ -41,6 +44,19 @@ PREISE = [("fable-5-2", 8, 40), ("mythos-5-2", 8, 40), ("fable-5", 10, 50), ("my
           ("opus-4-5", 5, 25), ("opus-4", 15, 75), ("sonnet-5", 2, 10), ("sonnet-4", 3, 15), ("haiku-5-5", 0.10, 0.50),
           ("haiku-4-5", 1, 5)]
 SUCHE_USD = 0.01
+ZEITRAEUME = ("heute", "woche", "monat", "gesamt")
+ANBIETER_NAMEN = {"openrouter": "OpenRouter", "gemini": "Gemini", "claude": "Claude", "openai": "ChatGPT",
+                  "tavily": "Tavily"}
+HINWEIS_GEMINI = ("Google liefert ohne Cloud-Billing-Zugang keine Abrechnung. Selbst nachsehen: "
+                  "aistudio.google.com/usage")
+HINWEIS_CLAUDE = ("Abrechnung nicht abrufbar: Anthropic verlangt dafür einen Admin-Zugang einer Organisation. "
+                  "Selbst nachsehen: platform.claude.com")
+
+
+def _geld(v, zeichen):
+    if 0 < v < 0.005:
+        return "< 0,01 " + zeichen
+    return ("%.2f" % v).replace(".", ",") + " " + zeichen
 
 
 def cache_faktor(modell):
@@ -67,6 +83,7 @@ class Kosten(object):
         except (TypeError, ValueError):
             self.seitdem = 0.0
         self.guthaben_alt = app.einstellungen.wert("kosten_guthaben")
+        self.openrouter = abrechnung.OpenRouterVerbrauch()
 
     def _speichern(self):
         for tag in sorted(self.tage)[:-400]:
@@ -244,8 +261,95 @@ class Kosten(object):
                 "ohne_preis": sorted(ohne), "geschaetzt": gesch, "preise_stand": PREISE_STAND,
                 "gesperrt": bool(limit and m["usd"] >= self.usd_von(limit))}
 
+    # ------------------------------------------------------------------ per provider: billed by them, counted by Jarvis
+    def _zaehlung(self):
+        """Jarvis' own cloud count per provider: {id: {period: {"usd", "anfragen"}}}, local dates."""
+        d0 = datetime.date.today()
+        heute, monat = d0.isoformat(), d0.strftime("%Y-%m")
+        montag = (d0 - datetime.timedelta(days=d0.weekday())).isoformat()
+        out = {}
+        with self.sperre:
+            for tag, eintraege in self.tage.items():
+                passt = (tag == heute, montag <= tag <= heute, tag.startswith(monat), True)
+                for name, e in eintraege.items():
+                    if e.get("lokal"):
+                        continue
+                    z = out.setdefault(name.split("|", 1)[0], {p: {"usd": 0.0, "anfragen": 0} for p in ZEITRAEUME})
+                    for zeitraum, drin in zip(ZEITRAEUME, passt):
+                        if drin:
+                            z[zeitraum]["usd"] += e.get("usd", 0)
+                            z[zeitraum]["anfragen"] += e.get("anfragen", 0)
+        return out
+
+    def _openrouter_zeilen(self, abruf, geschaetzt):
+        """Headline, visible lines, explanation (tooltip) and the billed numbers in US dollars (or None)."""
+        w, fehler = abruf["werte"], abruf["fehler"]
+        schaetzung = "Von Jarvis geschätzt: heute %s · gesamt %s" % (
+            _geld(geschaetzt["heute"], "€"), _geld(geschaetzt["gesamt"], "€"))
+        if not w:
+            return "OpenRouter (laut Abrechnung): gerade nicht abrufbar. %s" % fehler, [schaetzung], [], None
+        dollar = {p: _geld(w[p], "$") for p in ZEITRAEUME}
+        titel = "OpenRouter (laut Abrechnung): %s gesamt · heute %s" % (dollar["gesamt"], dollar["heute"])
+        zeilen = ["Woche %s · Monat %s" % (dollar["woche"], dollar["monat"]), schaetzung]
+        info = ["Gesamt ≈ %s." % _geld(self.eur(w["gesamt"]), "€"),
+                "Nur dieser Schlüssel. Tag, Woche und Monat nach UTC. Stand %s Uhr." % w["zeit"]]
+        if w["limit"] is not None and w["rest"] is not None:
+            je = {"daily": " (je Tag)", "weekly": " (je Woche)", "monthly": " (je Monat)"}.get(w["limit_reset"], "")
+            zeilen.append("Rest am Schlüssel: %s von %s%s" % (_geld(w["rest"], "$"), _geld(w["limit"], "$"), je))
+        else:
+            zeilen.append("Kein Limit am Schlüssel.")
+        info.append("Das Kontoguthaben steht auf openrouter.ai/settings/credits (die Abfrage braucht einen "
+                    "Verwaltungsschlüssel).")
+        if fehler:
+            zeilen.append("Stand %s Uhr, neuer Abruf fehlgeschlagen: %s" % (w["zeit"], fehler))
+        return titel, zeilen, info, w
+
+    def uebersicht(self, neu=False):
+        """stand() plus one entry per provider and the sums: billed numbers where known, else Jarvis' count."""
+        s = self.app.einstellungen.alle()
+        zaehlung = self._zaehlung()
+        abruf = self.openrouter.stand(s, neu)
+        gratis = s.get("geminilive_kostenlos")                  # None: plugin not loaded, tariff unknown
+        ids = ["openrouter", "gemini", "claude"]
+        ids = [i for i in ids if i in zaehlung or s.get(i + "_key")] + sorted(set(zaehlung) - set(ids))
+        summen = dict.fromkeys(ZEITRAEUME, 0.0)
+        liste, abrechnung_dabei = [], False
+        for i in ids:
+            name = ANBIETER_NAMEN.get(i, i)
+            z = zaehlung.get(i) or {p: {"usd": 0.0, "anfragen": 0} for p in ZEITRAEUME}
+            geschaetzt = {p: self.eur(z[p]["usd"]) for p in ZEITRAEUME}
+            anfragen = z["heute"]["anfragen"]
+            gilt, echt = geschaetzt, None
+            titel = "%s (von Jarvis geschätzt): %s diesen Monat · heute %s" % (
+                name, _geld(geschaetzt["monat"], "€"), _geld(geschaetzt["heute"], "€"))
+            zeilen, info = [], ["Heute von Jarvis gezählte Anfragen: %d." % anfragen]
+            if i == "openrouter" and abruf:
+                titel, zeilen, info, w = self._openrouter_zeilen(abruf, geschaetzt)
+                if w:
+                    echt = {"usd": {p: w[p] for p in ZEITRAEUME}, "limit": w["limit"], "rest": w["rest"],
+                            "stand": w["zeit"]}
+                    gilt, abrechnung_dabei = {p: self.eur(w[p]) for p in ZEITRAEUME}, True
+            elif i == "gemini":
+                zeilen = ["Google liefert keine Abrechnung."]
+                if gratis:
+                    gilt = dict.fromkeys(ZEITRAEUME, 0.0)
+                    titel = "Gemini: 0 € im Gratis-Tarif · Anfragen heute: %d" % anfragen
+                    info = ["Gratis laut deiner Einstellung „Kostenloser Tarif“. Gezählt sind die Anfragen, die "
+                            "Jarvis bucht, ohne Live-Gespräche und ohne Wert je Minute.",
+                            "Das Tageskontingent setzt Google um Mitternacht Pazifik-Zeit zurück (hier meist 9 Uhr)."]
+                info.append(HINWEIS_GEMINI)
+            elif i == "claude":
+                zeilen = ["Abrechnung nur mit Admin-Zugang abrufbar."]
+                info.append(HINWEIS_CLAUDE)
+            for p in ZEITRAEUME:
+                summen[p] += gilt[p]
+            liste.append({"id": i, "name": name, "titel": titel, "zeilen": zeilen, "info": info, "echt": echt,
+                          "geschaetzt": geschaetzt, "anfragen_heute": anfragen})
+        return dict(self.stand(), anbieter=liste,
+                    summen=dict({p: round(v, 6) for p, v in summen.items()}, abrechnung=abrechnung_dabei))
+
 
 def einrichten(app):
     k = Kosten(app)
     app.dienste["kosten"] = k
-    app.route("GET", "/api/kosten", lambda a: dict(k.stand(), ok=True))
+    app.route("GET", "/api/kosten", lambda a: dict(k.uebersicht(a.query.get("neu") == "1"), ok=True))

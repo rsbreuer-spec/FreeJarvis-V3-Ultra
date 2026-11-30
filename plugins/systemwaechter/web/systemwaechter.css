@@ -1,7 +1,20 @@
 /* Systemwächter plugin: the widget in the Zentrale. The window is the container "fenster" (app/zentrale.css). */
-.w-systemwaechter .sw-werte { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 8px; }
+/* in pairs: processor and memory, graphics card and its memory, receiving and sending */
+.w-systemwaechter .sw-werte { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; margin-bottom: 8px; }
+@container fenster (min-width: 360px) { .w-systemwaechter .sw-werte { grid-template-columns: repeat(3, 1fr); } }
 .w-systemwaechter .sw-werte > span { display: flex; flex-direction: column; }
 .w-systemwaechter .sw-werte b { font-size: clamp(14px, 6cqw, 28px); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.w-systemwaechter .sw-netz:not(:empty) { display: block; margin: -4px 0 8px; }
+.w-systemwaechter .sw-laufwerke:not(:empty) { margin-top: 10px; }
+.w-systemwaechter .sw-lw { margin-top: 4px; }
+.w-systemwaechter .sw-lw small { display: block; font-size: 11px; font-variant-numeric: tabular-nums; }
+.kachel .w-systemwaechter .sw-lw .balken { margin: 2px 0; }
+/* C: stands out: framed, with a taller bar */
+.w-systemwaechter .sw-lw.haupt { border: 1px solid var(--akzent-mittel); border-radius: 8px; padding: 5px 8px; }
+.w-systemwaechter .sw-lw.haupt .wert span { color: var(--text); font-weight: 700; }
+.kachel .w-systemwaechter .sw-lw.haupt .balken { height: 10px; }
+.w-systemwaechter .sw-lw.knapp { border-color: var(--warn); }
+.kachel .w-systemwaechter .sw-lw.knapp .wert span { color: var(--warn); }
 .w-systemwaechter .sw-meldungen { display: grid; gap: 8px; }
 .w-systemwaechter .sw-meldung { border: 1px solid var(--rand); border-left: 3px solid var(--akzent); border-radius: 8px; padding: 8px 10px; background: var(--flaeche-2); }
 .w-systemwaechter .sw-meldung.problem { border-left-color: var(--warn); }
@@ -19,6 +32,8 @@
 .w-systemwaechter .sw-top li b { flex: none; font-weight: 500; font-variant-numeric: tabular-nums; }
 .w-systemwaechter .sw-ruhe[hidden] { display: none; }
 @media (min-width: 900px) {
+  /* an unresized window ends above the dock, the rest scrolls */
+  #w-systemwaechter:not(.fest) { max-height: calc(100vh - 180px); }
   /* the biggest programs only in a window the user has made tall */
   .fenster:not(.fest) .w-systemwaechter .sw-top { display: none; }
   /* an unresized window must not grow over the whole screen: many messages scroll */

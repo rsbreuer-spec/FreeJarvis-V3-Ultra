@@ -31,7 +31,7 @@ import wave
 from jarvis.kern import protokoll
 from jarvis.kern.einstellungen import Option
 from jarvis.kern.http import JarvisFehler
-from jarvis.module.stimme import standard_pfad
+from jarvis.module.stimme import nur_browser, standard_pfad
 
 NAME = "hoeren"
 TITEL = "Ersatz-Stimme"
@@ -41,6 +41,9 @@ OPTIONEN = [
            "Wenn Gemini Live nicht läuft: Jarvis erkennt deine Sprache mit Whisper und spricht mit Phonon (ersatzweise "
            "Piper), beides auf dem Prozessor dieses PCs. Aus: Spracherkennung und Stimme des Browsers. Wirkt nach dem "
            "Neuladen der Seite."),
+    Option("ersatz_stimme_lokal", "bool", True, G, "Ersatz-Stimme statt Browser-Stimme",
+           "An: Ist die Ersatz-Stimme an und als Stimme „Browser“ gewählt, liest Phonon bzw. Piper vor. Aus: wirklich "
+           "die Stimme des Browsers; die Spracherkennung bleibt wie eingestellt. Wirkt nach dem Neuladen der Seite."),
     Option("ersatz_testen", "bool", False, G, "Ersatz-Stimme jetzt testen",
            "Der Mikrofon-Knopf nimmt den lokalen Weg, auch wenn Gemini Live gehen würde. Nach dem Test wieder "
            "ausschalten. Wirkt nach dem Neuladen der Seite."),
@@ -294,7 +297,7 @@ def einrichten(app):
         grund_s = stimme.lokal_grund(s) if stimme else "Modul stimme fehlt."
         return {"ok": True, "an": an, "testen": an and bool(s.get("ersatz_testen")),
                 "erkennung": an and s.get("ersatz_erkennung") == "whisper" and not grund_h,
-                "stimme": an and s.get("stimme") != "aus" and not grund_s,
+                "stimme": an and s.get("stimme") != "aus" and not nur_browser(s) and not grund_s,
                 "grund": " ".join(g for g in (grund_h, grund_s) if g) if an else "", "laeuft": h.laeuft()}
 
     def an_sein(s):
@@ -306,8 +309,8 @@ def einrichten(app):
         an_sein(s)
         h.starten(s)
         stimme = app.dienste.get("stimme")
-        if stimme and s.get("stimme") not in ("aus", "elevenlabs") and stimme.lokal_name(s) == "phonon" \
-                and not stimme.phonon.laeuft():
+        if stimme and s.get("stimme") not in ("aus", "elevenlabs") and not nur_browser(s) \
+                and stimme.lokal_name(s) == "phonon" and not stimme.phonon.laeuft():
             # Phonon loads while you are still speaking
             threading.Thread(target=stimme.phonon.vorwaermen, args=(s,), daemon=True).start()
         return {"ok": True}

@@ -48,7 +48,7 @@ def uebersicht(app, s):
         zeile("Spracheingabe", "mikro", "läuft über einen Online-Dienst des Browsers (Chrome: Google, Edge: Microsoft)"
               + (", nur wenn du das Mikrofon einschaltest." if s.get("mikro") == "aus" else "."), True)
     st = s.get("stimme")
-    if ersatz and st == "browser" and stimme and not stimme.lokal_grund(s):
+    if ersatz and st == "browser" and s.get("ersatz_stimme_lokal", True) and stimme and not stimme.lokal_grund(s):
         st = "phonon"                     # the fallback voice speaks instead of the browser voice
     if st == "aus":
         zeile("Sprachausgabe", "stimme", "aus.", False)

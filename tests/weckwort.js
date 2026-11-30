@@ -22,6 +22,9 @@ async function browser(opt = {}) {
   t.status = { ok: true, bereit: true, grund: "", weckwort: { an: true, schwelle: 0.5, nur_anwesend: false } };
   t.raum = { ok: true, an: true, gesicht_an: true, da: true };
   t.live = true;
+  t.stimme = opt.stimme || { ok: true, _status: 200, an: true, vorhanden: false };
+  t.modell = { ok: true, id: "p1", mitte: [0], streuung: [1], vorlagen: "", schwelle: 0.8 };
+  t.log = [];
   let aktiv = false, uhr = 1000000;
   const hoerer = {}, ereignisse = {};
   const element = (tag, attrs) => ({ tag, attrs: attrs || {}, kinder: [], hidden: !!(attrs || {}).hidden, className: "", title: "", textContent: "",
@@ -45,7 +48,9 @@ async function browser(opt = {}) {
       terminate() { this.tot = true; }
     },
     MessageChannel: class { constructor() { this.port1 = {}; this.port2 = {}; } },
-    AudioWorkletNode: class { constructor() { this.port = { postMessage: () => {} }; } },
+    BroadcastChannel: class { constructor(name) { t.kanal = this; this.name = name; } },
+    JarvisWeckLog: { log: (e, d) => t.log.push({ e, d }), an: () => {} },
+    AudioWorkletNode: class { constructor() { this.port = { postMessage: () => {} }; t.port = this.port; } },
     AudioContext: class {
       constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; this.audioWorklet = { addModule: async () => {} }; }
       createMediaStreamSource() { return { connect: () => {} }; }
@@ -59,7 +64,7 @@ async function browser(opt = {}) {
   const melden = (n, x) => (hoerer[n] || []).forEach((fn) => fn(x));
   w.JarvisLive = {
     on: (n, fn) => (hoerer[n] = hoerer[n] || []).push(fn), aktiv: () => aktiv,
-    start: () => { t.start++; aktiv = true; melden("zustand", "verbinden"); }, stop: () => {},
+    start: (o) => { t.start++; t.ruf = o; aktiv = true; melden("zustand", "verbinden"); }, stop: () => {},
   };
   w.Jarvis = {
     el: element, mikroErsatz: { an: () => t.live }, liveWeckwort: (an) => { t.imTooltip = an; },
@@ -67,9 +72,17 @@ async function browser(opt = {}) {
       t.anfragen.push(pfad);
       if (pfad === "/api/status") return { ok: true, geraet: opt.geraet || null };
       if (pfad === "/api/plugin/anwesenheit/status") return t.raum;
+      if (pfad === "/api/stimmprofil") return t.stimme;
+      if (pfad === "/api/stimmprofil/modell") return t.modell;
       return t.status;
     },
   };
+  if (opt.klassisch) {                // a voice of this PC: app/stimme.js and kern/chat.js, as far as weckwort.js sees them
+    Object.assign(t, { zuhoeren: 0, klassHoert: false, chatLaeuft: false, abgebrochen: 0, unterbrochen: 0, zustaende: [] });
+    w.Jarvis.klassisch = { hoert: () => t.klassHoert, zuhoeren: () => { t.zuhoeren++; } };
+    w.Jarvis.zustand = (z, text) => t.zustaende.push([z, text]);
+    w.JarvisChat = { laeuft: () => t.chatLaeuft, abbrechen: () => { t.abgebrochen++; }, unterbrechen: () => { t.unterbrochen++; } };
+  }
   vm.createContext(w);
   lade(w, "weckwort.js");
   await warten();
@@ -119,11 +132,20 @@ const FAELLE = {
     assert.strictEqual(w.tick(500000), "", "muted on purpose");
     w.stumm(false, 500000);
     assert.strictEqual(w.tick(529000), "");
-    assert.strictEqual(w.tick(530000), "stille");
+    assert.strictEqual(w.tick(530000), "ansage", "first the goodbye line");
+    w.zustand("sprechen", 531000);
+    assert.strictEqual(w.tick(533000), "");
+    w.zustand("hoeren", 533100);
+    assert.strictEqual(w.tick(533500), "");
+    assert.strictEqual(w.tick(533900), "stille");
     const aus = A.waechter(() => ({ stille: 0, saetze: [] }));
     aus.start(0);
     aus.zustand("hoeren", 0);
-    assert.strictEqual(aus.tick(10000000), "", "0 = never");
+    aus.geweckt();
+    assert.strictEqual(aus.tick(10000000), "", "0 = never, also after the wake word");
+    const kurz = A.waechter(() => ({ stille: 5, saetze: [] }));
+    kurz.start(0); kurz.geweckt();
+    assert.strictEqual(kurz.frist(), 5, "a shorter setting wins");
   },
   async "a goodbye hangs up after the answer, going on talking cancels it"() {
     const A = auflegen();
@@ -171,21 +193,43 @@ const FAELLE = {
     assert.strictEqual(t.imTooltip, true, "the orb mentions it");
     await t.treffer();
     assert.strictEqual(t.start, 1);
-    assert.strictEqual(t.hoert(), false, "paused during the call");
+    assert.strictEqual(t.ruf.weckruf, true);
+    assert.strictEqual(t.hoert(), true, "the microphone stays open and belongs to the call");
     assert.strictEqual(t.blitze, 1);
-    assert.strictEqual(t.klaenge, 0);
+    assert.strictEqual(t.klaenge, 2, "two notes right at the hit");
     await t.zustand("hoeren");
-    assert.strictEqual(t.klaenge, 2, "two notes once Gemini listens");
     await t.zustand("sprechen"); await t.zustand("hoeren");
     assert.strictEqual(t.klaenge, 2);
     await t.treffer();                                           // a late hit during the call does nothing
     assert.strictEqual(t.start, 1);
+    t.ruf.mikro.schliessen();                                    // the call ends and lets the microphone go
+    assert.strictEqual(t.hoert(), false);
     await t.zustand("aus");
+    await t.spaeter(400);
     assert.strictEqual(t.hoert(), false, "short pause after the call");
-    await t.spaeter(2000);
+    await t.spaeter(200);
     assert.strictEqual(t.hoert(), true);
     assert.strictEqual(t.spuren.length, 2);
     assert.strictEqual(t.worker.length, 1, "the models stay loaded");
+  },
+  async "the call gets the sound from 0.4 s before the hit on, without a gap"() {
+    const t = await browser();
+    const ton = (n) => t.port.onmessage({ data: n });
+    for (let i = 1; i <= 25; i++) ton(i);
+    await t.treffer();
+    ton(26); ton(27);                                            // before the call takes them
+    const bekommen = [];
+    t.ruf.mikro.anschliessen((x) => bekommen.push(x));
+    ton(28);
+    assert.strictEqual(t.ruf.mikro.vorlauf, 10);
+    assert.deepStrictEqual(bekommen, Array.from({ length: 13 }, (_, i) => 16 + i));
+    await t.taktRunde();                                         // the listener does not touch the call's microphone
+    assert.strictEqual(t.hoert(), true);
+    assert.strictEqual(t.spuren.length, 1);
+    t.ruf.mikro.schliessen(); t.ruf.mikro.schliessen();
+    ton(29);
+    assert.strictEqual(bekommen.length, 13);
+    assert.strictEqual(t.hoert(), false);
   },
   async "a call started with the button pauses the listener and makes no wake sound"() {
     const t = await browser();
@@ -224,6 +268,82 @@ const FAELLE = {
     assert.strictEqual(t.worker[0].tot, true);
     assert.strictEqual(t.chip().hidden, true);
     assert.strictEqual(t.imTooltip, false);
+  },
+  async "a voice of this PC: the hit opens the classic recognition, interrupting whatever Jarvis does"() {
+    const t = await browser({ klassisch: true });
+    t.live = false; await t.ereignis("jarvis-mikro");
+    assert.strictEqual(t.hoert(), true, "listens for Hey Jarvis with Phonon, too");
+    await t.ereignis("jarvis-zustand", { zustand: "sprechen" });
+    t.chatLaeuft = true;
+    const klaenge = t.klaenge;
+    await t.treffer();
+    assert.strictEqual(t.start, 0, "no Live call");
+    assert.ok(t.klaenge > klaenge, "the same tone");
+    assert.deepStrictEqual([t.zuhoeren, t.abgebrochen, t.unterbrochen], [1, 1, 1]);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(t.zustaende)), [["hoeren", "Ja? Ich höre …"]]);
+    assert.strictEqual(t.hoert(), false, "the microphone is handed to the recognition");
+    t.klassHoert = true; t.chatLaeuft = false;
+    await t.spaeter(2000);
+    assert.strictEqual(t.hoert(), false, "never two microphones");
+    assert.ok(t.chip().title.includes("Spracherkennung"), t.chip().title);
+    t.klassHoert = false;
+    await t.ereignis("jarvis-zustand", { zustand: "denken" });
+    await t.spaeter(10);
+    assert.strictEqual(t.hoert(), true, "listening again while Jarvis thinks, so he can be interrupted");
+  },
+  async "a voice profile goes to the worker once, before anything is judged"() {
+    const t = await browser({ stimme: { ok: true, _status: 200, an: true, vorhanden: true, id: "p1" } });
+    const profile = () => t.worker[0].post.filter((m) => m.typ === "profil");
+    assert.deepStrictEqual(t.worker[0].post.map((m) => m.typ), ["laden", "profil", "ton"]);
+    assert.strictEqual(profile()[0].modell.schwelle, 0.8);
+    assert.ok(t.chip().title.includes("nur deine Stimme"), t.chip().title);
+    await t.taktRunde(); await t.taktRunde();
+    assert.strictEqual(t.anfragen.filter((p) => p === "/api/stimmprofil/modell").length, 1, "fetched once");
+    t.worker[0].onmessage({ data: { typ: "treffer", wert: 0.9, stimme: 0.87 } });
+    await warten();
+    assert.strictEqual(t.start, 1);
+    assert.strictEqual(t.log.find((x) => x.e === "treffer").d.stimme, 0.87);
+    await t.zustand("aus"); await t.spaeter(600);
+    t.stimme = { ok: false, _status: 500 };                      // Jarvis stumbles: the profile stays
+    await t.taktRunde();
+    assert.strictEqual(profile().length, 1);
+    t.stimme = { ok: true, _status: 200, an: false, vorhanden: true, id: "p1" };       // switched off in the settings
+    await t.taktRunde();
+    assert.strictEqual(profile()[1].modell, null);
+    assert.strictEqual(t.hoert(), true);
+  },
+  async "a profile that cannot be loaded keeps the microphone closed, an older Jarvis does not"() {
+    const t = await browser();
+    assert.strictEqual(t.hoert(), true);
+    assert.ok(!t.worker[0].post.some((m) => m.typ === "profil"));
+    t.stimme = { ok: true, _status: 200, an: true, vorhanden: true, id: "p1" };
+    t.modell = { ok: false, _status: 500 };
+    await t.taktRunde();
+    assert.strictEqual(t.hoert(), false);
+    assert.ok(t.chip().title.includes("Stimmprofil"), t.chip().title);
+    t.modell = { ok: true, id: "p1", mitte: [0], streuung: [1], vorlagen: "", schwelle: 0.8 };
+    await t.taktRunde();
+    assert.strictEqual(t.hoert(), true);
+    const alt = await browser({ stimme: { ok: false, _status: 404 } });
+    assert.strictEqual(alt.hoert(), true);
+  },
+  async "paused while the setup assistant records, the new profile counts at once"() {
+    const t = await browser();
+    assert.strictEqual(t.kanal.name, "jarvis-weckwort");
+    await t.kanal.onmessage({ data: { lernen: true } }); await warten();
+    assert.strictEqual(t.hoert(), false);
+    assert.ok(t.chip().title.includes("angelernt"), t.chip().title);
+    await t.spaeter(4000);
+    await t.kanal.onmessage({ data: { lernen: true } }); await warten();
+    await t.spaeter(4000);
+    assert.strictEqual(t.hoert(), false, "still recording");
+    t.stimme = { ok: true, _status: 200, an: true, vorhanden: true, id: "p1" };
+    await t.kanal.onmessage({ data: { lernen: false } }); await warten();
+    assert.strictEqual(t.hoert(), true);
+    assert.ok(t.worker[0].post.some((m) => m.typ === "profil" && m.modell));
+    await t.kanal.onmessage({ data: { lernen: true } }); await warten();
+    await t.spaeter(7000);                                       // the page vanished without a word
+    assert.strictEqual(t.hoert(), true);
   },
   async "never on a paired phone"() {
     const t = await browser({ geraet: { name: "Handy" } });
@@ -266,6 +386,17 @@ const FAELLE = {
     assert.strictEqual(tor.ruht(), false);
     assert.ok(wert !== null && wert < 0.1, "scores again at once: " + wert);
 
+    await roh.vorwaermen();                                      // warm start: scores from the very first block
+    for (let i = 0; i < 2; i++) {
+      tor.reset();
+      for (let j = 0; j < 30; j++) {
+        const x = await tor.verarbeiten(rauschen(3000));
+        assert.ok(x !== null && x < 0.1, "warm start, block " + j + ": " + x);
+      }
+      tor.reset();
+      for (let j = 0; j < 40; j++) assert.ok((await tor.verarbeiten(new Int16Array(P.BLOCK)) || 0) < 0.1, "silence");
+    }
+
     const wav = process.env.JARVIS_WECKWORT_WAV;                 // "Hey Jarvis" from the Windows voice, if there is one
     if (!wav) return;
     const b = fs.readFileSync(wav), ab = b.indexOf("data", 12) + 8;
@@ -276,6 +407,11 @@ const FAELLE = {
     for (let i = 0; i + P.BLOCK <= pcm.length; i += P.BLOCK) bester = Math.max(bester, await tor.verarbeiten(pcm.subarray(i, i + P.BLOCK)) || 0);
     assert.ok(bester > 0.8, "Hey Jarvis after a quiet room: " + bester);
     console.log("heard: Hey Jarvis " + bester.toFixed(3));
+    tor.reset();                                                 // said right as listening starts, without the 2 s before
+    let sofort = 0;
+    for (let i = 32000; i + P.BLOCK <= pcm.length; i += P.BLOCK) sofort = Math.max(sofort, await tor.verarbeiten(pcm.subarray(i, i + P.BLOCK)) || 0);
+    assert.ok(sofort > 0.8, "Hey Jarvis right at the start: " + sofort);
+    console.log("heard at once: " + sofort.toFixed(3));
   },
 };
 

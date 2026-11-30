@@ -30,7 +30,7 @@ G = "lokalki"
 # -c it starts at the model's 262144 with no upper limit. Under Windows it also does not reliably see memory used by
 # other programs. If graphics memory runs short, the server still loads (Windows moves data to RAM); the status
 # field gpu_knapp reports it.
-STANDARD_ARGS = ("-ngl 99 -fa on -c 98304 -np 1 -ctk q8_0 -ctv q8_0 --jinja -lm none --sleep-idle-seconds 600 --metrics "
+STANDARD_ARGS = ("-ngl 99 -fa on -c 98304 -np 1 -ctk q8_0 -ctv q8_0 --jinja -lm none --sleep-idle-seconds 300 --metrics "
                  "--spec-type draft-mtp --spec-draft-n-min 0 --spec-draft-n-max 3 --spec-draft-p-min 0")
 # Added together with "--mmproj <file>" when a vision module is set: it runs on the processor, so it takes no graphics
 # memory, and one picture costs at most 1024 tokens of context. Same line in dienst/jarvis-config.ps1.
@@ -50,7 +50,7 @@ OPTIONEN = [
     Option("lokalki_port", "int", 8080, G, "Port", minimum=1024, maximum=65535),
     Option("lokalki_argumente", "text", STANDARD_ARGS, G, "Weitere Startoptionen",
            "-lm none: Modell nur in der Grafikkarte, nicht zusätzlich im Arbeitsspeicher. "
-           "--sleep-idle-seconds 600: nach 10 Minuten ohne Frage gibt der Server die Grafikkarte von selbst frei.",
+           "--sleep-idle-seconds 300: nach 5 Minuten ohne Frage gibt der Server die Grafikkarte von selbst frei.",
            max_laenge=1000),
     Option("lokalki_cloud_anbieter", "wahl", "gemini", G, "Cloud-KI beim Freigeben",
            wahl=["gemini", "openrouter", "claude", "openai"]),

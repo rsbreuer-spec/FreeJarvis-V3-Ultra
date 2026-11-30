@@ -19,7 +19,7 @@ from jarvis.ki import privat, werkzeugruf
 from jarvis.ki.prompt import aktives_profil
 from jarvis.kern import netz, protokoll, sicherheit
 from jarvis.kern.einstellungen import Option
-from jarvis.module.gedaechtnis import VERBOTEN_RE
+from jarvis.module.gedaechtnis import VERBOTEN_RE, profil_notizen
 
 NAME = "geminilive"
 TITEL = "Gemini Live"
@@ -37,7 +37,8 @@ OPTIONEN = [
     Option("geminilive_weckwort", "bool", True, G, "Weckwort „Hey Jarvis“",
            "Die Zentrale am PC startet das Live-Gespräch, wenn du „Hey Jarvis“ sagst. Dafür ist das Mikrofon offen, "
            "solange kein Gespräch läuft; erkannt wird nur im Browser auf diesem PC (openWakeWord, ohne Grafikkarte). "
-           "Läuft nur, wenn der Mikrofon-Knopf auf Gemini Live steht."),
+           "Mit der Stimme Gemini Live startet es ein Live-Gespräch, mit einer Stimme auf diesem PC (z. B. Phonon) hört "
+           "die lokale Spracherkennung deine Frage, und während Phonon vorliest, unterbricht „Hey Jarvis“ die Antwort."),
     Option("geminilive_empfindlichkeit", "int", 5, G, "Weckwort: Empfindlichkeit",
            "1 = streng, 9 = sehr empfindlich. Reagiert Jarvis nicht: höher. Wacht er von allein auf: niedriger.",
            minimum=1, maximum=9, regler=(1, "")),
@@ -59,19 +60,27 @@ OPTIONEN = [
     Option("geminilive_modell", "text", "gemini-3.8-live", G, "Live-Modell",
            "Native-Audio-Modell von Gemini Live.", max_laenge=80),
     Option("geminilive_stimme", "wahl", "Charon", G, "Stimme", "Vorgefertigte Gemini-Stimme.", wahl=STIMMEN),
+    Option("geminilive_selbst_denken", "bool", False, G, "Gemini denkt selbst (schnellster Modus)",
+           "Aus (empfohlen): Gemini Live ist nur Ohr und Mund. Jede Frage geht an das KI-Modell, das oben im Kopf "
+           "gewählt ist (z. B. Bonsai lokal), mit dessen Gedächtnis, Werkzeugen und Freigaben, und Gemini liest die "
+           "Antwort vor. An: Gemini Live antwortet selbst, etwas schneller, aber das gewählte Modell ist im "
+           "Sprachgespräch dann nicht beteiligt. Der Kopf zeigt das als „Gemini Live denkt“. Wirkt ab dem nächsten "
+           "Gespräch."),
     Option("geminilive_werkzeuge", "bool", True, G, "Jarvis-Werkzeuge erlauben",
-           "Gemini darf Wetter, Websuche, Arbeitsordner, PC-Steuerung usw. benutzen, mit denselben Freigaben wie Missionen."),
+           "Nur für „Gemini denkt selbst“: Gemini darf Wetter, Websuche, Arbeitsordner, PC-Steuerung usw. benutzen, mit "
+           "denselben Freigaben wie Missionen. Sonst gelten die Werkzeuge des gewählten KI-Modells."),
     Option("geminilive_persoenlichkeit", "wahl", "swag", G, "Persönlichkeit im Live-Gespräch",
-           "Gilt, solange unter Einstellungen → Persönlichkeit kein Profil aktiv ist. Ein aktives Profil geht immer vor. "
+           "Nur für „Gemini denkt selbst“. Gilt, solange unter Einstellungen → Persönlichkeit kein Profil aktiv ist. Ein aktives Profil geht immer vor. "
            "Änderungen wirken ab dem nächsten Gespräch.",
            wahl=["swag", "keine"], namen={"swag": "Jarvis Swag", "keine": "nur meine Einstellungen"}),
     Option("geminilive_anweisung", "text", "", G, "Zusätzliche Anweisung",
            "Wird an die Grundanweisung angehängt, z. B. wie Jarvis dich anreden soll.", max_laenge=2000),
     Option("geminilive_gedaechtnis", "bool", False, G, "Gedächtnis an Gemini Live geben",
-           "Achtung, dieser Text wird an Google geschickt: bei jedem Gesprächsstart die neuesten Notizen (höchstens "
-           "etwa 4000 Zeichen). Wirkt nur, wenn zusätzlich unter Datenschutz „Gedächtnis auch an Cloud-KI“ an ist. "
-           "Als privat markierte oder erkannte Notizen und Zugangsdaten werden weggelassen (eine Hilfe, keine "
-           "Garantie). Ersetzt in Live-Gesprächen das ungefilterte Werkzeug „gedaechtnis_lesen“."),
+           "Achtung, dieser Text wird an Google geschickt: bei jedem Gesprächsstart ein Kurzprofil und die neuesten "
+           "Notizen (höchstens etwa 4000 Zeichen). Wirkt nur, wenn zusätzlich unter Datenschutz „Gedächtnis auch an "
+           "Cloud-KI“ an ist. Als privat markierte oder erkannte Notizen und Zugangsdaten werden weggelassen (eine "
+           "Hilfe, keine Garantie). Weitere Notizen sucht Gemini bei Bedarf mit dem Werkzeug „gedaechtnis_lesen“ "
+           "(gleicher Filter)."),
     Option("geminilive_projekte", "bool", False, G, "Projektüberblick an Gemini Live geben",
            "Achtung, dieser Text wird an Google geschickt: bei jedem Gesprächsstart die Namen deiner Projekte mit der "
            "Zahl offener Aufgaben (ohne Aufgabentexte, höchstens etwa 1500 Zeichen). Braucht das Plugin „Claude Code "
@@ -91,6 +100,7 @@ LOG_GRENZE = 1_000_000                  # daten/logs/weckwort.log, then it becom
 LOG_PAKET = 100                         # entries per request (weckwort-log.js sends no more)
 LOG_FELDER = 12
 LOG_GEHEIM_RE = re.compile(r"auth_tokens/[^\s\"'&]+|access_token=[^\s\"'&]+")
+ID_RE = re.compile(r"^[0-9a-f]{32}$")
 TAGE = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
 
 GRUND = (
@@ -119,6 +129,37 @@ SUCHEN = (
     "Ergebnisse, Termine, Produkte), benutze das Werkzeug websuche, statt aus dem Gedächtnis zu antworten. Reichen die "
     "Treffer nicht, öffne einen davon mit seite_lesen. Sag vorher kurz, dass du nachschaust, und nenne die Quelle kurz "
     "in Worten, ohne Adressen vorzulesen. Klappt es nicht, sag das ehrlich.")
+
+# The voice only ("Gemini Live = mouth"): the model chosen in the header thinks, Gemini hears and reads out. Google has
+# no verbatim text-to-speech mode for Live and no forced tool call, so this works by instruction; live-kern.js also
+# drops any audio Gemini makes up on its own and then asks the chosen model itself.
+MUND = (
+    "Du bist nur die Stimme von {name}, nicht sein Gehirn. Ein anderes KI-Modell denkt und antwortet für ihn. Sprich "
+    "Deutsch, außer der Nutzer spricht eine andere Sprache.\n"
+    "1. Sobald der Nutzer etwas gesagt hat (Frage, Bitte, Befehl, Bemerkung, Gruß, Smalltalk), rufe sofort "
+    "antwort_holen auf und gib im Feld text seine Worte so wörtlich wie möglich weiter, in seiner Ich-Form, ohne "
+    "etwas zu ergänzen oder zu deuten. Antworte nie selbst, auch nicht auf einfache Fragen, Rechenaufgaben oder "
+    "Grüße. Sag vor dem Aufruf nichts.\n"
+    "2. Das Ergebnis von antwort_holen liest du wörtlich vor, Wort für Wort, mit natürlicher Betonung. Nichts "
+    "weglassen, nichts hinzufügen, nicht umformulieren, nicht kürzen, nicht übersetzen, keine eigene Einleitung, "
+    "keine Rückfrage und kein Kommentar danach. Auch wenn du anderer Meinung bist oder etwas falsch klingt: lies es "
+    "genau so vor.\n"
+    "3. Beginnt das Ergebnis mit FEHLER, sag nur: „Moment, da hakt was.“ Ist das Ergebnis leer, sag nichts.\n"
+    "4. Hinweise der App beginnen mit [Hinweis der App, nicht vom Nutzer gesprochen]. Die befolgst du direkt, ohne "
+    "antwort_holen.")
+MUND_WERKZEUG = {
+    "name": "antwort_holen",
+    "description": "Holt die Antwort von Jarvis auf das, was der Nutzer gerade gesagt hat. Für jede Äußerung des "
+                   "Nutzers aufrufen. Das Ergebnis wörtlich vorlesen.",
+    "parameters": {"type": "OBJECT", "properties": {
+        "text": {"type": "STRING", "description": "was der Nutzer gesagt hat, möglichst wörtlich"}},
+        "required": ["text"]}}
+
+
+def gehirn(s):
+    """Who thinks in a Live call: "modell" (the model chosen in the header, Gemini is only the voice) or "gemini"."""
+    return "gemini" if s.get("geminilive_selbst_denken") else "modell"
+
 
 # Built-in example profile "Jarvis Swag", used while no profile from the core settings is active. The same text works as
 # a core profile (at most 3000 characters); werkzeuge/widerspruch_test.py measures how a model follows it.
@@ -204,6 +245,8 @@ def systemanweisung(s, heute=None):
     name = (profil or {}).get("assistent") or s.get("name") or "Jarvis"
     teile = [GRUND.format(name=name, datum="%s, %s" % (TAGE[heute.weekday()], heute.strftime("%d.%m.%Y"))),
              GESPRAECH, SEHEN]
+    if s.get("nutzer"):
+        teile.append("Dein Nutzer heißt %s." % _zeile(s["nutzer"]))
     eigene = s.get("persona")
     if profil:
         eigene = profil.get("text") or eigene
@@ -242,15 +285,23 @@ def _kappen(zeilen, grenze):
 
 
 def notizen_block(app, s):
-    """Memory notes, newest first. Needs the plugin opt-in AND the core's "memory to cloud AI" (gedaechtnis_cloud)."""
+    """Short profile, then the memory notes, newest first. Needs the plugin opt-in AND the core's "memory to cloud AI"
+    (gedaechtnis_cloud)."""
     g = app.dienste.get("gedaechtnis")
     if not (g and s.get("geminilive_gedaechtnis") and s.get("gedaechtnis_cloud")):
         return ""
+    erlaubt = [it for it in g.alle() if _zeile(it["text"])
+               and _darf_raus(s, _zeile(it.get("thema")), _zeile(it["text"]))]
+    profil = profil_notizen(erlaubt)
+    drin = {id(it) for it in profil}
+    rest = sorted((it for it in reversed(erlaubt) if id(it) not in drin),
+                  key=lambda i: str(i.get("datum") or ""), reverse=True)
     zeilen = []
-    for it in sorted(reversed(g.alle()), key=lambda i: str(i.get("datum") or ""), reverse=True):
-        thema, text = _zeile(it.get("thema")), _zeile(it["text"])
-        if text and _darf_raus(s, thema, text):
-            zeilen.append("- %s%s (%s)" % ("[%s] " % thema if thema else "", text, _zeile(it.get("datum"))))
+    if erlaubt and s.get("nutzer") and s.get("ort"):
+        zeilen.append("- Wohnort bzw. Ort laut Einstellungen: %s" % _zeile(s["ort"]))
+    for it in profil + rest:
+        thema = _zeile(it.get("thema"))
+        zeilen.append("- %s%s (%s)" % ("[%s] " % thema if thema else "", _zeile(it["text"]), _zeile(it.get("datum"))))
     zeilen = _kappen(zeilen, MAX_NOTIZEN)
     return DATEN.format(titel="Notizen über den Nutzer", inhalt="\n".join(zeilen)) if zeilen else ""
 
@@ -421,7 +472,7 @@ def einrichten(app):
     def status(a):
         s = app.einstellungen.alle()
         grund = pruefen(s)
-        return {"ok": True, "modus": sprachmodus(s), "bereit": not grund, "grund": grund,
+        return {"ok": True, "modus": sprachmodus(s), "bereit": not grund, "grund": grund, "gehirn": gehirn(s),
                 "weckwort": weckwort(s), "auflegen": auflegen(s),
                 "diagnose": bool(s.get("geminilive_weckwort_log")) and not a.geraet}       # the PC only
 
@@ -448,15 +499,18 @@ def einrichten(app):
         if not token:
             return 502, {"ok": False, "fehler": "Google hat kein Token geliefert."}
         sid = a.daten.get("sitzung")
+        if gehirn(s) == "modell":
+            # only the voice: no personality, notes or project list for Google, no tool but the one that asks Jarvis
+            name = (aktives_profil(s) or {}).get("assistent") or s.get("name") or "Jarvis"
+            diagnose.server("server.start-antwort", gesamt_ms=dauer(), gehirn="modell")
+            return {"ok": True, "token": token, "sitzung": sid if isinstance(sid, str) and ID_RE.match(sid) else uuid.uuid4().hex,
+                    "modell": s.get("geminilive_modell"), "stimme": s.get("geminilive_stimme"),
+                    "anweisung": MUND.format(name=name), "werkzeuge": [MUND_WERKZEUG], "name": name, "mund": True}
         e = sitzungen.holen(sid) if isinstance(sid, str) else None
         if e:
             lauf = e["lauf"]
         else:
             sid, lauf = sitzungen.neu(s)
-        if s.get("geminilive_gedaechtnis"):
-            # the core's memory tool returns every note unfiltered; the filtered block below replaces it
-            lauf.namen.pop("gedaechtnis_lesen", None)
-            lauf.werkzeuge = [w for w in lauf.werkzeuge if w.name in lauf.namen]
         werkzeuge = []
         if s.get("geminilive_werkzeuge"):
             werkzeuge = [{"name": w["name"], "description": w["beschreibung"], "parameters": _gross(w["parameter"])}
@@ -464,7 +518,7 @@ def einrichten(app):
         name, anweisung = systemanweisung(s)
         suchen = SUCHEN if any(w["name"] == "websuche" for w in werkzeuge) else ""
         anweisung = "\n".join(filter(None, (anweisung, suchen, notizen_block(app, s), projekte_block(app, s))))
-        diagnose.server("server.start-antwort", gesamt_ms=dauer())
+        diagnose.server("server.start-antwort", gesamt_ms=dauer(), gehirn="gemini")
         return {"ok": True, "token": token, "sitzung": sid, "modell": s.get("geminilive_modell"),
                 "stimme": s.get("geminilive_stimme"), "anweisung": anweisung,
                 "werkzeuge": LEINWAND + werkzeuge, "name": name}

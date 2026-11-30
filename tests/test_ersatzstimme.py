@@ -64,7 +64,7 @@ class Basis(helfer.ServerTest):
         self.einstellen(ersatz_an=True, ersatz_testen=False, ersatz_erkennung="whisper", stimme="browser",
                         hoeren_programm=self.dateien["whisper-server.exe"], hoeren_modell=self.dateien["ggml-small.bin"],
                         piper_pfad=self.dateien["piper.exe"], piper_stimme=self.dateien["de.onnx"], strikt_lokal=False,
-                        hoeren_woerter="Uferbar")
+                        hoeren_woerter="Uferbar", ersatz_stimme_lokal=True)
         self.prozesse, self.anfragen, self.gesprochen = [], [], []
         self.antworten = []
 
@@ -223,6 +223,35 @@ class Stimme(Basis):
             self.assertEqual(self.post("/api/stimme", {"text": "x", "ersatz": True})[0], 409, werte)
         self.assertEqual(len(self.gesprochen), 1)
 
+    def test_stimme_per_zuruf(self):
+        """"Jette, ...": this Phonon voice reads, whatever is chosen in the header; other names are refused."""
+        st = self.app.dienste["stimme"]
+        gerufen = []
+
+        def lokal(s, text, art="phonon"):
+            gerufen.append((s.get("phonon_stimme"), art))
+            return b"RIFF"
+        with mock.patch.object(st, "lokal", lokal):
+            for werte in ({"stimme": "browser"}, {"stimme": "phonon", "phonon_stimme": "anton"}):
+                self.einstellen(**werte)
+                self.assertEqual(self.post("/api/stimme", {"text": "Hallo", "phonon_stimme": "jette"})[0], 200, werte)
+            self.assertEqual(self.post("/api/stimme", {"text": "Hallo", "phonon_stimme": "charon"})[0], 400)
+        self.assertEqual(gerufen, [("jette", "phonon"), ("jette", "phonon")])
+        self.assertEqual(self.app.einstellungen.wert("phonon_stimme"), "anton", "the setting itself stays")
+
+    def test_browser_stimme_trotz_ersatz(self):
+        """"Browser" in the header: the browser voice itself, while Whisper keeps listening on this PC."""
+        self.einstellen(ersatz_stimme_lokal=False)
+        j = self.get("/api/hoeren")[2]
+        self.assertEqual((j["erkennung"], j["stimme"]), (True, False))
+        self.assertEqual(self.post("/api/stimme", {"text": "x", "ersatz": True})[0], 409)
+        self.assertEqual(self.gesprochen, [])
+        zeilen = {z["bereich"]: z for z in self.get("/api/datenschutz/uebersicht")[2]["zeilen"]}
+        self.assertNotIn("Piper", zeilen["Sprachausgabe"]["text"])
+        self.einstellen(stimme="piper")                     # the switch only concerns the choice "Browser"
+        self.assertTrue(self.get("/api/hoeren")[2]["stimme"])
+        self.assertEqual(self.post("/api/stimme", {"text": "x", "ersatz": True})[0], 200)
+
     def test_pfade_werden_vorbelegt(self):
         ordner = os.path.join(self.daten, "ablage")
         for teile in (("piper", "piper.exe"), ("models", "ggml-small.bin")):
@@ -328,7 +357,7 @@ class Browser(unittest.TestCase):
         r = subprocess.run([NODE, os.path.join(WURZEL, "tests", "ersatz_stimme.js")], capture_output=True, timeout=90)
         ausgabe = (r.stdout + r.stderr).decode("utf-8", "replace")
         self.assertEqual(r.returncode, 0, ausgabe)
-        self.assertEqual(ausgabe.count("ok: "), 18, ausgabe)
+        self.assertEqual(ausgabe.count("ok: "), 20, ausgabe)
 
 
 if __name__ == "__main__":

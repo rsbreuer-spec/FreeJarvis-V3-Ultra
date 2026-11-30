@@ -30,14 +30,30 @@ body.zentrale:has(#chat-panel.zu) { --rechts: var(--zone); }
 .marke { display: flex; align-items: center; gap: 10px; }
 .marke strong { letter-spacing: .12em; text-transform: uppercase; font-size: 14px; }
 .ring.klein { width: 22px; height: 22px; border-width: 2px; }
-.modellwahl { width: 210px; }
-.modellwahl select { width: 100%; padding: 5px 10px; border-radius: 999px; font-size: 13px; text-overflow: ellipsis; }
+.modellwahl { display: flex; align-items: center; gap: 7px; }
+.modellwahl select { width: 210px; min-width: 0; padding: 5px 10px; border-radius: 999px; font-size: 13px; text-overflow: ellipsis; }
+.stimmwahl select { width: 190px; }
+.kopf-name { font-size: 12px; color: var(--leise); white-space: nowrap; }
+@media (min-width: 900px) and (max-width: 1279px) { .modellwahl select { width: 160px; } .stimmwahl select { width: 150px; } }
+/* is Jarvis there, is he listening (app/shell.js): a dot in the colour of the orb (app/buehne.js) and a word or two */
+.oben > .kopf-status { display: flex; align-items: center; gap: 8px; margin-left: 4px; font-size: 13px; white-space: nowrap; --farbe: var(--zustand-ruhe, #5c7a99); }   /* never cut: the room watcher beside it gives way */
+.kopf-status i { flex: none; box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%; background: var(--farbe); box-shadow: 0 0 8px var(--farbe); }
+.oben > .kopf-status[data-art="ruhe"] { color: var(--leise); }
+.kopf-status[data-art="ruhe"] i { box-shadow: none; opacity: .75; }
+.oben > .kopf-status[data-art="wach"], .oben > .kopf-status[data-art="hoeren"] { --farbe: var(--zustand-hoeren, #14e394); }
+.kopf-status[data-art="wach"] i { border: 2px solid var(--farbe); background: transparent; }    /* a ring: only waiting */
+.oben > .kopf-status[data-art="denken"] { --farbe: var(--zustand-denken, #ffb020); }
+.oben > .kopf-status[data-art="sprechen"] { --farbe: var(--zustand-sprechen, var(--akzent)); }
+.oben > .kopf-status[data-art="fehler"] { --farbe: var(--zustand-fehler, #ff3347); }
+.oben > .kopf-wer { font-size: 12px; color: var(--leise); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.oben > .kopf-wer[data-art="selbst"] { color: var(--zustand-denken, #ffb020); font-weight: 600; }    /* Gemini, not the chosen model */
 .versteckt { display: none; }
 .oben > .waechter-platz { display: flex; flex: 0 1 auto; min-width: 0; margin-left: auto; }
 
 /* ------------------------------------------------------------------ dock */
-/* Always there, centred at the bottom. Each entry: a tile (i) and its name (span) as the tooltip. */
-.dock { position: fixed; z-index: 40; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; gap: 12px; padding: 8px 12px; border-radius: 22px; }
+/* Always there, at the bottom in the middle of the free area until the user drags it somewhere else, by its grip or its
+   rim (app/fenster.js). Each entry: a tile (i) and its name (span) as the tooltip. */
+.dock { position: fixed; z-index: 40; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; width: max-content; gap: 12px; padding: 8px 12px; border-radius: 22px; cursor: grab; touch-action: none; }
 .zentrale .dock { background: color-mix(in srgb, var(--grund-2) 62%, transparent); }
 .dock > * { position: relative; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 13px; background: none; color: var(--text); font: inherit; text-decoration: none; cursor: pointer; }
 .dock i { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; box-sizing: border-box; border: 1px solid var(--rand); border-radius: 13px; background: var(--flaeche-2); transform-origin: 50% 100%; transition: transform calc(.18s * var(--tempo)) ease-out, background calc(.15s * var(--tempo)), border-color calc(.15s * var(--tempo)); }
@@ -47,10 +63,15 @@ body.zentrale:has(#chat-panel.zu) { --rechts: var(--zone); }
 .dock > .offen::after { content: ""; position: absolute; left: calc(50% - 2.5px); bottom: -7px; width: 5px; height: 5px; border-radius: 50%; background: var(--akzent-glanz); box-shadow: 0 0 6px var(--akzent); }
 .dock span { position: absolute; left: 50%; bottom: calc(100% + 14px); transform: translateX(-50%); padding: 3px 10px; border: 1px solid var(--rand-stark); border-radius: 8px; background: var(--grund-2); font-size: 12px; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity calc(.15s * var(--tempo)); }
 .dock > :hover span, .dock > :focus-visible span { opacity: 1; }
+.dock > .dock-griff { width: 14px; display: flex; align-items: center; justify-content: center; margin: 0 -4px; color: var(--leise); cursor: grab; touch-action: none; }
+.dock-griff::before { content: ""; width: 8px; height: 20px; background: radial-gradient(circle, currentColor 1.2px, transparent 1.7px) 0 0 / 4px 4px; }
+.dock > .dock-griff:hover, .dock > .dock-griff:focus-visible { color: var(--akzent-glanz); }
+.zentrale .dock.zieht { border-color: var(--akzent); user-select: none; -webkit-user-select: none; }
+.dock.zieht, .dock.zieht > * { cursor: grabbing; }
 /* the entry under the pointer grows, its neighbours a little */
 @media (min-width: 900px) and (hover: hover) and (prefers-reduced-motion: no-preference) {
   html:not([data-bewegung="wenig"]) .dock > :hover i, html:not([data-bewegung="wenig"]) .dock > :focus-visible i { transform: scale(1.35); }
-  html:not([data-bewegung="wenig"]) .dock > :hover + * i, html:not([data-bewegung="wenig"]) .dock > :has(+ :hover) i { transform: scale(1.14); }
+  html:not([data-bewegung="wenig"]) .dock > :not(.dock-griff):hover + * i, html:not([data-bewegung="wenig"]) .dock > :has(+ :hover) i { transform: scale(1.14); }
   html:not([data-bewegung="wenig"]) .dock > :hover span, html:not([data-bewegung="wenig"]) .dock > :focus-visible span { bottom: calc(100% + 31px); }
 }
 
@@ -482,11 +503,14 @@ body.bot-hover { cursor: pointer; }
   body.zentrale { overflow: visible; min-height: 100vh; display: flex; flex-direction: column; gap: 8px; padding: 8px 8px calc(var(--dock-hoch) + 8px); --buehne-hoch: clamp(200px, 34vh, 320px); --dock-hoch: 58px; }
   .zentrale .oben, .zentrale .buehne, .zentrale .chat-panel, .buehne-texte, .fuss { position: relative; inset: auto; }
   .oben { order: 1; flex-wrap: wrap; gap: 6px 8px; padding: 8px 10px; border-radius: var(--radius); }
-  .oben > .modellwahl { flex: 1 1 130px; width: auto; }
+  .oben > .modellwahl { flex: 1 1 130px; }
+  .oben .modellwahl select { width: 100%; }
+  .kopf-name { display: none; }
   .zentrale .oben .marke strong { display: none; }
   .oben > .waechter-platz:empty { display: none; }
   /* the dock as a bar at the bottom edge, nothing grows */
-  .zentrale .dock { left: 0; right: 0; bottom: 0; transform: none; justify-content: space-around; gap: 0; height: var(--dock-hoch); box-sizing: border-box; padding: 6px 4px 10px; border-radius: var(--radius) var(--radius) 0 0; background: color-mix(in srgb, var(--grund-2) 90%, transparent); }
+  .zentrale .dock { left: 0; right: 0; bottom: 0; width: auto; transform: none; justify-content: space-around; gap: 0; height: var(--dock-hoch); box-sizing: border-box; padding: 6px 4px 10px; border-radius: var(--radius) var(--radius) 0 0; background: color-mix(in srgb, var(--grund-2) 90%, transparent); cursor: default; touch-action: auto; }
+  .dock > .dock-griff { display: none; }
   .dock > * { flex: 1 1 0; width: auto; min-width: 0; height: 40px; }
   .dock i { width: 44px; margin: 0 auto; border-color: transparent; background: none; }
   .dock span { opacity: 0 !important; }

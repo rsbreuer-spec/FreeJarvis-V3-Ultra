@@ -20,10 +20,18 @@ def lesen(*teile):
 
 
 class Aufbau(unittest.TestCase):
-    def test_kopfzeile_nur_modellwahl_und_waechter(self):
+    def test_kopfzeile_modell_stimme_status_waechter(self):
         html = lesen("index.html")
         kopf = html[html.index("<header"):html.index("</header>")]
-        self.assertEqual(re.findall(r'id="([^"]+)"', kopf), ["titel", "modellwahl"])
+        self.assertEqual(re.findall(r'id="([^"]+)"', kopf), ["titel", "modellwahl", "stimmwahl", "kopf-status", "kopf-wer"])
+        self.assertEqual(kopf.count('<label class="modellwahl'), 2, "both lists in the same style")
+        self.assertEqual(re.findall(r'<span class="kopf-name">([^<]+)</span>\s*<select', kopf), ["KI-Modell", "Stimme"])
+        self.assertLess(kopf.index('id="kopf-status"'), kopf.index('class="waechter-platz"'))
+        css = lesen("app", "zentrale.css")
+        self.assertIn(".kopf-name { display: none; }", css[css.index("@media (max-width: 899px)"):])
+        for art, farbe in (("hoeren", "hoeren"), ("denken", "denken"), ("sprechen", "sprechen"), ("fehler", "fehler")):
+            self.assertRegex(css, r'\.kopf-status\[data-art="%s"\] \{ --farbe: var\(--zustand-%s,' % (art, farbe))
+        self.assertIn('"--zustand-" + name', lesen("app", "buehne.js"), "the colours of the orb")
         self.assertIn('class="waechter-platz"', kopf)
         for weg in ("<button", "<a ", "<nav", "<input"):
             self.assertNotIn(weg, kopf)
@@ -41,6 +49,17 @@ class Aufbau(unittest.TestCase):
         self.assertIn("prefers-reduced-motion: no-preference", css, "the hover enlargement can be switched off")
         self.assertIn(".dock > .offen::after", css, "a dot under open windows")
         self.assertIn("--dock-hoch", css, "a bar at the bottom of the phone")
+
+    def test_dock_laesst_sich_verschieben(self):
+        """A grip of its own, the place kept in the browser, never by the entries; a fixed bar on the phone."""
+        html, css, js = lesen("index.html"), lesen("app", "zentrale.css"), lesen("app", "fenster.js")
+        dock = re.search(r'<nav class="dock glas"[\s\S]*?</nav>', html).group(0)
+        self.assertRegex(dock, r'^<nav[^>]*>\s*<button type="button" class="dock-griff"[^>]*aria-label="[^"]+"')
+        self.assertIn("R.greifen(griff, ziehen)", js)
+        self.assertIn("aus: (e) => e.target !== dock", js)
+        self.assertIn('"dblclick"', js)
+        self.assertIn('"jarvis-dock"', js)
+        self.assertIn(".dock > .dock-griff { display: none; }", css[css.index("@media (max-width: 899px)"):])
 
     def test_ausgeblendetes_bleibt_fuer_die_skripte_da(self):
         html = lesen("index.html")
@@ -128,6 +147,15 @@ class Fenster(unittest.TestCase):
 
     def test_arbeitsbereich_im_browsercode(self):
         self.node("raum.js")
+
+    def test_stimmwahl_im_browsercode(self):
+        self.node("stimmwahl.js")
+
+    def test_kopfstatus_im_browsercode(self):
+        self.node("kopfstatus.js")
+
+    def test_stimme_per_zuruf_im_browsercode(self):
+        self.node("zuruf.js")
 
 
 if __name__ == "__main__":

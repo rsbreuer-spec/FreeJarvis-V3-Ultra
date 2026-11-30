@@ -1,6 +1,6 @@
 /* Run by test_anwesenheit.py with node: what the room watcher (waechter.js) writes into the diagnostic log, from the
    start of the camera to Jarvis' answer after a face, what it shows when the camera has no picture, and how it searches
-   for a face after it noticed a person. The last line of the output are all entries as JSON, so that the Python test
+   for a face after it noticed a person, and how Pause turns a camera that can tilt away (privacy). The last line of the output are all entries as JSON, so that the Python test
    can send them through the server's log_zeile. */
 "use strict";
 const fs = require("fs"), path = require("path"), vm = require("vm"), assert = require("assert");
@@ -20,7 +20,7 @@ async function hereinkommen(t) { t.rauschen = true; await t.runde(100); await t.
 // A Zentrale with a fake camera: every drawn frame has the brightness t.bild, with t.rauschen one pixel flickers a bit
 async function seite(opt = {}) {
   const t = { eintraege: [], aufrufe: [], takte: [], elemente: [], bild: 100, rauschen: false, bilder: 0, uhr: 1000000, jetzt: 0,
-    gemerkt: {}, gesagt: [] };
+    gemerkt: Object.assign({}, opt.gemerkt), gesagt: [], kamera: [], fahrten: [], ablauf: [], spaet: [], ptzSpuren: [] };
   const element = (tag, attrs, text) => {
     const hoerer = {}, klassen = new Set(), kinder = [];
     const e = { tag, attrs: attrs || {}, hoerer, klassen, kinder, textContent: text || "", title: "", paused: false,
@@ -33,7 +33,7 @@ async function seite(opt = {}) {
   };
   const dok = {};
   const spurHoerer = {};
-  t.spur = { label: "EMEET STUDIO Virtual Camera", readyState: "live", muted: false, stop() {},
+  t.spur = { label: "EMEET STUDIO Virtual Camera", readyState: "live", muted: false, stop() { t.ablauf.push("frei"); },
     getSettings: () => ({ width: 640, height: 480, frameRate: 30, deviceId: "geheim" }),
     addEventListener: (n, f) => (spurHoerer[n] = f) };
   t.spurEreignis = (n) => spurHoerer[n]();
@@ -51,11 +51,39 @@ async function seite(opt = {}) {
   const faceapi = { nets: { tinyFaceDetector: netz, faceLandmark68Net: netz, faceRecognitionNet: netz },
     TinyFaceDetectorOptions: class { constructor(o) { t.detektor.push(o); } },
     detectSingleFace: () => ({ withFaceLandmarks: () => ({ withFaceDescriptor: async () => t.gesicht }) }) };
+  // opt.ptz: a browser and camera that can pan and tilt. recht: state of the permission; antwort: what the user does with
+  // the question ("zulassen", "blockieren", "schliessen"); keinGeraet: no camera can move, so nothing is asked
+  const ptz = opt.ptz;
+  t.rechte = { bewegen: ptz ? ptz.recht || "granted" : "", kamera: "granted" };
+  t.lage = Object.assign({ pan: 7200, tilt: 3600 }, ptz && ptz.lage);
+  const abgelehnt = () => Object.assign(new Error("Permission denied"), { name: "NotAllowedError" });
+  const bewegliche = async () => {
+    if (ptz.warten) await ptz.warten;
+    if (t.rechte.bewegen === "prompt" && !ptz.keinGeraet) {
+      if (ptz.antwort === "blockieren") t.rechte = { bewegen: "denied", kamera: "denied" };    // Chromium blocks both
+      if (ptz.antwort !== "zulassen") throw abgelehnt();
+      t.rechte.bewegen = "granted";
+    }
+    const spur = { gestoppt: false, stop() { this.gestoppt = true; },
+      getCapabilities: () => ptz.caps || { pan: { min: -540000, max: 540000, step: 3600 }, tilt: { min: -324000, max: 324000, step: 3600 } },
+      getSettings: () => Object.assign({}, t.lage),
+      applyConstraints: async (c) => {
+        const ziel = JSON.parse(JSON.stringify(c.advanced[0]));
+        t.fahrten.push(ziel); t.ablauf.push("fahrt");
+        if (ptz.haengt) await new Promise(() => {});
+        if (ptz.fehler) throw Object.assign(new Error("the page is hidden"), { name: "SecurityError" });
+        if (!ptz.klemmt) Object.assign(t.lage, ziel);
+      } };
+    t.ptzSpuren.push(spur);
+    return { getVideoTracks: () => [spur], getTracks: () => [spur] };
+  };
   const w = {
     console, Float32Array, Uint8Array, faceapi,
+    setTimeout: (f, ms) => (ms < 5000 ? setImmediate(f) : t.spaet.push(f)),
     Date: { now: () => t.uhr }, performance: { now: () => (t.jetzt += 3) },
     setInterval: (f, ms) => t.takte.push({ f, ms }), clearInterval: () => {},
-    localStorage: { getItem: () => "", setItem: (k, v) => (t.gemerkt[k] = v) },
+    localStorage: { getItem: (k) => t.gemerkt[k] || "", setItem: (k, v) => (t.gemerkt[k] = v),
+      removeItem: (k) => delete t.gemerkt[k] },
     Jarvis: { api: async (pfad, daten) => { t.aufrufe.push({ pfad, daten }); return antworten[pfad]; }, el: element },
     document: { readyState: "complete", hidden: false, head: element(), body: element(), getElementById: () => null,
       querySelector: () => element(), addEventListener: (n, f) => (dok[n] = f),
@@ -65,8 +93,13 @@ async function seite(opt = {}) {
           if (t.rauschen && t.bilder % 2) data.fill(t.bild + 3, 0, 4);
           return { data };
         } }) }) },
-    navigator: { mediaDevices: {
-      getUserMedia: async () => {
+    navigator: { permissions: ptz && { query: async (d) => ({ state: d.panTiltZoom ? t.rechte.bewegen : t.rechte.kamera }) },
+    mediaDevices: {
+      getSupportedConstraints: ptz && (() => ({ pan: true, tilt: true, zoom: true })),
+      getUserMedia: async (c) => {
+        t.kamera.push(JSON.parse(JSON.stringify(c.video)));
+        if (c.video.tilt) return bewegliche();
+        if (t.warteAufKamera) await t.warteAufKamera;
         if (opt.kameraFehler) throw Object.assign(new Error("Could not start video source"), { name: "NotReadableError" });
         return { getVideoTracks: () => [t.spur], getTracks: () => [t.spur] };
       },
@@ -95,6 +128,7 @@ async function seite(opt = {}) {
     },
     sichtbar: (ja) => { w.document.hidden = !ja; dok.visibilitychange(); },
     knopf: async () => { await t.elemente.find((e) => e.tag === "button").hoerer.click(); await warten(); },
+    titel: () => { const k = t.elemente.find((e) => e.tag === "button"); return k.title || k.attrs.title; },
     puls: async () => { t.takte.find((x) => x.ms === 10000).f(); await warten(); return t.eintrag("waechter.puls"); },
   });
   return t;
@@ -103,7 +137,8 @@ async function seite(opt = {}) {
 const faelle = {
   async "camera start"() {
     const t = await seite();
-    assert.deepStrictEqual(t.namen(), ["waechter.start", "waechter.kamera.anfragen", "waechter.kamera.start", "waechter.kamera.liste"]);
+    assert.deepStrictEqual(t.namen(), ["waechter.start", "waechter.kamera.anfragen", "waechter.kamera.start", "waechter.ptz",
+      "waechter.kamera.liste"]);
     const k = t.eintrag("waechter.kamera.start");
     assert.strictEqual(k.geraet, "EMEET STUDIO Virtual Camera");
     assert.deepStrictEqual([k.breite, k.hoehe, k.video_breite, k.pausiert, k.stumm], [640, 480, 640, false, false]);
@@ -178,7 +213,7 @@ const faelle = {
     const t = await seite();
     await t.runde(100);
     await t.runde(200);
-    const namen = t.namen().slice(4);
+    const namen = t.namen().slice(5);
     assert.deepStrictEqual(namen.sort(), ["waechter.bewegung.gemeldet", "waechter.face.geladen", "waechter.face.laden",
       "waechter.gesehen", "waechter.gesicht.erkennen", "waechter.gesicht.suche"]);
     assert.strictEqual(t.eintrag("waechter.gesicht.suche").gefunden, true);
@@ -328,6 +363,144 @@ const faelle = {
     assert.ok(t.eintrag("waechter.foto").grund.includes("pausiert"));
     assert.ok(!JSON.stringify(t.eintraege).includes("FOTO"), "never a picture in the log");
   },
+  async "privacy: pause turns the camera away, resume turns it back"() {
+    const t = await seite({ ptz: {} });
+    const groesse = { width: { ideal: 1280 }, height: { ideal: 720 } };
+    assert.deepStrictEqual(t.kamera, [groesse,
+      Object.assign({ deviceId: { exact: "geheim" } }, groesse, { pan: true, tilt: true, zoom: true })],
+      "the watcher's own request stays as it was");
+    assert.deepStrictEqual(t.eintrag("waechter.ptz"), { kann: true, tilt: 3600, tilt_min: -324000, tilt_max: 324000,
+      pan: 7200, pan_min: -540000, pan_max: 540000 });
+    assert.strictEqual(t.titel(), "Pause: Kamera dreht sich weg");
+    assert.deepStrictEqual([t.fahrten, t.gesagt], [[], []], "nothing moves and nothing is asked at the start");
+    await t.knopf();
+    assert.deepStrictEqual(t.fahrten, [{ tilt: -324000, pan: 0 }]);
+    assert.deepStrictEqual(t.ablauf, ["fahrt", "frei"], "first turned away, then released");
+    assert.strictEqual(t.ptzSpuren[0].gestoppt, true);
+    assert.deepStrictEqual(t.anzeige(), ["Pause (Kamera weggedreht)", false]);
+    assert.strictEqual(t.titel(), "Fortsetzen: Kamera dreht sich zurück");
+    assert.deepStrictEqual(t.eintrag("waechter.ptz.weg"),
+      { ok: true, tilt_ziel: -324000, tilt: -324000, pan: 0, versuche: 1, ms: 3 });
+    await t.knopf();
+    assert.deepStrictEqual(t.fahrten[1], { tilt: 3600, pan: 7200 });
+    assert.deepStrictEqual(t.eintrag("waechter.ptz.zurueck"), { ok: true, tilt: 3600, pan: 7200 });
+    assert.deepStrictEqual([t.gemerkt["anwesenheit-ptz-heim"], t.titel(), t.anzeige()[0]],
+      [undefined, "Pause: Kamera dreht sich weg", "wacht"]);
+    assert.ok(!JSON.stringify(t.eintraege).includes("geheim"), "no camera id in the log");
+  },
+  async "privacy: a parked camera turns back after a reload"() {
+    const heim = JSON.stringify({ id: "geheim", tilt: -7200, pan: 3600 });
+    const t = await seite({ ptz: { lage: { tilt: -324000, pan: 0 } }, gemerkt: { "anwesenheit-ptz-heim": heim } });
+    assert.deepStrictEqual([t.fahrten, t.gemerkt["anwesenheit-ptz-heim"]], [[{ tilt: -7200, pan: 3600 }], undefined]);
+    const anders = JSON.stringify({ id: "andere", tilt: 0, pan: 0 });
+    const u = await seite({ ptz: {}, gemerkt: { "anwesenheit-ptz-heim": anders } });
+    assert.deepStrictEqual([u.fahrten, u.gemerkt["anwesenheit-ptz-heim"]], [[], anders], "belongs to another camera");
+    // turning back fails: the place is kept for the next start
+    const v = await seite({ ptz: { fehler: true }, gemerkt: { "anwesenheit-ptz-heim": heim } });
+    assert.strictEqual(v.gemerkt["anwesenheit-ptz-heim"], heim);
+    assert.strictEqual(v.eintrag("waechter.ptz.fehler").schritt, "zurueck");
+    // not allowed any more: say that the camera still looks away
+    const x = await seite({ ptz: { recht: "denied" }, gemerkt: { "anwesenheit-ptz-heim": heim } });
+    assert.ok(x.gesagt.length === 1 && x.gesagt[0].includes("zeigt noch weg"));
+  },
+  async "privacy: a camera that already looks down comes back to the middle"() {
+    const t = await seite({ ptz: { lage: { tilt: -324000, pan: 3600 } } });
+    await t.knopf();
+    await t.knopf();
+    assert.deepStrictEqual(t.fahrten[1], { tilt: 0, pan: 3600 });
+  },
+  async "privacy: a camera that cannot tilt is paused as before"() {
+    const t = await seite({ ptz: { caps: { zoom: { min: 100, max: 150, step: 1 } } } });
+    assert.deepStrictEqual(t.eintrag("waechter.ptz"), { kann: false, grund: "kamera" });
+    assert.strictEqual(t.titel(), "Pause: Kamera aus – Wegdrehen kann diese Kamera nicht, Privatmodus an der Kamera selbst");
+    assert.strictEqual(t.ptzSpuren[0].gestoppt, true);
+    await t.knopf();
+    assert.deepStrictEqual([t.fahrten, t.anzeige()], [[], ["Pause (Kamera frei)", false]]);
+    const u = await seite();                                            // a browser without pan and tilt
+    assert.deepStrictEqual([u.eintrag("waechter.ptz"), u.kamera.length], [{ kann: false, grund: "browser" }, 1]);
+  },
+  async "privacy: the permission is asked once, a closed question means a plain pause"() {
+    const frage = (s) => s.kamera.filter((c) => c.tilt).length;
+    const t = await seite({ ptz: { recht: "prompt", antwort: "schliessen" } });
+    assert.strictEqual(t.gesagt.length, 1);
+    assert.ok(t.gesagt[0].includes("Blockieren"), "says beforehand what blocking does");
+    assert.ok(t.namen().includes("waechter.ptz.fragen"));
+    assert.deepStrictEqual(t.eintrag("waechter.ptz"), { kann: false, grund: "verboten" });
+    assert.ok(t.titel().includes("Berechtigung"));
+    await t.knopf();
+    assert.deepStrictEqual([t.fahrten, t.anzeige()], [[], ["Pause (Kamera frei)", false]]);
+    await t.knopf();
+    assert.deepStrictEqual([t.gesagt.length, frage(t)], [1, 1], "not asked again");
+    const u = await seite({ ptz: { recht: "prompt", antwort: "schliessen" }, gemerkt: t.gemerkt });
+    assert.deepStrictEqual([u.gesagt, frage(u)], [[], 0], "also not after a reload");
+  },
+  async "privacy: allowed at the question"() {
+    const t = await seite({ ptz: { recht: "prompt", antwort: "zulassen" } });
+    assert.strictEqual(t.eintrag("waechter.ptz").kann, true);
+    await t.knopf();
+    assert.strictEqual(t.anzeige()[0], "Pause (Kamera weggedreht)");
+  },
+  async "privacy: blocked or refused before"() {
+    const t = await seite({ ptz: { recht: "prompt", antwort: "blockieren" } });
+    assert.deepStrictEqual(t.anzeige(), ["Kamera gesperrt – in den Website-Einstellungen „Kamera“ wieder erlauben", true]);
+    assert.strictEqual(t.eintrag("waechter.ptz").grund, "verboten");
+    const u = await seite({ ptz: { recht: "denied" } });
+    assert.deepStrictEqual([u.eintrag("waechter.ptz").grund, u.kamera.length, u.gesagt], ["verboten", 1, []]);
+    await u.knopf();
+    assert.deepStrictEqual(u.anzeige(), ["Pause (Kamera frei)", false]);
+  },
+  async "privacy: no camera can move, so nothing is asked a second time"() {
+    const t = await seite({ ptz: { recht: "prompt", keinGeraet: true, caps: {} } });
+    assert.strictEqual(t.eintrag("waechter.ptz").grund, "kamera");
+    await t.knopf();
+    await t.knopf();
+    assert.deepStrictEqual([t.eintrag("waechter.ptz").grund, t.gesagt.length], ["kamera", 1]);
+  },
+  async "privacy: a camera that does not move is released and reported"() {
+    const t = await seite({ ptz: { klemmt: true } });
+    await t.knopf();
+    assert.deepStrictEqual(t.ablauf, ["fahrt", "fahrt", "frei"], "one second try");
+    assert.deepStrictEqual(t.anzeige(), ["Pause (Kamera frei) – Wegdrehen hat nicht geklappt", true]);
+    assert.deepStrictEqual([t.eintrag("waechter.ptz.weg").ok, t.eintrag("waechter.ptz.weg").versuche], [false, 2]);
+    const u = await seite({ ptz: { fehler: true } });
+    await u.knopf();
+    assert.deepStrictEqual([u.ablauf, u.anzeige()[1]], [["fahrt", "frei"], true]);
+    assert.strictEqual(u.eintrag("waechter.ptz.fehler").schritt, "weg");
+  },
+  async "privacy: a movement that never ends does not keep the camera"() {
+    const t = await seite({ ptz: { haengt: true } });
+    const knopf = t.elemente.find((e) => e.tag === "button");
+    knopf.hoerer.click();                                               // the click only ends with the time limit
+    await warten();
+    assert.deepStrictEqual([t.ablauf, t.anzeige()[0]], [["fahrt"], "Pause – Kamera dreht sich weg …"]);
+    assert.strictEqual(knopf.disabled, true);
+    t.spaet.forEach((f) => f());
+    await warten();
+    assert.deepStrictEqual([t.ablauf, t.anzeige()[1], knopf.disabled], [["fahrt", "frei"], true, false]);
+  },
+  async "privacy: paused while the question is still open"() {
+    let antworten;
+    const t = await seite({ ptz: { recht: "prompt", antwort: "zulassen", warten: new Promise((r) => (antworten = r)) } });
+    await t.knopf();
+    assert.deepStrictEqual(t.anzeige(), ["Pause (Kamera frei)", false]);
+    antworten();
+    await warten();
+    assert.deepStrictEqual([t.ptzSpuren[0].gestoppt, t.fahrten, t.namen().includes("waechter.ptz")], [true, [], false]);
+  },
+  async "privacy: paused while the camera is still opening"() {
+    const t = await seite({ ptz: {} });
+    await t.knopf();
+    let offen;
+    t.warteAufKamera = new Promise((r) => (offen = r));
+    t.elemente.find((e) => e.tag === "button").hoerer.click();         // resume, the camera takes its time
+    await warten();
+    await t.knopf();                                                    // and pause again
+    t.ablauf.length = 0;
+    offen();
+    await warten();
+    assert.deepStrictEqual([t.ablauf, t.anzeige()[0]], [["frei"], "Pause (Kamera frei)"], "released, still turned away");
+    assert.ok(t.gemerkt["anwesenheit-ptz-heim"], "turned back at the next resume");
+  },
   async "log loaded after the watcher, or not at all"() {
     const t = await seite({ ohneLog: true });                           // works without the Gemini Live plugin
     await t.runde(100);
@@ -335,7 +508,7 @@ const faelle = {
     t.w.JarvisWeckLog = t.schreiber;
     await t.puls();
     assert.deepStrictEqual(t.namen(), ["waechter.start", "waechter.kamera.anfragen", "waechter.kamera.start",
-      "waechter.kamera.liste", "waechter.puls"]);
+      "waechter.ptz", "waechter.kamera.liste", "waechter.puls"]);
   },
 };
 

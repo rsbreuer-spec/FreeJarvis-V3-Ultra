@@ -251,7 +251,7 @@ class Auswahlliste(unittest.TestCase):
         r = subprocess.run([NODE, os.path.join(WURZEL, "tests", "modellwahl.js")], capture_output=True, timeout=60)
         ausgabe = (r.stdout + r.stderr).decode("utf-8", "replace")
         self.assertEqual(r.returncode, 0, ausgabe)
-        self.assertEqual(ausgabe.count("ok: "), 5, ausgabe)
+        self.assertEqual(ausgabe.count("ok: "), 6, ausgabe)
 
 
 if __name__ == "__main__":

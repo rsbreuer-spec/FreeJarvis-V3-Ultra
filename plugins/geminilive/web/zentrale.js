@@ -2,6 +2,9 @@
    (quota, rate limit, key), the microphone button goes back to the classic path for the rest of the browser session. Loaded by the core only while the plugin is active
    (plugin.json "zentrale"). The call itself lives in live-kern.js; this file connects it to the orb and the chat
    panel: a click on the orb starts and ends a call. What Jarvis shows (leinwand.js) opens as windows of the Zentrale.
+   Voice only (the default): every question goes through the chat panel to the model chosen in the header
+   (JarvisChat.fragen), so question and answer appear there like typed ones; Gemini's own captions only show as the
+   live subtitle. With "Gemini denkt selbst" Gemini's captions are the chat lines, as before.
    Text only via textContent. */
 "use strict";
 (function () {
@@ -10,7 +13,7 @@
   const ZUSTAND = { verbinden: ["denken", "Live verbindet …"], hoeren: ["hoeren", "Live · ich höre …"],
     denken: ["denken", "Live · denke nach …"], sprechen: ["sprechen", "Live · spreche …"], aus: ["bereit"] };
   const BILDKNOEPFE = { kamera: "k-kamera", bildschirm: "k-bildschirm" };
-  const INFO = { nutzer: ["user", "gesprochen · Live"], jarvis: ["assistant", "Gemini Live · Cloud"] };
+  const INFO = { nutzer: ["user", "gesprochen · Live"], jarvis: ["assistant", "Gemini Live denkt selbst · Cloud"] };
   const AUSFALL = "jarvis-live-ausfall";              // sessionStorage: why Live is off for this session
   const GRUENDE = { kontingent: ["Gemini-Kontingent erschöpft", "Der bezahlte Tarif hebt das Limit an."],
     schluessel: ["Gemini-Schlüssel ungültig", "Prüf ihn unter Einstellungen → KI."] };
@@ -95,6 +98,8 @@
       }
       window.dispatchEvent(new CustomEvent("jarvis-mikro"));
     });
+    // "Hey Jarvis": the call records already while it connects, so the orb listens at once
+    L.on("weckruf", () => J.zustand("hoeren", ZUSTAND.hoeren[1]));
     L.on("ende", (e) => {
       if (GRUENDE[e.grund]) {
         merken(e.grund);
@@ -108,12 +113,18 @@
       for (const [a, id] of Object.entries(BILDKNOEPFE)) $(id).classList.toggle("aktiv", a === art);
     });
     L.on("transkript", (t) => {
+      if (L.mund()) {                                      // the chat panel shows the question and the answer itself
+        const live = $("live");
+        if (t.wer === "nutzer" && live) live.textContent = t.neu ? t.teil.replace(/^\s+/, "") : live.textContent + t.teil;
+        return;
+      }
       let z = zeilen[t.wer];
       if (t.neu || !z || !z.isConnected) z = zeilen[t.wer] = chat().blase(INFO[t.wer][0], "", INFO[t.wer][1]);
       z.textContent += z.textContent ? t.teil : t.teil.replace(/^\s+/, "");
       unten();
     });
     L.on("werkzeug", (w) => {
+      if (w.name === "antwort_holen") { const live = $("live"); if (live) live.textContent = ""; return; }
       if (!w.name.startsWith("leinwand_")) chat().hinweis("Werkzeug: " + w.name, false, "werkzeug");
       window.dispatchEvent(new CustomEvent("jarvis-werkzeug", { detail: { name: w.name } }));
     });
@@ -156,6 +167,20 @@
     weckwort = !!(s.weckwort && s.weckwort.an);
     orb();
     verdrahten();
+    // Voice only: the chosen model answers through the chat panel (approvals, actions and history as when typing)
+    L.gehirn = async (text, signal) => {
+      const zuruf = J.stimmeAusZuruf ? J.stimmeAusZuruf(text) : { stimme: null, rest: text };
+      if (zuruf.stimme === "anton" || zuruf.stimme === "jette") {
+        // "Jette, ...": the local voice takes over this conversation; Gemini hangs up, the chat reads the answer out
+        log("zuruf.lokal", { stimme: zuruf.stimme });
+        chat().zuruf(zuruf.stimme);
+        L.stop("Stimme gewechselt: " + (zuruf.stimme === "jette" ? "Jette" : "Anton") + ".");
+        if (zuruf.rest.trim()) setTimeout(() => chat().senden(zuruf.rest), 0);
+        else if (J.klassisch) J.klassisch.zuhoeren();
+        return "";
+      }
+      return chat().fragen(zuruf.stimme ? zuruf.rest : text, { signal });
+    };
     // A call silences everything the classic chat would say out loud
     L.on("zustand", (x) => { if (x === "verbinden") chat().still(); });
     J.mikroErsatz = {                                      // the microphone button below the chat (app/stimme.js)

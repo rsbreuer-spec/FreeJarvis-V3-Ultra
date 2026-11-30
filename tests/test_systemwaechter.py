@@ -67,7 +67,7 @@ class Rechner(object):
         self.gpu_value = {"load": 5, "used_mb": 4000, "total_mb": 16311, "temperature": 50}
         self.drive_list = [{"name": "C:", "frei": 100, "gesamt": 439}]
         self.adapters = [{"name": "WLAN", "kind": "wlan", "up": True, "link": 433, "rx": 1.0, "tx": 0.5}]
-        self.wlan_list, self.usb_list = [{"ssid": "Heim", "signal": 90, "band": "5 GHz"}], []
+        self.wlan_list = [{"ssid": "Heim", "signal": 90, "band": "5 GHz", "rx_rate": 433}]
         self.llama_info = None
         self.closes = True                                  # a program asked to close does so
         self.add(100, "python.exe", r"E:\py\python.exe", command="python -m jarvis")
@@ -136,10 +136,6 @@ class Rechner(object):
 
     def sleep(self, seconds):
         pass
-
-    def usb_devices(self):
-        return self.usb_list
-
 
 def snapshot(r, **kw):
     kw.setdefault("whisper_path", WHISPER)
@@ -228,18 +224,18 @@ class Grenzen(unittest.TestCase):
 
 
 # -------------------------------------------------------------------------------------------------------------- rules
-def app_(name, ram=2.0, cpu=0.0, foreground=False, closable=True, tippable=True, idle_h=0.0):
+def app_(name, ram=2.0, cpu=0.0, foreground=False, closable=True):
     return {"name": name, "path": r"C:\x\%s.exe" % name, "ram_gb": ram, "cpu": cpu, "foreground": foreground,
-            "closable": closable, "tippable": tippable, "idle_h": idle_h}
+            "closable": closable}
 
 
-CFG = {"ram_gb": 3.0, "cpu": 85, "cpu_minutes": 5, "vram_mb": 700, "disk_gb": 20, "tips": True, "program_gb": 1.5,
-       "idle_h": 48, "offer_close": True, "cloud_name": "Gemini"}
+CFG = {"ram_gb": 3.0, "cpu": 85, "cpu_minutes": 5, "vram_mb": 700, "disk_gb": 20, "tips": True, "offer_close": True,
+       "cloud_name": "Gemini"}
 
 
 def sicht(**kw):
-    v = {"ram_free": 10.0, "ram_short_s": 0, "vram_free": 9000, "vram_short_s": 0, "cpu_avg": 10, "drives": [],
-         "wlan": [], "cable_free": False, "usb_shared": None, "apps": [], "bonsai": None}
+    v = {"ram_free": 10.0, "ram_short_s": 0, "vram_free": 9000, "vram_total": 16311, "vram_short_s": 0, "cpu_avg": 10,
+         "drives": [], "wlan": [], "wlan_weak_s": 0, "cable_free": False, "apps": [], "bonsai": None}
     v.update(kw)
     return v
 
@@ -262,13 +258,14 @@ class Regeln(unittest.TestCase):
         self.assertIn("Chrome (4,0 GB)", f["text"])
 
     def test_ram_zuerst_die_lokale_ki(self):
-        v = sicht(ram_free=2.0, ram_short_s=130, apps=[app_("Blender")], bonsai={"offer_ram": True, "offer_vram": True, "idle_s": 900})
+        v = sicht(ram_free=2.0, ram_short_s=130, apps=[app_("Blender")],
+                  bonsai={"offer_ram": True, "offer_awake": False, "idle_s": 900})
         f = nach_thema(regeln.findings(v, CFG))["ram"]
         self.assertEqual(f["action"], {"type": "unload_bonsai"})
         self.assertIn("seit 15 Minuten unbenutzt", f["text"])
 
     def test_nur_fragen_wenn_es_etwas_bringt(self):
-        v = sicht(vram_free=300, vram_short_s=200, bonsai={"offer_ram": True, "offer_vram": False, "idle_s": 900})
+        v = sicht(ram_free=2.0, ram_short_s=130, bonsai={"offer_ram": False, "offer_awake": False, "idle_s": 900})
         self.assertIsNone(regeln.findings(v, CFG)[0]["action"])
 
     def test_schliessen_abschaltbar(self):
@@ -277,27 +274,43 @@ class Regeln(unittest.TestCase):
 
     def test_uebrige_schwellen(self):
         v = sicht(cpu_avg=92, vram_free=300, vram_short_s=200, drives=[{"name": "C:", "frei": 12, "gesamt": 439},
-                  {"name": "D:", "frei": 3, "gesamt": 400}], wlan=[{"signal": 31}], cable_free=True,
-                  usb_shared=("Stick", "Cam"), apps=[app_("Render", cpu=80)])
+                  {"name": "D:", "frei": 3, "gesamt": 400}], wlan=[{"signal": 31, "rx_rate": 58.5}], wlan_weak_s=400,
+                  cable_free=True, apps=[app_("Render", cpu=80)])
         f = nach_thema(regeln.findings(v, CFG))
-        self.assertEqual(sorted(f), ["cpu", "disk:C", "ethernet", "usb", "vram", "wlan"])
+        self.assertEqual(sorted(f), ["cpu", "disk:C", "vram", "wlan"])
+        self.assertEqual({x["kind"] for x in f.values()}, {"problem"})
         self.assertEqual(f["cpu"]["action"]["name"], "Render")
         self.assertIsNone(f["disk:C"]["action"])
-        self.assertEqual([k for k, x in f.items() if x["kind"] == "tipp"], ["ethernet", "usb"])
-        self.assertNotIn("ethernet", nach_thema(regeln.findings(v, dict(CFG, tips=False))))
+        self.assertIsNone(f["vram"]["action"])
+        # every message names the reading that proves it
+        self.assertIn("92 %", f["cpu"]["text"])
+        self.assertIn("12 GB von 439 GB", f["disk:C"]["text"])
+        self.assertIn("seit 3 Minuten fast voll: noch 300 MB von 16311 MB", f["vram"]["text"])
+        self.assertIn("zuletzt 31 % (Empfangsrate 58 Mbit/s). Der Anschluss für ein Netzwerkkabel ist frei.",
+                      f["wlan"]["text"])
 
-    def test_tipp_ungenutztes_programm(self):
-        v = sicht(apps=[app_("Alt", 2.0, idle_h=72), app_("Neu", 2.0, idle_h=3), app_("Klein", 0.9, idle_h=99),
-                        app_("Edge", 2.0, idle_h=72, closable=False), app_("System", 2.0, idle_h=72, tippable=False)])
+    def test_kein_tipp_ohne_messwert(self):
+        v = sicht(cable_free=True, wlan=[{"signal": 90, "rx_rate": 433}], apps=[app_("Gross", 6.0)])
+        self.assertEqual(regeln.findings(v, CFG), [], "a free cable port or a big program alone is no problem")
+
+    def test_wlan_erst_wenn_es_anhaelt(self):
+        v = sicht(wlan=[{"signal": 31, "rx_rate": None}], wlan_weak_s=300)
+        self.assertEqual(regeln.findings(v, CFG), [])
+        text = regeln.findings(dict(v, wlan_weak_s=360), CFG)[0]["text"]
+        self.assertEqual(text, "Das WLAN-Signal ist seit 6 Minuten schwach: zuletzt 31 %.")
+
+    def test_ki_tipp(self):
+        v = sicht(vram_free=1200, bonsai={"offer_ram": False, "offer_awake": True, "idle_s": 1500})
         f = regeln.findings(v, CFG)
-        self.assertEqual([x["text"].split()[0] for x in f], ["Alt", "Edge"])
-        self.assertIn("seit 3 Tagen nicht benutzt", f[0]["text"])
-        self.assertEqual([x["action"] and x["action"]["type"] for x in f], ["close_program", None])
-        for x in f:
-            self.assertNotIn(x["text"].split()[0], x["title"], "titles never name a program")
+        self.assertEqual([(x["topic"], x["kind"]) for x in f], [("bonsai", "tipp")])
+        self.assertEqual(f[0]["action"], {"type": "unload_bonsai", "awake_only": True})
+        self.assertIn("seit 25 Minuten unbenutzt und trotzdem noch wach", f[0]["text"])
+        self.assertIn("14,8 GB von 15,9 GB belegt", f[0]["text"])
+        self.assertEqual(regeln.findings(v, dict(CFG, tips=False)), [])
+        self.assertEqual(regeln.findings(v, CFG, lambda topic, severity, action: False), [], "after a no: silent")
 
-    def test_eine_frage_je_programm(self):
-        v = sicht(ram_free=2.0, ram_short_s=130, apps=[app_("Blender", 4.0, idle_h=72)])
+    def test_eine_frage_zur_ki(self):
+        v = sicht(ram_free=2.0, ram_short_s=130, bonsai={"offer_ram": True, "offer_awake": True, "idle_s": 1500})
         self.assertEqual([f["topic"] for f in regeln.findings(v, CFG)], ["ram"])
 
     def test_cpu_mittel(self):
@@ -319,20 +332,6 @@ class Regeln(unittest.TestCase):
         self.assertEqual(u.update(2, info, 1000), 0, "a new process starts over")
         self.assertIsNone(u.update(2, None, 1100))
         self.assertIsNone(u.update(2, dict(info, counters=None), 1200), "without --metrics use cannot be seen")
-
-    def test_programmgedaechtnis(self):
-        m, a = regeln.Apps(), app_("X", 2.0)
-        m.update([a], 0, 1.5)
-        m.update([a], 30 * 3600, 1.5)
-        self.assertEqual(a["idle_h"], 30)
-        m2 = regeln.Apps(json.loads(json.dumps(m.records)))                  # survives a restart
-        m2.update([a], 60 * 3600, 1.5)
-        self.assertEqual(a["idle_h"], 60)
-        m2.update([dict(a, foreground=True)], 61 * 3600, 1.5)
-        m2.update([a], 62 * 3600, 1.5)
-        self.assertEqual(a["idle_h"], 1)
-        m2.update([a], 200 * 3600, 1.5)
-        self.assertEqual(a["idle_h"], 0, "not seen for days: starts over")
 
 
 def befund(topic="ram", severity=-2.0, step=1.0, action=None, text="t"):
@@ -650,26 +649,111 @@ class Fragen(Fall):
             time.sleep(0.05)
         self.assertEqual((self.app.freigaben.offen(), self.r.closed), ([], []))
 
-    def test_usb_tipp_und_kabel(self):
+    def test_ruhiger_rechner_bleibt_still(self):
+        # free cable port, weak-looking setups and a big unused program: nothing a reading would prove
         self.r.adapters.append({"name": "Ethernet", "kind": "ethernet", "up": False, "link": None, "rx": None, "tx": None})
-        self.r.usb_list = [{"kind": "netz", "name": "Realtek 802.11ac USB NIC", "controller": "A"},
-                           {"kind": "kamera", "name": "PIXY", "controller": "A"}]
-        self.lauf(90)
-        self.assertEqual(sorted(self.w.inbox.open), ["ethernet", "usb"])
-        self.assertIn("PIXY", self.w.inbox.open["usb"]["text"])
-        self.assertIn("Gemerkt", self.w.answer(self.w.inbox.open["usb"]["id"], False))
-        self.w.usb[1]["controller"] = "B"
-        self.assertIsNone(self.w.view()["usb_shared"])
+        self.r.add(600, "gross.exe", r"D:\x\gross.exe", ram=6.0, window=True)
+        self.lauf(3 * 3600)
+        self.assertEqual(self.w.inbox.open, {})
 
-    def test_ungenutztes_programm_tipp(self):
-        self.app.einstellungen.aendern({"systemwaechter_programm_stunden": 1})
-        self.r.add(600, "gross.exe", r"D:\x\gross.exe", ram=2.0, window=True)
-        self.r.add(601, "chrome.exe", r"D:\chrome\chrome.exe", ram=3.0, window=True)
-        self.r.add(602, "vmmemWSL", None, ram=4.0)
-        self.lauf(70 * 60)
-        self.assertEqual(sorted(self.w.inbox.open), [r"idle:d:\chrome\chrome.exe", r"idle:d:\x\gross.exe"])
-        self.assertIsNone(self.w.inbox.open[r"idle:d:\chrome\chrome.exe"]["action"])
-        self.assertEqual(self.meldung(r"idle:d:\x\gross.exe")["action"]["type"], "close_program")
+
+class Grafikspeicher(Fall):
+    """The local AI fills the graphics card on purpose."""
+
+    def voll(self):
+        self.r.gpu_value = {"load": 5, "used_mb": 15900, "total_mb": 16311, "temperature": 50}
+
+    def nutzen(self, minuten):
+        for i in range(minuten * 2):
+            self.r.llama_info["counters"] = (str(i), "5", "5")
+            self.lauf(30)
+
+    def test_wache_ki_ist_kein_alarm(self):
+        self.voll()
+        self.bonsai()
+        self.nutzen(40)
+        self.assertEqual(self.w.inbox.open, {})
+        self.assertEqual(self.w.events, [])
+
+    def test_voll_ohne_ki(self):
+        self.voll()
+        self.lauf(4 * 60)
+        m = self.w.inbox.open["vram"]
+        self.assertIn("noch 411 MB von 16311 MB", m["text"])
+        self.assertNotIn("lokale KI", m["text"])
+
+    def test_voll_obwohl_die_ki_schlaeft(self):
+        self.voll()
+        self.bonsai(sleeping=True)
+        self.lauf(4 * 60)
+        self.assertIn("sie schläft", self.w.inbox.open["vram"]["text"])
+
+    def test_die_zeit_zaehlt_erst_ab_dem_einschlafen(self):
+        self.voll()
+        self.bonsai()
+        self.nutzen(10)
+        self.r.llama_info = {"sleeping": True, "counters": None, "busy": False}
+        self.lauf(90)
+        self.assertEqual(self.w.inbox.open, {})
+        self.lauf(120)
+        self.assertIn("vram", self.w.inbox.open)
+
+    def test_tipp_wenn_sie_nicht_einschlaeft(self):
+        self.voll()
+        self.bonsai()
+        self.lauf(19 * 60)
+        self.assertEqual(self.w.inbox.open, {})
+        self.lauf(3 * 60)
+        self.assertEqual(list(self.w.inbox.open), ["bonsai"])
+        self.assertEqual(self.meldung("bonsai")["kind"], "tipp")
+        self.assertEqual(self.freigegeben, [], "only a question")
+
+    def test_tipp_weg_sobald_sie_schlaeft_oder_arbeitet(self):
+        for name, info in (("schläft", {"sleeping": True, "counters": None, "busy": False}),
+                           ("arbeitet", {"sleeping": False, "counters": ("8", "8", "8"), "busy": True})):
+            with self.subTest(name):
+                self.setUp()
+                self.bonsai()
+                self.lauf(22 * 60)
+                m = self.meldung("bonsai")
+                self.r.llama_info = info
+                self.lauf(60)
+                self.assertNotIn("bonsai", self.w.inbox.open)
+                self.assertIsNone(self.w.answer(m["id"], True))
+                self.assertEqual(self.freigegeben, [])
+                self.tearDown()
+
+    def test_ja_entlaedt(self):
+        self.bonsai()
+        self.lauf(22 * 60)
+        self.assertIn("Lokale KI entladen (von dir bestätigt)", self.w.answer(self.meldung("bonsai")["id"], True))
+        self.assertEqual(len(self.freigegeben), 1)
+
+    def test_nein_gilt_auch_fuers_selbst_entladen(self):
+        self.bonsai()
+        self.lauf(22 * 60)
+        self.w.answer(self.meldung("bonsai")["id"], False)
+        self.lauf(3 * 3600)
+        self.assertEqual((self.freigegeben, self.w.inbox.open), ([], {}))
+
+
+class Wlan(Fall):
+    def schwach(self):
+        self.r.wlan_list = [{"ssid": "Heim", "signal": 35, "band": "5 GHz", "rx_rate": 87}]
+
+    def test_ein_ausreisser_zaehlt_nicht(self):
+        self.schwach()
+        self.lauf(2 * 60)
+        self.r.wlan_list = [{"ssid": "Heim", "signal": 90, "band": "5 GHz", "rx_rate": 433}]
+        self.lauf(20 * 60)
+        self.assertEqual(self.w.inbox.open, {})
+
+    def test_anhaltend_schwach(self):
+        self.schwach()
+        self.lauf(5 * 60)
+        self.assertEqual(self.w.inbox.open, {})
+        self.lauf(2 * 60)
+        self.assertIn("35 % (Empfangsrate 87 Mbit/s)", self.w.inbox.open["wlan"]["text"])
 
 
 class Routen(Fall):
@@ -716,16 +800,9 @@ class Routen(Fall):
             self.assertTrue(geraete.darf(methode, pfad, ["pc"], nutzung, nur_pc)[0])
         self.assertIs(self.app.plugins.geraete_ohne_pc()["systemwaechter_chat"], False)
 
-    def test_skript_und_widget(self):
+    def test_skript_und_kein_widget_von_selbst(self):
         self.assertIn("/plugins/systemwaechter/web/systemwaechter.js", self.app.plugins.zentrale_skripte())
-        self.assertEqual(self.app.einstellungen.wert("widgets").count("systemwaechter"), 1)
-        self.app.einstellungen.aendern({"widgets": ["system"]})
-        self.w.saved["widget_shown"] = True
-        self.modul._show_widget_once(self.app, self.w)
-        self.assertEqual(self.app.einstellungen.wert("widgets"), ["system"], "switched off stays off")
-        self.w.saved.pop("widget_shown")
-        self.modul._show_widget_once(self.app, self.w)
-        self.assertEqual(self.app.einstellungen.wert("widgets"), ["system", "systemwaechter"])
+        self.assertNotIn("systemwaechter", self.app.einstellungen.wert("widgets"), "opened by a click on its bot only")
 
 
 class Chat(Fall):
@@ -817,10 +894,19 @@ class Leser(unittest.TestCase):
             self.assertNotIn(verboten, js)
         self.assertIn("Ja, machen", js)
         self.assertIn("Nein, lassen", js)
+        self.assertIn("{ aufKlick: true }", js)
+        self.assertNotIn("J.toast(\"Systemwächter", js, "news only light the dot on the bot")
+
+    @unittest.skipUnless(NODE, "node ist nicht installiert")
+    def test_bot_und_punkt(self):
+        r = subprocess.run([NODE, os.path.join(WURZEL, "tests", "systemwaechter_bot.js")], capture_output=True,
+                           timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace"))
 
     @unittest.skipUnless(NODE, "node ist nicht installiert")
     def test_skripte_gueltig(self):
-        for datei in (os.path.join(PLUGIN, "web", "systemwaechter.js"), os.path.join(WURZEL, "web", "app", "widgets.js")):
+        for datei in (os.path.join(PLUGIN, "web", "systemwaechter.js"), os.path.join(WURZEL, "web", "app", "widgets.js"),
+                      os.path.join(WURZEL, "web", "app", "bots-umlauf.js")):
             r = subprocess.run([NODE, "--check", datei], capture_output=True, timeout=60)
             self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace"))
 
@@ -832,8 +918,7 @@ class Leser(unittest.TestCase):
         self.assertGreater(eigene.ram, 1024 * 1024)
         self.assertLess(abs(time.time() - eigene.created), 3600)
         self.assertIn("python", system.command_line(eigene).lower())
-        for gleich in (system.usb_devices(), system.windows()):
-            self.assertIsNotNone(gleich)
+        self.assertIsNotNone(system.windows())
 
     @unittest.skipUnless(os.name == "nt", "nur Windows")
     def test_beenden_prueft_den_prozess(self):

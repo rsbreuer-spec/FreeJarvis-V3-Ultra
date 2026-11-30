@@ -156,8 +156,42 @@
       if (text.length < 2) { M.wachBis = Date.now() + 8000; J.zustand("hoeren", "Ja? Ich höre …"); return; }
     }
     M.wachBis = 0; M.einmalKlick = false; M.nachAntwort = false;
+    const zuruf = J.stimmeAusZuruf(text, M.werte.weckwort);
+    if (zuruf.stimme === "live" && window.JarvisLive && !window.JarvisLive.aktiv()) {
+      return window.JarvisLive.start({ frage: zuruf.rest });          // "Charon, ...": Gemini speaks from here on
+    }
+    if (zuruf.stimme && window.JarvisChat && window.JarvisChat.zuruf) {
+      window.JarvisChat.zuruf(zuruf.stimme);
+      text = zuruf.rest;
+      if (!text.trim()) { J.zustand("hoeren", "Ja? Ich höre …"); M.einmal = true; M.einmalKlick = true; return; }
+    }
     if (window.JarvisChat && !window.JarvisChat.laeuft()) window.JarvisChat.senden(text);
   }
+
+  // Voice by call: right after the wake word the first word may name a voice. "Jette, wie wird das Wetter?" ->
+  // {stimme: "jette", rest: "wie wird das Wetter?"}. Tolerant: case, punctuation, a leading greeting or the rest of the
+  // wake word ("Hallo Jette", "Jarvis, Anton, ..."), and what Whisper makes of the names. Pure (tests/stimmwahl.js).
+  // weckwort: the wake word as set (it is not always "Hey Jarvis"). Without a name: stimme null, rest = the text.
+  const ZURUF = { jette: "jette", jetta: "jette", jetter: "jette", yette: "jette", jete: "jette", anton: "anton",
+    charon: "live", sharon: "live", karon: "live", charron: "live", gemini: "live", dschemini: "live" };
+  const VORWORT = new Set(["hey", "hei", "hi", "hallo", "ok", "okay", "na", "du", "also", "jarvis"]);
+  J.stimmeAusZuruf = function (text, weckwort) {
+    const t = String(text || "");
+    const wort = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const extra = new Set(String(weckwort || "").split(/\s+/).map(wort).filter(Boolean));
+    const re = /[\p{L}\p{N}']+/gu;
+    let m, rest = 0;
+    for (let i = 0; i < 4 && (m = re.exec(t)); i++) {
+      const w = wort(m[0]);
+      if (ZURUF[w]) {
+        rest = m.index + m[0].length;
+        const danach = t.slice(rest).replace(/^[\s,.!?:;-]+/, "");
+        return { stimme: ZURUF[w], rest: danach };
+      }
+      if (!VORWORT.has(w) && !extra.has(w)) break;
+    }
+    return { stimme: null, rest: t };
+  };
 
   // The classic voice path behind a small interface: whoever replaces the speech stack replaces this object. Its users
   // are the microphone button and the fallback of plugin geminilive. (Chat answers are read out by kern/chat.js.)

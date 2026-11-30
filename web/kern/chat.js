@@ -7,9 +7,26 @@
   const $ = (id) => document.getElementById(id);
   let gespraech = null, laeuft = false, werte = {}, fuell = { an: false, saetze: {} }, fuellZaehler = 0, fuellGesagt = new Set(), antwortDa = false;
   let ersatzStimme = false;             // offline fallback voice: a local voice speaks instead of the browser voice
+  // Voice by call ("Jette, ..."): this Phonon voice reads until nobody has said anything for ZURUF_MS
+  const ZURUF_MS = 120000;
+  let zurufWer = null, zurufUhr = 0;
+  function zuruf(stimme) {
+    clearTimeout(zurufUhr);
+    zurufWer = stimme === "anton" || stimme === "jette" ? stimme : null;
+    if (zurufWer) zurufUhr = setTimeout(() => zuruf(null), ZURUF_MS);
+    window.dispatchEvent(new CustomEvent("jarvis-stimme-zuruf", { detail: { stimme: zurufWer } }));
+  }
+  const zurufStimme = () => zurufWer || undefined;
 
   // During a Live call (plugin geminilive) the classic chat stays silent and leaves the state display to the call.
   const live = () => !!(window.JarvisLive && window.JarvisLive.aktiv());
+
+  // The browser voice standing in for the chosen voice: only as the last resort, and always with the reason in the
+  // console and (Zentrale with plugin geminilive) in daten/logs/weckwort.log
+  function notnagel(grund) {
+    console.warn("Browser-Stimme als Notnagel: " + grund);
+    if (window.JarvisWeckLog) window.JarvisWeckLog.log("stimme.notnagel", { grund, stimme: werte.stimme || "" });
+  }
 
   // Füllsätze: nur zu echten Arbeitsschritten, höchstens 4 je Antwort, keine Wiederholung, nie während Jarvis antwortet
   function fuellsatz(art) {
@@ -30,7 +47,7 @@
     const meinNr = Sprecher.nr;
     try {
       const r = await fetch("/api/stimme", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json", "X-Jarvis": "1" },
-        body: JSON.stringify({ fuellsatz: art, nr, ersatz: ersatzWunsch() }) });
+        body: JSON.stringify({ fuellsatz: art, nr, ersatz: ersatzWunsch(), phonon_stimme: zurufStimme() }) });
       if (!r.ok) throw new Error(String(r.status));
       const blob = await r.blob();
       if (antwortDa || meinNr !== Sprecher.nr || live()) return;     // zu spät: die Antwort läuft schon
@@ -38,7 +55,7 @@
       fuellAudio = new Audio(URL.createObjectURL(blob)); fuellAudio.volume = werte.lautstaerke ?? 1;
       fuellAudio.play().catch(() => { /* Autoplay gesperrt: dann eben still */ });
     } catch (x) {
-      if (!antwortDa) browserStimme(satz);                          // ElevenLabs/Piper nicht erreichbar
+      if (!antwortDa) { notnagel("Füllsatz: " + (x.message || x)); browserStimme(satz); }      // ElevenLabs/Piper nicht erreichbar
     }
   }
   function fuellsatzStoppen() { if (fuellAudio) { fuellAudio.pause(); fuellAudio = null; } }
@@ -162,6 +179,8 @@
     karte.appendChild(zeile);
     $("nachrichten").appendChild(karte);
     $("nachrichten").scrollTop = $("nachrichten").scrollHeight;
+    const panel = $("chat-panel");                       // a spoken question: the panel may be closed (Zentrale)
+    if (panel) panel.classList.remove("zu");
     return karte;
   }
 
@@ -188,7 +207,7 @@
   }
   // Does a local voice on this PC (Phonon or Piper, the server decides) read out? Either chosen as the voice, or as the
   // offline fallback instead of the browser voice. The names with "piper" below mean this local voice.
-  const mitPiper = () => werte.stimme === "phonon" || werte.stimme === "piper" || (ersatzStimme && werte.stimme === "browser");
+  const mitPiper = () => !!zurufWer || werte.stimme === "phonon" || werte.stimme === "piper" || (ersatzStimme && werte.stimme === "browser");
   const ersatzWunsch = () => (ersatzStimme && werte.stimme !== "elevenlabs") || undefined;
 
   function aeusserung(text, v) {
@@ -234,7 +253,7 @@
   let laden = Promise.resolve(), spielen = Promise.resolve(), serverAudio = null;
   async function piperHolen(text) {
     const r = await fetch("/api/stimme", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json", "X-Jarvis": "1" },
-      body: JSON.stringify({ text, ersatz: ersatzStimme || undefined }) });
+      body: JSON.stringify({ text, ersatz: ersatzStimme || undefined, phonon_stimme: zurufStimme() }) });
     if (r.status === 400) return false;                 // nothing to say (e.g. only a code block)
     return r.ok ? r.blob() : null;
   }
@@ -256,6 +275,7 @@
     spielen = spielen.then(async () => {
       const blob = await geladen;
       if (nr !== Sprecher.nr || live() || blob === false) return;
+      if (!blob) notnagel("lokale Stimme hat diesen Satz nicht geliefert");
       await (blob ? abspielen(blob, nr) : browserSatz(text));
     }).catch(() => { /* one sentence stays silent, the next one follows */ });
     return spielen;
@@ -267,10 +287,10 @@
     if ("speechSynthesis" in window) speechSynthesis.cancel();
   }
 
-  // A whole text at once (announcements, answers about a photo or from Twitch): Piper if it stands in, and the event
-  // "jarvis-vorlesen-ende" at the end either way.
+  // A whole text at once (announcements, answers about a photo or from Twitch): the local voice if it is chosen or
+  // stands in, and the event "jarvis-vorlesen-ende" at the end either way.
   async function ansagen(text, perPiper) {
-    if (!perPiper && !(ersatzStimme && mitPiper())) return browserStimme(text, true);
+    if (!perPiper && !mitPiper()) return browserStimme(text, true);
     if (!text || live()) return;
     Sprecher.nr++; Sprecher.aktiv = false; verstummen();
     const nr = Sprecher.nr;
@@ -323,7 +343,7 @@
   async function serverStimme(index) {
     fuellsatzStoppen();
     const holen = (teil) => fetch("/api/stimme", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json", "X-Jarvis": "1" },
-      body: JSON.stringify({ gespraech, nachricht: index, teil, ersatz: ersatzWunsch() }) }).then(async (r) => (r.ok ? { blob: await r.blob(), teile: +(r.headers.get("X-Jarvis-Teile") || 1) } : null));
+      body: JSON.stringify({ gespraech, nachricht: index, teil, ersatz: ersatzWunsch(), phonon_stimme: zurufStimme() }) }).then(async (r) => (r.ok ? { blob: await r.blob(), teile: +(r.headers.get("X-Jarvis-Teile") || 1) } : null));
     const nr = ++Sprecher.nr;
     let jetzt = await holen(0).catch(() => null);
     if (!jetzt) return false;
@@ -348,10 +368,11 @@
     if (u) u.textContent = text.length > 240 ? text.slice(0, 237) + " …" : text;
     if (live()) return;
     if (Sprecher.aktiv) { Sprecher.ende(text); return; }
-    if (!text || werte.stimme === "aus") { vorlesenEnde(); return; }
+    if (!text || (werte.stimme === "aus" && !zurufWer)) { vorlesenEnde(); return; }
     if (!botStimme && (werte.stimme === "elevenlabs" || mitPiper()) && gespraech && index !== undefined) {
       try { if (await serverStimme(index)) return; } catch (x) { /* weiter unten */ }
       if (ersatzStimme) return ansagen(text, true);     // e.g. ElevenLabs without internet
+      notnagel("Server-Stimme (" + werte.stimme + ") hat die Antwort nicht geliefert");
     }
     browserStimme(text, true);
   }
@@ -381,7 +402,7 @@
       zeile.replaceChildren(J.icon("wecker"), text);
       zeile.classList.add("fehler");
       document.title = "Wecker: " + text;
-      try { if (ersatzStimme && mitPiper()) ansagen(text); else browserStimme(text); } catch (x) { /* ohne Stimme */ }
+      try { if (mitPiper()) ansagen(text); else browserStimme(text); } catch (x) { /* ohne Stimme */ }
     };
     tick();
   }
@@ -415,9 +436,17 @@
     liste();
   }
 
-  async function senden(text) {
-    if (laeuft) return;
+  // opt.gesprochen: the message was spoken (the answer is kept short), opt.signal: aborts it. Resolves to
+  // {text, fehler}: the final answer, or why there is none.
+  let abbrecher = null;
+  async function senden(text, opt) {
+    opt = opt || {};
+    if (zurufWer) zuruf(zurufWer);                      // still talking: the called voice stays
+    if (laeuft) return { text: "", fehler: "Jarvis antwortet gerade noch." };
     laeuft = true; $("senden").disabled = true;
+    const ergebnis = { text: "", fehler: "" };
+    const abbruch = abbrecher = new AbortController();
+    if (opt.signal) { if (opt.signal.aborted) abbruch.abort(); else opt.signal.addEventListener("abort", () => abbruch.abort()); }
     zustand("denken");
     blase("user", text);
     let ziel = null;
@@ -429,9 +458,14 @@
       const r = await fetch("/api/chat", {
         method: "POST", cache: "no-store",
         headers: { "Content-Type": "application/json", "X-Jarvis": "1" },
-        body: JSON.stringify(gespraech ? { text, gespraech } : { text }),
+        body: JSON.stringify(Object.assign(gespraech ? { text, gespraech } : { text }, opt.gesprochen ? { gesprochen: true } : {})),
+        signal: abbruch.signal,
       });
-      if (!r.ok || !r.body) { const j = await r.json().catch(() => ({})); hinweis(j.fehler || "Fehler " + r.status, true); zustand("bereit"); return; }
+      if (!r.ok || !r.body) {
+        const j = await r.json().catch(() => ({}));
+        ergebnis.fehler = j.fehler || "Fehler " + r.status;
+        hinweis(ergebnis.fehler, true); zustand("bereit"); return ergebnis;
+      }
       const leser = r.body.getReader(), dek = new TextDecoder();
       let rest = "";
       for (;;) {
@@ -457,20 +491,36 @@
           }
           if (e.t === "bot" && e.phase === "start" && (fuellsatz("bot") || true)) hinweis("Bot " + e.name + " arbeitet (" + (e.cloud ? "Cloud" : "lokal") + ", " + e.modell + ") …", false, "bot");
           else if (e.t === "bot" && e.phase === "ende") hinweis("Bot " + e.name + (e.ok ? " fertig" : " mit Fehler") + " nach " + e.dauer + " s", !e.ok, "bot");
-          else if (e.t === "fehler") { hinweis(e.text, true); fertigGemeldet = true; Sprecher.fertig = true; zustand("bereit"); }
-          else if (e.t === "fertig") { fertigGemeldet = true; vorlesen(e.text, e.index); }
+          else if (e.t === "fehler") { ergebnis.fehler = e.text || "Fehler"; hinweis(e.text, true); fertigGemeldet = true; Sprecher.fertig = true; zustand("bereit"); }
+          else if (e.t === "fertig") { ergebnis.text = e.text || ""; fertigGemeldet = true; vorlesen(e.text, e.index); }
         }
       }
     } catch (x) {
-      hinweis("Verbindung zum Server unterbrochen.", true);
+      if (abbruch.signal.aborted) ergebnis.fehler = "abgebrochen";
+      else { ergebnis.fehler = "Verbindung zum Server unterbrochen."; hinweis(ergebnis.fehler, true); }
     } finally {
       clearTimeout(fuellStart); antwortDa = true;
       if (!fertigGemeldet) zustand("bereit");
       laeuft = false; $("senden").disabled = false; liste();
+      if (abbrecher === abbruch) abbrecher = null;
     }
+    if (!fertigGemeldet && !ergebnis.fehler) ergebnis.fehler = "keine Antwort";
+    return ergebnis;
   }
 
-  window.JarvisChat = { blase, hinweis, aktion, still, unterbrechen, senden, laeuft: () => laeuft, gespraech: () => gespraech, werte: () => werte, vorlesen: (t) => ansagen(t) };
+  // A spoken question from another voice (Gemini Live as the mouth): shown and stored like a typed one, answered by the
+  // chosen model, briefly. A question that is still running is cancelled first (the user spoke again). Resolves to the
+  // answer text, rejects with the error.
+  async function fragen(text, opt) {
+    opt = opt || {};
+    if (abbrecher) abbrecher.abort();
+    for (let i = 0; laeuft && i < 100; i++) await new Promise((fertig) => setTimeout(fertig, 30));
+    const r = await senden(text, { gesprochen: true, signal: opt.signal });
+    if (r.fehler && !r.text) throw new Error(r.fehler);
+    return r.text;
+  }
+
+  window.JarvisChat = { blase, hinweis, aktion, still, unterbrechen, senden, fragen, zuruf, zurufStimme: () => zurufWer, abbrechen: () => { if (abbrecher) abbrecher.abort(); }, laeuft: () => laeuft, gespraech: () => gespraech, werte: () => werte, vorlesen: (t) => ansagen(t) };
 
   // Short announcements of other parts of the page (e.g. the room watcher): the local voice of this PC, the browser voice
   // where that is not possible. Silent while the voice is off or Gemini Live is talking.

@@ -81,8 +81,11 @@
 .lernkarte .anweisung { font-size: clamp(24px, 5vw, 34px); font-weight: 700; line-height: 1.25; }
 .lernkarte .countdown { font-size: 72px; font-weight: 800; line-height: 1.1; color: var(--akzent); }
 .lernkarte .countdown .ic { width: 64px; height: 64px; color: var(--gut); }
+.lernkarte.fehler .countdown .ic { color: var(--gefahr); }
 .lernkarte .lern-klein { font-size: 17px; }
 .knopf.gross { font-size: 18px; padding: 12px 28px; }
+/* teaching the voice: how loud the microphone hears you */
+.pegel { display: block; width: 100%; height: 10px; margin: 0 0 12px; accent-color: var(--gut); }
 
 .uebersicht { list-style: none; padding: 0 !important; }
 .uebersicht li { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--rand); margin: 0 !important; }

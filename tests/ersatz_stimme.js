@@ -33,7 +33,7 @@ async function browser(opt = {}) {
   const werte = Object.assign({ mikro: "aus", stimme: "browser", satzweise: true, weckwort: "Jarvis" }, opt.werte);
   const w = {
     console, btoa, setImmediate, setTimeout: (fn, ms) => (ms < 100 ? setImmediate(fn) : 0), clearTimeout: () => {},
-    requestAnimationFrame: () => 1, Float32Array, TextDecoder,
+    requestAnimationFrame: () => 1, Float32Array, TextDecoder, AbortController,
     CustomEvent: class { constructor(type, o) { this.type = type; this.detail = (o || {}).detail; } },
     addEventListener: (n, fn) => (ereignisse[n] = ereignisse[n] || []).push(fn),
     dispatchEvent: (e) => (ereignisse[e.type] || []).forEach((fn) => fn(e)),
@@ -302,6 +302,19 @@ const FAELLE = {
     assert.strictEqual(t.ende, 1);
     assert.strictEqual(t.zustaende[t.zustaende.length - 1], "bereit");
   },
+  async "voice by call: the called Phonon voice reads the conversation, then the chosen one again"() {
+    const t = await browser({ skripte: ["web/kern/chat.js"], stand: { stimme: false }, antwort: [
+      { t: "delta", text: "Morgen wird es neblig. " }, { t: "fertig", text: "Morgen wird es neblig.", index: 1 }] });
+    t.w.JarvisChat.zuruf("jette");
+    assert.strictEqual(t.w.JarvisChat.zurufStimme(), "jette");
+    await t.w.JarvisChat.senden("wie wird das Wetter?");
+    await warten();
+    const stimme = t.anfragen.filter(([p]) => p === "/api/stimme").map(([, d]) => d);
+    assert.ok(stimme.length && stimme.every((d) => d.phonon_stimme === "jette"), JSON.stringify(stimme));
+    assert.deepStrictEqual(t.gesagt, [], "never the browser voice");
+    t.w.JarvisChat.zuruf(null);
+    assert.strictEqual(t.w.JarvisChat.zurufStimme(), null);
+  },
   async "reading out: an announcement uses Piper; a failing Piper falls back to the browser voice"() {
     const t = await browser({ skripte: ["web/kern/chat.js"], stimmeStatus: (d) => (d.text.startsWith("Zwei") ? 502 : d.text.startsWith("```") ? 400 : 200) });
     t.w.JarvisChat.vorlesen("Eins ist da. Zwei geht schief. ```x```\nDrei.");
@@ -319,6 +332,13 @@ const FAELLE = {
     await warten();
     assert.deepStrictEqual(t.gespielt, ["Erster Satz."]);
     assert.strictEqual(t.ende, 0);
+  },
+  async "reading out: a chosen Phonon voice also reads announcements, without the fallback voice"() {
+    const t = await browser({ skripte: ["web/kern/chat.js"], stand: { stimme: false }, werte: { stimme: "phonon" } });
+    t.w.JarvisChat.vorlesen("Live ist nicht erreichbar.");
+    await warten();
+    assert.deepStrictEqual([t.gespielt, t.gesagt], [["Live ist nicht erreichbar."], []]);
+    assert.strictEqual(t.ende, 1);
   },
   async "reading out: without the fallback voice the browser speaks as before"() {
     const t = await browser({ skripte: ["web/kern/chat.js"], stand: { stimme: false } });

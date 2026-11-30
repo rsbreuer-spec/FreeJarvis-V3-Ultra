@@ -226,7 +226,8 @@ def einrichten(app):
         erzwingen = a.daten.get("erzwingen_cloud") is True
         senden = a.strom()
         try:
-            gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=a.geraet is None)
+            gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=a.geraet is None,
+                              gesprochen=a.daten.get("gesprochen") is True)
         except Abgebrochen:
             pass
         return None
@@ -258,7 +259,7 @@ def lokaler_prompt(app, s):
     Das Vorwärmen schickt sie einmal an Ollama. Ollama merkt sich den Anfang, und die erste echte Frage muss ihn
     nicht mehr lesen (gemessen: erstes Wort nach 0,2 statt 2,9 s)."""
     ged, team, pc, suche = (app.dienste.get(k) for k in ("gedaechtnis", "bots", "pc", "websuche"))
-    mem = ged.text(1500 if s.get("sparmodus") else 4000) if ged else ""
+    mem = (ged.fuer_ki(s, s.get("anbieter"), False)[0] if ged else "")
     sichtbar = [b for b in (team.aktive() if team else []) if not team.ist_cloud(s, b)]
     art = "marke" if suche and suche.searx_an(s) else ""
     return prompt.system(s, mem, [], team=sichtbar, delegieren=bool(s.get("bot_delegieren")), suche=art,
@@ -285,10 +286,13 @@ def cloud_zum_denken(s, kosten, frage, vorher):
     return a, modell
 
 
-def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False):
+def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesprochen=False):
     """am_pc: the message was typed or spoken in the page on this PC. Only then may the AI ask for a camera picture
-    (never for a paired device or a schedule)."""
+    (never for a paired device or a schedule). gesprochen: another voice (Gemini Live) reads the answer out, so it is
+    kept short whatever the setting "antwortlaenge" says."""
     s = app.einstellungen.alle()
+    if gesprochen:
+        s["antwortlaenge"] = "kurz"
     s["_anlass"] = denken.anlass(text)                    # "auto": think about this message? (bots see it too)
     kosten = app.dienste.get("kosten")
     ged = app.dienste.get("gedaechtnis")
@@ -376,7 +380,8 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False):
                 else:
                     senden({"t": "delta", "text": res})
             else:
-                res, bcloud = team.arbeiten(s, bot, aufgabe, msgs, senden, strom=True, erzwingen=erzwingen, wie="direkt")
+                res, bcloud = team.arbeiten(s, bot, aufgabe, msgs, senden, strom=True, erzwingen=erzwingen, wie="direkt",
+                                            bleibt_lokal=True)    # shown here and stored as local, never sent on
             if bcloud:
                 frage["ort"] = "cloud"
             if res:
@@ -459,7 +464,10 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False):
     if weg and s.get("verlauf_zusammenfassen"):      # same view as the history: cloud never sees the local summary
         msgs = prompt.mit_zusammenfassung(msgs, gs.zusammenfassung(g, "cloud" if cloud else "lokal").get("text"))
     mem_ok = (not cloud) or bool(s.get("gedaechtnis_cloud"))
-    mem = (ged.text(1500 if s.get("sparmodus") else 4000) if ged else "") if mem_ok else None
+    mem, passende = None, ""
+    if mem_ok:                  # searched with this question and the one before it, from the history this AI sees
+        davor = next((m.get("text") or "" for m in reversed(bisher) if m.get("rolle") == "user"), "")
+        mem, passende = ged.fuer_ki(s, a, cloud, "%s\n%s" % (text, davor)) if ged else ("", "")
     sichtbar = team.aktive() if team else []
     if not cloud:                                    # lokal: Cloud-Bots tauchen im Team-Hinweis gar nicht erst auf
         sichtbar = [b for b in sichtbar if not team.ist_cloud(s, b)]
@@ -556,7 +564,8 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False):
         return prompt.system(s, mem, kontext + list(extra), team=sichtbar if mit_team else (),
                              delegieren=bool(s.get("bot_delegieren")) and mit_team, suche=art,
                              pc_text=pc.prompt(s) if pc_an and pc_weiter and not pcb else "",
-                             kamera=(prompt.KAMERA_NEIN % grund if grund else prompt.KAMERA_JA) if sehen else "")
+                             kamera=(prompt.KAMERA_NEIN % grund if grund else prompt.KAMERA_JA) if sehen else "",
+                             passend=passende)
 
     filt = Filter()
     try:
@@ -652,7 +661,8 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False):
             spar = bool(s.get("sparmodus"))
             try:
                 res, bcloud = team.arbeiten(s, bot, aufgabe, [{"role": "user", "content": aufgabe}], senden, strom=spar,
-                                            erzwingen=erzwingen, muss_lokal=bool(gruende), wie="delegiert")
+                                            erzwingen=erzwingen, muss_lokal=bool(gruende), wie="delegiert",
+                                            bleibt_lokal=not cloud or spar)    # else the result goes to the cloud AI
                 if bot.get("art") == "suche":
                     zustand["fremd"] = True           # das Ergebnis stützt sich auf Webseiten: danach PC nur mit Klick
             except Abgebrochen:
@@ -671,7 +681,7 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False):
                 else:
                     extra = ("Der Bot %s konnte die Aufgabe nicht erledigen (Fehler). Sag das ehrlich und biete an, "
                              "es selbst zu versuchen." % bot["name"])
-                fehler = frage_ki(prompt.system(s, mem, kontext + [extra]), Filter())
+                fehler = frage_ki(prompt.system(s, mem, kontext + [extra], passend=passende), Filter())
                 if fehler and res:
                     sagen(res)
     antwort = sichern()

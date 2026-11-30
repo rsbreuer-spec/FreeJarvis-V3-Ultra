@@ -10,9 +10,13 @@ const ANLAUF = SCHRITTE + 9;      // no score before: until then a window still 
 
 /* ort: the onnxruntime module (only ort.Tensor is used); modelle: {mel, einbettung, wort} inference sessions. */
 export function erkenner(ort, modelle) {
-  let roh, mel, merkmale, anzahl;
+  let roh, mel, merkmale, anzahl, warm = null, beobachter = null;
 
   function reset() {
+    if (warm) {
+      roh = warm.roh.slice(); mel = warm.mel.slice(); merkmale = warm.merkmale.slice(); anzahl = warm.anzahl;
+      return;
+    }
     roh = new Float32Array(0);
     mel = new Float32Array(FENSTER * BAENDER).fill(1);          // the reference starts with ones, too
     merkmale = new Float32Array(SCHRITTE * MERKMALE);
@@ -45,11 +49,25 @@ export function erkenner(ort, modelle) {
 
     anhaengen(merkmale, await lauf(modelle.einbettung, mel.slice(), [1, FENSTER, BAENDER, 1]));
     if (++anzahl < ANLAUF) return null;
-    return (await lauf(modelle.wort, merkmale.slice(), [1, SCHRITTE, MERKMALE]))[0];
+    const wert = (await lauf(modelle.wort, merkmale.slice(), [1, SCHRITTE, MERKMALE]))[0];
+    if (beobachter) beobachter(wert);
+    return wert;
+  }
+
+  /* Runs the warm-up once on silence. From then on reset() starts warm, as after a quiet room: the very first block is
+     scored, instead of about 2 s of deafness at every start of listening. */
+  async function vorwaermen() {
+    warm = null;
+    reset();
+    const ruhe = new Int16Array(BLOCK);
+    while (anzahl < ANLAUF) await verarbeiten(ruhe);
+    warm = { roh: roh.slice(), mel: mel.slice(), merkmale: merkmale.slice(), anzahl };
   }
 
   reset();
-  return { verarbeiten, reset };
+  /* merkmale(): the 16 embeddings behind the latest score (16 x 96 numbers), what the voice check looks at.
+     beobachten(fn): fn(score) for every scored block, also while sparsam() replays its history. */
+  return { verarbeiten, reset, vorwaermen, merkmale: () => merkmale.slice(), beobachten: (fn) => { beobachter = fn; } };
 }
 
 // Loudness of a block (root mean square in 16 bit units).
@@ -59,7 +77,7 @@ export function lautstaerke(block) {
   return Math.sqrt(summe / block.length);
 }
 
-const LEISE = 60;       // about -55 dBFS: a quiet room
+export const LEISE = 60;  // about -55 dBFS: a quiet room
 const NACHLAUF = 25;    // keep computing for 2 s after the last sound
 const VORLAUF = 26;     // blocks that fill both windows of erkenner() completely (about 2 s)
 

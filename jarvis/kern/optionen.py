@@ -26,7 +26,7 @@ KERN = [
            wahl=["dunkel", "hell", "auto"], namen={"dunkel": "dunkel", "hell": "hell", "auto": "automatisch"}),
     Option("widgets", "liste", ["uhr", "wetter", "system", "kosten", "gedaechtnis"], "aussehen", "Widgets",
            "Welche Fenster auf der Hauptoberfläche stehen: uhr, wetter, system, netzwerk, kosten, "
-           "ki (Plugin KI-Schalter), systemwaechter (Plugin Systemwächter), gedaechtnis. Geht auch direkt dort: Rechtsklick auf den Hintergrund.", max_eintraege=10,
+           "ki (Plugin KI-Schalter), gedaechtnis. Geht auch direkt dort: Rechtsklick auf den Hintergrund.", max_eintraege=10,
            max_laenge=20),
     # Colours of the orb per state (web/app/buehne.js)
     Option("zustand_farbe_ruhe", "farbe", "#5c7a99", "aussehen", "Orb in Ruhe",

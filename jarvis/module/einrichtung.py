@@ -4,7 +4,8 @@
 Part of the core, not a plugin, because switching on plugins is one of its steps. It only READS the real state (to tick
 steps that are already done) and stores the user's progress in daten/einrichtung.json. Everything that changes Jarvis
 goes through the existing routes: settings through /api/einstellungen, plugins through /api/plugins/schalten, faces
-through /api/gesicht/anlernen. So no security check exists twice or gets bypassed.
+through /api/gesicht/anlernen, the voice profile through /api/stimmprofil. So no security check exists twice or gets
+bypassed.
 
 Paired phones get a reduced state (no paths, project names or plugin details) and cannot change the progress.
 """
@@ -24,8 +25,8 @@ NAME = "einrichtung"
 TITEL = "Einrichtung"
 OPTIONEN = []
 
-SCHRITTE = ("jarvis", "plugins", "kischalter", "schluessel", "projekte", "stimme", "live", "kosten", "kamera", "handy",
-            "abschluss")
+SCHRITTE = ("jarvis", "plugins", "kischalter", "schluessel", "projekte", "stimme", "live", "weckwort", "kosten",
+            "kamera", "handy", "abschluss")
 HANDY_SCHRITTE = ("jarvis", "stimme", "live", "handy", "abschluss")
 MANUELL = ("stimme", "live")            # the server cannot see whether these worked, so the user confirms them
 PLUGINS = ("geminilive", "claudecode", "lokalki", "anwesenheit")
@@ -198,6 +199,8 @@ def stand_lesen(app, am_pc=True):
           "programm_ok": programm_ok(s.get("lokalki_programm") or ""),
           "modell_ok": modell_ok(s.get("lokalki_modell") or "")}
     waechter = plugin_modul(app, "anwesenheit") is not None
+    stimmprofil = app.dienste.get("stimmprofil")
+    profil = stimmprofil.stand() if stimmprofil else {"vorhanden": False}
     daten.update({
         "plugins": {"liste": plugins, "neustart_moeglich": bool(app.neustart),
                     "neustart_noetig": any(not p["fehler"] and p["aktiv"] != p["geladen"] for p in plugins)},
@@ -209,11 +212,13 @@ def stand_lesen(app, am_pc=True):
         "kosten": {"gemini_ohne_preis": "gemini" in (s.get("anbieter"), s.get("lokalki_cloud_anbieter"))
                    and "gemini" not in (s.get("kosten_preise") or "").lower()},
         "kamera": {"geladen": waechter, "personen": personen},
+        "weckwort": {"geladen": live["geladen"], "profil": profil},
     })
     erkannt.update({
         "plugins": all(p["aktiv"] and p["geladen"] for p in plugins),
         "kischalter": ki["geladen"] and ki["programm_ok"] and ki["modell_ok"],
         "schluessel": bool(s.get("gemini_key")),
+        "weckwort": profil["vorhanden"],
         "projekte": projekte["geladen"] and projekte["anzahl"] > 0,
         "kosten": float(s.get("kosten_limit") or 0) > 0,
         "kamera": bool(waechter and s.get("sehen_an") and s.get("gesicht_an") and s.get("anwesenheit_an") and personen),

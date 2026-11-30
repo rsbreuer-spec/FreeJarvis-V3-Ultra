@@ -34,7 +34,7 @@
   };
   const FARBEN = ["#36d6ff", "#4f8cff", "#a66bff", "#ff5fa2", "#ff7a2f", "#ffc65d", "#5dffa8", "#e8f1f8"];
   const WIDGETS = { uhr: "Zeit", wetter: "Wetter", system: "System", netzwerk: "Netzwerk", kosten: "Kosten", ki: "KI-Schalter",
-    systemwaechter: "Systemwächter", gedaechtnis: "Gedächtnis" };
+    gedaechtnis: "Gedächtnis" };
   let schema = [], werte = {}, aktiv = "allgemein", status = {};
 
   function schalter(wert) {

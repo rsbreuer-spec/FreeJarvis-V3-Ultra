@@ -17,7 +17,7 @@
         "--mmproj", "E:\\KI-Modelle\\bonsai\\Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf",
         "--no-mmproj-offload", "--image-max-tokens", "1024",
         "-ngl", "99", "-fa", "on", "-c", "98304", "-np", "1",
-        "-ctk", "q8_0", "-ctv", "q8_0", "--jinja", "-lm", "none", "--sleep-idle-seconds", "600", "--metrics",
+        "-ctk", "q8_0", "-ctv", "q8_0", "--jinja", "-lm", "none", "--sleep-idle-seconds", "300", "--metrics",
         "--spec-type", "draft-mtp", "--spec-draft-n-min", "0", "--spec-draft-n-max", "3", "--spec-draft-p-min", "0"
       ],
       "port": 8080

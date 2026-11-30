@@ -1,8 +1,9 @@
 /* Project FreeJarvis · © Max Kröner · Lizenz: PolyForm Noncommercial 1.0.0 (siehe LICENSE) */
 /* Project FreeJarvis · The window workspace of the Zentrale:
-     - geometry of windows and orb (pure, tested without a browser in tests/raum.js)
+     - geometry of windows, orb and dock (pure, tested without a browser in tests/raum.js)
      - drag and resize frames, used by every window (widgets: app/widgets.js)
-     - the chat panel as a window, and the orb (stage element .buehne) that can be moved and resized
+     - the chat panel as a window, the orb (stage element .buehne) that can be moved and resized, and the dock that
+       can be dragged by its grip or rim
      - windows that Jarvis opens itself: J.jarvisFenster (plugin geminilive; facts and diagrams of the chat). While one
        is open, the orb steps aside to the top right and comes back when the last one is closed.
    Positions stay in this browser, per screen size. Under 900 px everything is stacked. Text only via textContent. */
@@ -17,6 +18,8 @@
   const SCHMAL = "(max-width: 899px)";  // same width as in app/zentrale.css and app/widgets.js
   const MAX_FENSTER = 6;                // windows of Jarvis; the oldest one makes room
   const ORB = { min: 150, max: 760 };
+  const DOCK_UNTEN = 24;                // distance of the dock to the bottom edge, as in app/zentrale.css
+  const DOCK_SPEICHER = "jarvis-dock";  // one place for every screen size: it is stored relative to the window
   const CHAT = { minB: 300, minH: 260, maxB: 960 };
   const JARVIS = { minB: 260, minH: 140 };
   const VORGABE = { tabelle: [580, 440], diagramm: [560, 420], fakten: [420, 360] };      // [width, height at most]
@@ -102,6 +105,22 @@
     return { x: frei.x + (n * 32) % Math.max(1, frei.b - b + 1), y: frei.y + (n * 32) % Math.max(1, frei.h - voll + 1), b, h: voll };
   };
 
+  /* The dock has the size m {b, h}. A place the user chose is kept as the share {x, y} (0..1) of the room it can move
+     in, so it keeps its spot in a window of another size (an edge stays an edge) and never leaves the screen. */
+  const spiel = (m, fl) => ({ x: Math.max(0, fl.breite - 2 * RAND - m.b), y: Math.max(0, fl.hoehe - RAND - fl.oben - m.h) });
+  R.dockPlatz = function (anteil, m, fl) {
+    const s = spiel(m, fl);
+    return { x: Math.round(RAND + grenze(anteil.x, 0, 1) * s.x), y: Math.round(fl.oben + grenze(anteil.y, 0, 1) * s.y) };
+  };
+  R.dockAnteil = function (p, m, fl) {
+    const s = spiel(m, fl);
+    return { x: s.x ? grenze((p.x - RAND) / s.x, 0, 1) : 0.5, y: s.y ? grenze((p.y - fl.oben) / s.y, 0, 1) : 1 };
+  };
+  /* Where it stands if the user never moved it: at the bottom, in the middle of the free area between the windows. */
+  R.dockHeim = function (frei, m, fl) {
+    return { x: Math.round(grenze(frei.x + (frei.b - m.b) / 2, RAND, fl.breite - RAND - m.b)), y: fl.hoehe - DOCK_UNTEN - m.h };
+  };
+
   // ------------------------------------------------------------------ which window of Jarvis is meant (pure)
   R.kennung = function (text) {
     const k = String(text || "").toLowerCase().replace(/[^a-z0-9äöüß]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
@@ -146,7 +165,7 @@
     const dock = document.querySelector("body.zentrale > .dock");
     return { breite: innerWidth, hoehe: innerHeight,
       oben: Math.round(document.querySelector(".oben").getBoundingClientRect().bottom) + 12,
-      unten: dock ? Math.round(innerHeight - dock.getBoundingClientRect().top) + 10 : 34 };
+      unten: dock ? dock.offsetHeight + DOCK_UNTEN + 10 : 34 };   // the same wherever the dock was dragged to
   };
 
   // All floating windows share one stack below the header (z-index 10 …); the one touched last is in front.
@@ -465,6 +484,59 @@
     }
   }
 
+  // ------------------------------------------------------------------ dock
+  let dock = null;
+  function dockGemerkt() {
+    try {
+      const a = JSON.parse(localStorage.getItem(DOCK_SPEICHER));
+      return a && Number.isFinite(a.x) && Number.isFinite(a.y) ? a : null;
+    } catch (e) { return null; }
+  }
+  function dockMerken(anteil) {
+    try {
+      if (anteil) localStorage.setItem(DOCK_SPEICHER, JSON.stringify(anteil)); else localStorage.removeItem(DOCK_SPEICHER);
+    } catch (e) { /* private window */ }
+  }
+  const dockMass = () => ({ b: dock.offsetWidth, h: dock.offsetHeight });
+  const dockSetzen = (p) => Object.assign(dock.style, { left: p.x + "px", top: p.y + "px", bottom: "auto", transform: "none" });
+  function dockPlanen() {
+    if (!dock || dock.classList.contains("zieht")) return;
+    if (schmal()) { for (const k of ["left", "top", "bottom", "transform"]) dock.style[k] = ""; return; }     // a bar
+    const fl = R.flaeche(), gemerkt = dockGemerkt();
+    dockSetzen(gemerkt ? R.dockPlatz(gemerkt, dockMass(), fl) : R.dockHeim(freiRaum(), dockMass(), fl));
+  }
+  function dockEinrichten() {
+    dock = document.querySelector("body.zentrale > .dock");
+    const griff = dock && dock.querySelector(".dock-griff");
+    if (!griff) return;
+    // moves the dock towards p, as far as the screen allows; returns the share to remember
+    const nach = (p) => {
+      const fl = R.flaeche(), m = dockMass(), anteil = R.dockAnteil(p, m, fl);
+      dockSetzen(R.dockPlatz(anteil, m, fl));
+      return anteil;
+    };
+    const ort = () => { const r = rechteck(dock); return { x: r.x, y: r.y }; };
+    const ziehen = {
+      start() { dock.classList.add("zieht"); return ort(); },
+      bewegen(dx, dy, s) { s.anteil = nach({ x: s.x + dx, y: s.y + dy }); },
+      ende(s) { dock.classList.remove("zieht"); dockMerken(s.anteil); },
+    };
+    R.greifen(griff, ziehen);
+    R.greifen(dock, Object.assign({ aus: (e) => e.target !== dock }, ziehen));   // the rim, never the entries
+    dock.addEventListener("dblclick", (e) => {
+      if (e.target !== dock && e.target !== griff) return;
+      dockMerken(null);
+      dockPlanen();
+    });
+    griff.addEventListener("keydown", (e) => {
+      const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (!d || schmal()) return;
+      e.preventDefault();
+      const p = ort();
+      dockMerken(nach({ x: p.x + d[0] * SCHRITT, y: p.y + d[1] * SCHRITT }));
+    });
+  }
+
   // ------------------------------------------------------------------ everything together
   let geplant = false;
   function planen() {
@@ -474,6 +546,7 @@
       geplant = false;
       chatPlanen();
       orbPlanen(false);
+      dockPlanen();
     });
   }
 
@@ -481,16 +554,20 @@
     if (!document.querySelector("body.zentrale")) return;
     chatEinrichten();
     orbEinrichten();
+    dockEinrichten();
     chatPlanen();
     orbPlanen(false);
+    dockPlanen();
     addEventListener("resize", () => { planen(); jarvisPlanen(); });
     new ResizeObserver(planen).observe(document.querySelector(".oben"));
     new MutationObserver(planen).observe(document.body, { attributes: true, attributeFilter: ["class"] });
     window.addEventListener("jarvis-anordnung", () => {                 // "Anordnung zurücksetzen" (app/widgets.js)
       speicher.leeren();
+      dockMerken(null);
       document.querySelectorAll(".schwebt").forEach((el) => { el.style.zIndex = ""; });
       chatPlanen();
       orbPlanen(true);
+      dockPlanen();
       if (schmal()) return;
       for (const f of offen.values()) f.el.classList.remove("platziert");
       for (const [id, f] of offen) jarvisPlatzieren(id, f);

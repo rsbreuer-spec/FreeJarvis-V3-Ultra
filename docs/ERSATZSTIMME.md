@@ -30,11 +30,55 @@ Antworten kommen in diesem Weg von der KI, die gerade eingestellt ist. Ohne Inte
 4. Jeder fertige Satz geht sofort an `POST /api/stimme`; die lokale Stimme erzeugt ihn. Datum, Uhrzeit, Einheiten und
    einige Namen werden vorher sprechbar geschrieben (`jarvis/kern/sprechtext.py`).
 
+## Liste „Stimme“ im Kopf der Zentrale
+
+Neben der Modellauswahl; schreibt nur Einstellungen und lädt die Seite neu.
+
+| Eintrag | Wirkung |
+|---|---|
+| Gemini Live (Stimme aus den Einstellungen) | Mikrofon-Knopf startet Live; Ansagen und Rückfall: Phonon Anton |
+| Phonon · Anton / Jette | Mikrofon-Knopf klassisch, alles Vorgelesene mit dieser Stimme; „Hey Jarvis“ öffnet die lokale Spracherkennung |
+| Browser | Mikrofon-Knopf klassisch, Stimme des Browsers; „Hey Jarvis“ öffnet die Spracherkennung |
+
+Ein Klick auf den Orb startet weiterhin ein Live-Gespräch (Gemini-Stimme). Die Ansagen des Raumwächters (Plugin
+`anwesenheit`) nutzen noch die Browser-Stimme.
+
+## Gehirn und Mund
+
+Das im Kopf gewählte **KI-Modell** antwortet immer, geschrieben wie gesprochen. Die **Stimme** liest nur vor. Der Kopf
+zeigt das neben dem Status, z. B. „Bonsai 27B denkt · Charon spricht“.
+
+- **Gemini Live als Mund** (Standard): Gemini hört zu (Unterbrechen, Weckwort, Gruß wie bisher) und ruft für jede
+  Äußerung das Werkzeug `antwort_holen` auf. Die Frage geht über den Chat-Weg (`JarvisChat.fragen`, `POST /api/chat`
+  mit `gesprochen: true`, dann immer 1 bis 3 Sätze) an das gewählte Modell, mit dessen Gedächtnis, Werkzeugen und
+  Freigaben; Frage und Antwort stehen im Chat wie getippt. Gemini liest die Antwort vor. Google bietet für Live keinen
+  Modus „Text wörtlich sprechen“ und kein erzwungenes Werkzeug (Doku Stand 30.11.2026), das läuft also über die
+  Anweisung. Spricht Gemini trotzdem selbst, hört man das nicht: `live-kern.js` verwirft diesen Ton, fragt das
+  gewählte Modell mit dem, was Gemini verstanden hat, und lässt die Antwort vorlesen. An Google gehen in diesem Modus
+  keine Persönlichkeit, keine Notizen und keine Projektliste, aber der Ton und der Antworttext (zum Vorlesen).
+- **Phonon als Mund**: Spracherkennung (Whisper auf diesem PC oder die des Browsers), gewähltes Modell, Phonon.
+  „Hey Jarvis“ gibt denselben Ton und öffnet die Spracherkennung für eine Frage; während Jarvis denkt oder vorliest,
+  bricht „Hey Jarvis“ das zuerst ab.
+- **Gemini denkt selbst** (Einstellung `geminilive_selbst_denken`, Standard aus): das alte Verhalten zum Vergleichen.
+  Der Kopf zeigt dann orange „Gemini Live denkt“.
+
+Messen: `daten/logs/weckwort.log` hat je Antwort `live.mund.frage` (nach_sprache_ms), `live.mund.antwort`
+(gehirn_ms), `live.mund.erster-ton` (gesamt_ms ab den letzten erkannten Worten, nach_antwort_ms) und `live.mund.treue`
+(Anteil der Antwortwörter, die Gemini wirklich gesagt hat). `live.mund.eigenantwort-verworfen` zählt, wie oft Gemini
+trotzdem selbst antworten wollte.
+
+Kontingent: Live verarbeitet weiter dauernd Audio. Laut Google zählt Audio mit 32 Token je Sekunde, solange Gemini
+zuhört, auch ohne Antwort; dazu kommt die vorgelesene Antwort als Ausgabe-Audio. Im Gratis-Tarif kostet
+`gemini-3.8-live` nichts, Grenzen gelten je Projekt (sichtbar in AI Studio). Neu sind nur die Werkzeug-Ergebnisse als
+Text-Eingabe (klein). Das gewählte Modell zählt dafür bei seinem eigenen Anbieter (Bonsai: nichts). Etwas mehr
+Ausgabe-Audio entsteht, wenn Gemini eigenmächtig antwortet und der Ton verworfen wird.
+
 ## Lokale Stimme: Phonon, sonst Piper
 
 | Einstellung "Stimme" | Chat-Antworten und Ersatz-Stimme |
 |---|---|
 | Browser (Ersatz-Stimme an) | Phonon, Piper wenn Phonon fehlt |
+| Browser, "Ersatz-Stimme statt Browser-Stimme" aus | Stimme des Browsers (Whisper hört weiter zu) |
 | Browser (Ersatz-Stimme aus) | Stimme des Browsers |
 | Phonon (lokal) | Phonon, Piper wenn Phonon fehlt |
 | Piper (lokal) | Piper |

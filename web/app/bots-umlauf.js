@@ -3,6 +3,8 @@
      oder von der Bühne). Arbeitet ein Bot, leuchtet eine Leitung zum Kern.
    - Maus über einem Bot: er hält an, eine Karte zeigt Rolle, KI und den letzten Auftrag.
    - Klick: Karte bleibt offen, mit „Bearbeiten“. Gedrückt halten und ziehen: Bot auf eine andere Bahn legen.
+   - Plugins stellen eigene Bots dazu (J.botAnmelden): Ein Klick ruft das Plugin auf, ein Punkt zeigt Neues. Sie
+     kreisen auch, wenn die Bots des Teams abgeschaltet sind, denn sie sind die Tür zu ihrem Fenster.
    Eigene Leinwand über der Oberfläche, Texte per textContent. Abschaltbar: Einstellungen → Aussehen. */
 "use strict";
 (function () {
@@ -56,15 +58,30 @@
     neu.forEach((cfg, i) => {
       let b = B.liste.find((x) => x.id === cfg.id);
       if (!b) {
-        const sv = bahnen[cfg.id] || {};
-        b = { id: cfg.id, a: sv.a ?? (i / Math.max(1, neu.length)) * TAU - Math.PI / 2, rf: sv.rf || 1.45 + (i % 3) * 0.32,
-          x: null, y: null, vx: 0, vy: 0, sc: 0, geboren: -i * 0.15, akt: 0, ph: Math.random() * TAU, hov: 0, impuls: 0, arbeitet: false };
+        b = neuerBot(cfg.id, (i / Math.max(1, neu.length)) * TAU - Math.PI / 2, 1.45 + (i % 3) * 0.32, -i * 0.15);
         B.liste.push(b);
       }
       b.cfg = cfg; b.rgb = F.rgbOf(cfg.farbe); b.weg = false; b.kipp = ((i % 3) - 1) * 0.16;
     });
-    B.liste.forEach((b) => { if (!neu.some((c) => c.id === b.id)) b.weg = true; });
+    B.liste.forEach((b) => { if (!b.plugin && !neu.some((c) => c.id === b.id)) b.weg = true; });
   }
+  // A new body on its orbit; where the user once put it wins over the given angle and distance
+  function neuerBot(id, a, rf, geboren) {
+    const sv = bahnen[id] || {};
+    return { id, a: sv.a ?? a, rf: sv.rf || rf, x: null, y: null, vx: 0, vy: 0, sc: 0, geboren, akt: 0,
+      ph: Math.random() * TAU, hov: 0, impuls: 0, arbeitet: false };
+  }
+
+  /* A bot of a plugin. o: {id: "plugin:<name>", name, rolle, farbe, form, abzeichen, klick({x, y, r})}. Returns
+     {setzen({zeile, punkt})}: zeile is the status in its card, punkt the colour of the dot for news ("" = none). */
+  J.botAnmelden = function (o) {
+    let b = B.liste.find((x) => x.id === o.id);
+    if (!b) { b = neuerBot(o.id, Math.PI * 0.75, 1.2, 0); B.liste.push(b); }
+    b.plugin = { klick: o.klick, abzeichen: o.abzeichen || "Plugin", zeile: "", punkt: "" };
+    b.cfg = { id: o.id, name: o.name, rolle: o.rolle, farbe: o.farbe, form: o.form };
+    b.rgb = F.rgbOf(o.farbe); b.weg = false; b.kipp = 0;
+    return { setzen: (s) => { Object.assign(b.plugin, s); } };
+  };
 
   function treffer(x, y) {
     let best = null, bd = 1e9;
@@ -82,9 +99,16 @@
   function karteZeigen(b, fest) {
     const c = b.cfg, st = B.stat[c.id] || {};
     karte.replaceChildren();
+    karte.style.pointerEvents = fest ? "" : "none";          // in a narrow window it can lie on the bot: clicks pass
     const kopf = J.el("div", { class: "kopf" });
     const punkt = J.el("i"); punkt.style.background = c.farbe; punkt.style.boxShadow = "0 0 10px " + c.farbe;
-    kopf.append(punkt, J.el("strong", {}, c.name), J.el("span", { class: "abzeichen" }, ART[c.art] || "Text"));
+    kopf.append(punkt, J.el("strong", {}, c.name), J.el("span", { class: "abzeichen" }, b.plugin ? b.plugin.abzeichen : ART[c.art] || "Text"));
+    if (b.plugin) {                                          // only on hover: a click opens the window of the plugin
+      karte.append(kopf, J.el("p", {}, c.rolle || ""));
+      if (b.plugin.zeile) karte.appendChild(J.el("small", {}, b.plugin.zeile));
+      karte.appendChild(J.el("small", { class: "leise" }, "Klick: Fenster öffnen · Ziehen: andere Bahn"));
+      return hinstellen(b);
+    }
     karte.append(kopf, J.el("p", {}, c.rolle || "Ohne Beschreibung."),
       J.el("small", {}, "KI: " + (ANB[c.anbieter || ""] || c.anbieter) + (c.modell ? " · " + c.modell : "")),
       J.el("small", {}, "Erledigt: " + (st.anzahl || 0) + (st.zuletzt ? " · zuletzt " + st.zuletzt : "")));
@@ -99,6 +123,9 @@
       zu.addEventListener("click", () => { B.offen = null; karte.hidden = true; });
       z.append(bearb, zu); karte.appendChild(z);
     }
+    hinstellen(b);
+  }
+  function hinstellen(b) {
     karte.hidden = false;
     const w = karte.offsetWidth, h = karte.offsetHeight, r = b.r || 24;
     let x = b.x + r + 16; if (x + w > B.w - 10) x = b.x - r - 16 - w;
@@ -112,7 +139,7 @@
     const wenig = document.documentElement.dataset.bewegung === "wenig";
     B.t += dt * (wenig ? 0.2 : 1);
     ctx.setTransform(B.dpr, 0, 0, B.dpr, 0, 0); ctx.clearRect(0, 0, B.w, B.h);
-    if (!B.an || !B.liste.length) { requestAnimationFrame(bild); return; }
+    if (!B.liste.length) { requestAnimationFrame(bild); return; }
     if (!B.ziehen) {
       const h = B.frei ? treffer(B.px, B.py) : null;
       if (h !== B.hover) { B.hover = h; document.body.classList.toggle("bot-hover", !!h); if (!h && !B.offen) karte.hidden = true; }
@@ -169,10 +196,19 @@
       ctx.textAlign = "center"; ctx.textBaseline = "bottom"; ctx.shadowColor = "rgba(0,0,0,.9)"; ctx.shadowBlur = 7; ctx.fillStyle = "#fff";
       ctx.fillText(b.cfg.name, b.x, b.y - r * 1.16 - 2);
       ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+      if (b.plugin && b.plugin.punkt) neuPunkt(b, r, wenig);
     }
     B.liste = B.liste.filter((b) => !(b.weg && b.sc <= 0));
     if (B.hover && !B.ziehen && !B.offen) karteZeigen(B.hover, false);
     requestAnimationFrame(bild);
+  }
+
+  // A small glowing dot at the upper right of a plugin bot: there is something new
+  function neuPunkt(b, r, wenig) {
+    const x = b.x + r * 0.78, y = b.y - r * 0.78, d = Math.max(4, r * 0.2), c = F.rgbOf(b.plugin.punkt);
+    F.glow(ctx, x, y, d * (wenig ? 2.6 : 2.6 + 0.6 * Math.sin(B.t * 2.4)), c, 0.7);
+    ctx.beginPath(); ctx.arc(x, y, d, 0, TAU); ctx.fillStyle = rgba(c, 1); ctx.fill();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.stroke();
   }
 
   // ------------------------------------------------------------------ Maus
@@ -182,7 +218,7 @@
     if (B.ziehen) { B.ziehen.x = e.clientX; B.ziehen.y = e.clientY; if (Math.hypot(e.clientX - B.ziehen.sx, e.clientY - B.ziehen.sy) > 6) B.ziehen.bewegt = true; }
   }, { passive: true });
   document.addEventListener("pointerdown", (e) => {
-    if (e.button || !B.an || !frei(e)) return;
+    if (e.button || !frei(e)) return;
     const b = treffer(e.clientX, e.clientY);
     if (!b) { if (B.offen) { B.offen = null; karte.hidden = true; } return; }
     e.preventDefault(); e.stopPropagation();
@@ -191,7 +227,14 @@
   const loslassen = () => {
     const z = B.ziehen; if (!z) return; B.ziehen = null;
     const b = z.b;
-    if (!z.bewegt) { B.offen = b; karteZeigen(b, true); return; }
+    if (!z.bewegt) {
+      if (!b.plugin) { B.offen = b; karteZeigen(b, true); return; }
+      B.offen = null; B.hover = null; karte.hidden = true; b.impuls = 1;
+      document.body.classList.remove("bot-hover");
+      B.frei = false;                                       // no hover card over the window that opens now
+      b.plugin.klick({ x: b.x, y: b.y, r: b.r || 24 });
+      return;
+    }
     const g = geo(), tl = b.kipp, dx = b.x - g.x, dy = b.y - g.y, ex = dx * Math.cos(tl) + dy * Math.sin(tl), ey = -dx * Math.sin(tl) + dy * Math.cos(tl);
     b.a = Math.atan2(ey / g.sq, ex); b.rf = clamp(Math.hypot(ex, ey / g.sq) / g.R, 0.8, g.maxRf); b.impuls = 0.7;
     bahnen[b.id] = { a: b.a, rf: b.rf };

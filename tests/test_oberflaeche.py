@@ -46,7 +46,7 @@ class Dateien(unittest.TestCase):
         for datei in ("kern/chat.js", "kern/sinne.js", "kern/einstellungen.js", "kern/gesten.js", "app/shell.js",
                       "app/orb.js", "app/stimme.js", "app/widgets.js", "app/gehirn.js", "app/studio.js", "app/welt.js",
                       "app/buehne.js", "app/koppeln.js", "app/formen.js", "app/bots-umlauf.js", "app/einrichtung.js",
-                      "app/einrichtung-start.js"):
+                      "app/einrichtung-start.js", "app/einrichtung-stimme.js"):
             js = lesen(*datei.split("/"))
             self.assertNotIn("innerHTML", js, datei)
             self.assertNotIn("insertAdjacentHTML", js, datei)
@@ -61,6 +61,7 @@ class Dateien(unittest.TestCase):
                           ("geminilive", "leinwand.js"), ("geminilive", "auflegen.js"), ("geminilive", "weckwort.js"),
                           ("geminilive", "weckwort-worker.js"), ("geminilive", "weckwort-pipeline.js"),
                           ("geminilive", "weckwort-mikro.js"), ("geminilive", "weckwort-log.js"),
+                          ("geminilive", "weckwort-verifier.js"), ("geminilive", "weckwort-lernen.js"),
                           ("anwesenheit", "waechter.js")):
             with open(os.path.join(plugins, pid, "web", name), encoding="utf-8") as f:
                 js = f.read()

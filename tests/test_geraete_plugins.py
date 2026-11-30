@@ -71,7 +71,8 @@ class GeraetePluginTest(HeimnetzBasis):
             "gemini_key": "AIza-geheim", "strikt_lokal": False, "kosten_limit": 0.0, "pc_an": True,
             "pc_nachfragen": True, "pc_programme": [{"name": "Rechner", "pfad": "calc.exe"}],
             "lokalki_programm": self.llama, "anbieter": "gemini", "anwesenheit_an": True,
-            "anwesenheit_ki_schalter": False, "anwesenheit_briefing": False})
+            "anwesenheit_ki_schalter": False, "anwesenheit_briefing": False,
+            "geminilive_selbst_denken": True})                  # these tests are about Gemini's own tools
         self.assertFalse(fehler)
         # nothing in these tests may touch real processes or the network
         for ziel, name, wert in ((self.mods["lokalki"], "prozesse", []), (self.mods["lokalki"], "gpu", None),

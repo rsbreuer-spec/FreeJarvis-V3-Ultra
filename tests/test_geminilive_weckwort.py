@@ -54,7 +54,7 @@ class Vendor(unittest.TestCase):
 
     def test_nichts_von_aussen(self):
         for name in ("weckwort.js", "weckwort-worker.js", "weckwort-pipeline.js", "weckwort-mikro.js", "auflegen.js",
-                     "weckwort-log.js"):
+                     "weckwort-log.js", "weckwort-verifier.js", "weckwort-lernen.js"):
             with open(os.path.join(VENDOR, "..", name), encoding="utf-8") as f:
                 js = f.read()
             for verboten in ("http://", "https://", "wss://", "WebSocket", "sendBeacon"):
@@ -128,9 +128,17 @@ class ImBrowser(unittest.TestCase):
                                env=dict(os.environ, JARVIS_WECKWORT_WAV=wav if gesprochen else ""))
         ausgabe = (r.stdout + r.stderr).decode("utf-8", "replace")
         self.assertEqual(r.returncode, 0, ausgabe)
-        self.assertEqual(ausgabe.count("ok: "), 11, ausgabe)
+        self.assertEqual(ausgabe.count("ok: "), 16, ausgabe)
         if gesprochen:
             self.assertIn("heard: Hey Jarvis", ausgabe)
+            self.assertIn("heard at once: ", ausgabe)
+
+    def test_weckruf_bis_auflegen(self):
+        """Tone, greeting, nothing lost while connecting, goodbye before hanging up (Google is never called)."""
+        r = subprocess.run([NODE, os.path.join(WURZEL, "tests", "weckruf.js")], capture_output=True, timeout=120)
+        ausgabe = (r.stdout + r.stderr).decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, ausgabe)
+        self.assertEqual(ausgabe.count("ok: "), 8, ausgabe)
 
 
 if __name__ == "__main__":

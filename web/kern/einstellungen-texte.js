@@ -27,8 +27,8 @@
     sehen: "Damit Jarvis Fotos von Kamera oder Bildschirm versteht („Was siehst du?“) und dich oder deine Hand erkennt. "
       + "Im Gespräch mit Gemini Live reicht der Kamera-Knopf: Dort sieht Gemini selbst.",
     anwesenheit: "Der Raumwächter merkt über die Webcam, ob jemand da ist, und begrüßt bekannte Gesichter.",
-    systemwaechter: "Der Wächter beobachtet den PC im Hintergrund und meldet sich im Fenster „Systemwächter“ auf der "
-      + "Startseite. Fremdes tut er nur nach deinem Klick auf „Ja, machen“.",
+    systemwaechter: "Der Wächter beobachtet den PC im Hintergrund und kreist auf der Startseite als Bot um die Mitte; "
+      + "ein Klick auf ihn öffnet sein Fenster. Fremdes tut er nur nach deinem Klick auf „Ja, machen“.",
     twitch: "Jarvis antwortet im Chat deines Twitch-Streams. Nur nötig, wenn du streamst.",
     kosten: "Wie viel die KI aus dem Internet im Monat kosten darf. Die lokale KI kostet nichts.",
     datenschutz: "Was deinen PC verlassen darf. Unten siehst du, wie es gerade ist.",
@@ -64,7 +64,8 @@
       + "bevor sie antwortet, gezählt in Wortstücken (Token). Mehr = gründlicher, aber langsamer. Gilt nicht für "
       + "Missionen. 0 = ohne Grenze." },
     sparmodus: { hilfe: "An: Jarvis schickt weniger vom bisherigen Gespräch und vom Gedächtnis mit. Das ist schneller und "
-      + "billiger, dafür weiß er in der Antwort weniger." },
+      + "billiger, dafür weiß er in der Antwort weniger. Ein lokaler llama.cpp-Server (z. B. Bonsai) bekommt das Gedächtnis "
+      + "trotzdem ganz." },
     prompt_cache: { titel: "Kosten sparen bei Claude", hilfe: "Feste Anweisungen werden bei Claude zwischengespeichert, so "
       + "kostet jede weitere Frage weniger." },
     persona: { hilfe: "Beschreibe in eigenen Worten, wie Jarvis sein soll, z. B. „locker, kurz, mit Humor“." },
@@ -151,7 +152,7 @@
     piper_pfad: (v) => !(v.stimme === "piper" && !v.piper_pfad),
     piper_stimme: (v) => !(v.stimme === "piper" && !v.piper_stimme),
     browser_stimme: immer, tonhoehe: immer, satzweise: immer, fuellsaetze: immer, stimme_cache: immer,
-    ersatz_testen: immer, ersatz_erkennung: immer, hoeren_programm: immer, hoeren_modell: immer, hoeren_ruhe: immer,
+    ersatz_stimme_lokal: immer, ersatz_testen: immer, ersatz_erkennung: immer, hoeren_programm: immer, hoeren_modell: immer, hoeren_ruhe: immer,
     suche_openrouter_modell: immer, suche_url: (v) => v.suche_dienst !== "searxng",
     netz_port: immer, netz_namen: immer,
     kosten_guthaben: immer, kosten_preise: immer, euro_kurs: immer,
@@ -170,6 +171,8 @@
     sehen: [{ schluessel: "sehen_cloud", nach: "sehen_anbieter" }],
     pc: [{ schluessel: "pc_cloud", nach: "pc_schreiben" }],
     mail: [{ schluessel: "mail_cloud", nach: "mail_passwort" }],
+    // a core option of the same section: only moved next to the wake word it belongs to
+    geminilive: [{ schluessel: "weckwort_nur_meine_stimme", nach: "geminilive_weckwort" }],
   };
 
   // Tables whose path column gets a "Durchsuchen…" button (kind of the Windows dialog)
@@ -199,6 +202,7 @@
     for (const n of NEBEN[gruppe] || []) {
       const o = schema.find((x) => x.schluessel === n.schluessel);
       if (!o) continue;
+      if (liste.includes(o)) liste.splice(liste.indexOf(o), 1);
       const i = liste.findIndex((x) => x.schluessel === n.nach);
       liste.splice(i < 0 ? liste.length : i + 1, 0, o);
     }

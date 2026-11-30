@@ -40,8 +40,9 @@ KAMERA_NEIN = ("KAMERA: Du kannst gerade nicht durch die Kamera sehen. Grund: %s
 
 
 def system(s, gedaechtnis_text=None, kontext=(), jetzt=None, team=(), delegieren=False, suche="", pc_text="",
-           kamera=""):
+           kamera="", passend=""):
     """gedaechtnis_text: None = Gedächtnis bleibt lokal (nicht senden), sonst der Text (auch leer).
+    passend: Notizen, die zu dieser Frage gesucht wurden (gehören zum wechselnden Teil).
     team: Bots, die Jarvis kennen soll. delegieren: Jarvis darf mit [bot: Name | Aufgabe] abgeben.
     suche: "" = kein Internet, "claude" = eingebaute Suche, "marke" = darf [suche: …] anfordern.
     pc_text: Anleitung der PC-Steuerung (leer = aus).
@@ -94,6 +95,8 @@ def system(s, gedaechtnis_text=None, kontext=(), jetzt=None, team=(), delegieren
     if pc_text:
         p.append(pc_text)
     v = ["Es ist jetzt %s Uhr." % jetzt.strftime("%H:%M")]
+    if passend and gedaechtnis_text is not None:
+        v.append("NOTIZEN AUS DEM GEDÄCHTNIS, PASSEND ZUR FRAGE:\n" + passend)
     if kontext:
         v.append("GERADE ERLEDIGT / ECHTE DATEN:\n" + "\n".join(kontext))
     if kamera:                  # changes with the round, so it belongs to the part that is not cached

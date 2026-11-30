@@ -1,5 +1,6 @@
 /* Gemini Live plugin: hangs up a Live call in the Zentrale by itself, after a goodbye phrase or after a while of
-   silence on both sides (settings "geminilive_stille_sekunden" and "geminilive_abschied").
+   silence on both sides (settings "geminilive_stille_sekunden" and "geminilive_abschied"). Before it hangs up for
+   silence Jarvis says so. After "Hey Jarvis" with no question at all, a short while is enough.
    Silence is measured on what Gemini understood (captions), what Jarvis says and running tools, not on the microphone
    level: music or noise in the room must not keep a call open. */
 "use strict";
@@ -8,6 +9,11 @@
   const NEUER_SATZ = 4000;              // ms without captions: the next words start a new sentence
   const NACH_ANTWORT = 1200;            // hang up this long after Jarvis answered the goodbye
   const OHNE_ANTWORT = 5000, SPAETESTENS = 15000;
+  const NACH_RUF = 10;                  // s of silence after a wake word call in which the user said nothing yet
+  const NACH_ANSAGE = 800;              // hang up this long after Jarvis finished the goodbye line
+  const OHNE_ANSAGE = 5000, ANSAGE_MAX = 12000;
+  const ANSAGE = "Es ist eine Weile still und du legst gleich auf. Sag jetzt wörtlich nur diesen Satz und sonst nichts: "
+    + "„Ich bin da, wenn du mich brauchst.“";
 
   // Compare spoken text: no case, no punctuation, "war's" = "wars" = "war es"
   function normal(text) {
@@ -28,17 +34,27 @@
     return false;
   }
 
-  /* State of one call; every method takes the time in ms. tick() returns "stille", "abschied" or "". */
+  /* State of one call; every method takes the time in ms. tick() returns "ansage" (once: say that you hang up now),
+     then "stille", or "abschied", or "". */
   function waechter(einstellungen) {
     let z;
     function start(jetzt) {
-      z = { zustand: "verbinden", letzte: jetzt, text: "", gehoert: 0, abschied: null, werkzeuge: new Set(), stumm: false };
+      z = { zustand: "verbinden", letzte: jetzt, text: "", gehoert: 0, abschied: null, werkzeuge: new Set(), stumm: false,
+        ruf: false, ansage: null };
     }
     start(0);
+    // seconds of silence that end the call right now, 0 = never
+    function frist() {
+      const grenze = Number(einstellungen().stille) || 0;
+      return z.ruf && grenze > 0 ? Math.min(grenze, NACH_RUF) : grenze;
+    }
     return {
-      start,
+      start, frist,
+      geweckt() { z.ruf = true; },
+      sagtAn: () => !!z.ansage,
       zustand(x, jetzt) { z.zustand = x; z.letzte = jetzt; },
       nutzer(teil, jetzt) {
+        z.ruf = false; z.ansage = null;                      // the user talks: stay
         if (jetzt - z.gehoert > NEUER_SATZ) z.text = "";
         z.gehoert = z.letzte = jetzt;
         z.text = (z.text + teil).slice(-200);
@@ -47,8 +63,8 @@
         else z.abschied = { seit: jetzt, antwort: 0 };
       },
       jarvis(jetzt) { z.letzte = jetzt; },
-      werkzeug(id, laeuft, jetzt) { if (laeuft) z.werkzeuge.add(id); else z.werkzeuge.delete(id); z.letzte = jetzt; },
-      stumm(an, jetzt) { z.stumm = !!an; z.letzte = jetzt; },
+      werkzeug(id, laeuft, jetzt) { if (laeuft) z.werkzeuge.add(id); else z.werkzeuge.delete(id); z.letzte = jetzt; z.ansage = null; },
+      stumm(an, jetzt) { z.stumm = !!an; z.letzte = jetzt; z.ansage = null; },
       tick(jetzt) {
         const a = z.abschied;
         if (a && z.zustand === "sprechen") a.antwort = jetzt;
@@ -57,10 +73,18 @@
           if (alter >= SPAETESTENS) return "abschied";
           if (z.zustand !== "sprechen" && (a.antwort ? jetzt - a.antwort >= NACH_ANTWORT : alter >= OHNE_ANTWORT)) return "abschied";
         }
+        const an = z.ansage;
+        if (an) {                                    // the goodbye line is on its way: hang up once it was said
+          if (z.zustand === "sprechen") an.sprach = jetzt;
+          const gesagt = an.sprach ? z.zustand !== "sprechen" && jetzt - an.sprach >= NACH_ANSAGE : jetzt - an.seit >= OHNE_ANSAGE;
+          return gesagt || jetzt - an.seit >= ANSAGE_MAX ? "stille" : "";
+        }
         // Jarvis talking, connecting, a tool or an approval card, or a deliberately muted microphone is not silence
         if (z.zustand === "sprechen" || z.zustand === "verbinden" || z.werkzeuge.size || z.stumm) z.letzte = jetzt;
-        const grenze = Number(einstellungen().stille) || 0;
-        return grenze > 0 && jetzt - z.letzte >= grenze * 1000 ? "stille" : "";
+        const grenze = frist();
+        if (!(grenze > 0 && jetzt - z.letzte >= grenze * 1000)) return "";
+        z.ansage = { seit: jetzt, sprach: 0 };
+        return "ansage";
       },
     };
   }
@@ -76,16 +100,30 @@
     const s = await window.Jarvis.api("/api/plugin/geminilive/status");
     if (s.ok && s.auflegen) werte = s.auflegen;
   }
+  const log = (e, d) => { if (window.JarvisWeckLog) window.JarvisWeckLog.log("stille." + e, d); };
   function pruefen() {
     const grund = w.tick(Date.now());
-    if (grund) L.stop(grund === "abschied" ? "Aufgelegt: verabschiedet." : "Aufgelegt: " + werte.stille + " Sekunden Stille.");
+    if (!grund) return;
+    if (grund === "ansage") {
+      const gesendet = L.sagen(ANSAGE);
+      log("frist-um", { frist_s: w.frist(), ansage_gesendet: gesendet });
+      if (gesendet) return;                                  // not connected: nothing to say, hang up now
+    }
+    if (grund === "abschied") return L.stop("Aufgelegt: verabschiedet.");
+    log("auflegen", { frist_s: w.frist() });
+    L.stop("Aufgelegt: " + w.frist() + " Sekunden Stille.");
   }
   L.on("zustand", (x) => {
     if (x === "aus") { clearInterval(takt); takt = null; return; }
     if (!takt) { w.start(Date.now()); takt = setInterval(pruefen, 250); lesen(); }
     w.zustand(x, Date.now());
   });
-  L.on("transkript", (t) => (t.wer === "nutzer" ? w.nutzer(t.teil, Date.now()) : w.jarvis(Date.now())));
+  L.on("weckruf", () => { w.geweckt(); log("kurze-frist", { frist_s: w.frist() }); });
+  L.on("transkript", (t) => {
+    if (t.wer !== "nutzer") return w.jarvis(Date.now());
+    if (w.sagtAn()) log("ansage-abgebrochen", { grund: "der Nutzer spricht" });
+    w.nutzer(t.teil, Date.now());
+  });
   L.on("werkzeug", (x) => w.werkzeug(x.id, true, Date.now()));
   L.on("werkzeug-ende", (x) => w.werkzeug(x.id, false, Date.now()));
   L.on("stumm", (an) => w.stumm(an, Date.now()));

@@ -150,7 +150,7 @@ def _system(ktx, a):
 
 def _gedaechtnis(ktx, a):
     g = ktx.app.dienste.get("gedaechtnis")
-    return "Gedächtnis:\n" + ((g.text(3000) if g else "") or "(leer)")
+    return "Gedächtnis:\n" + ((g.nachschlagen(ktx.s, a.get("suche", ""), cloud=ktx.cloud) if g else "") or "(leer)")
 
 
 # ------------------------------------------------------------------ nach außen
@@ -191,7 +191,7 @@ def _bot_fragen(ktx, a):
     if not ktx.cloud and team.ist_cloud(ktx.s, bot):
         raise WerkzeugFehler("%s arbeitet in der Cloud. Aus einer lokalen Mission gebe ich nichts dorthin ab." % bot["name"])
     text, _ = team.arbeiten(ktx.s, bot, a["aufgabe"], [{"role": "user", "content": a["aufgabe"]}], ktx.senden,
-                            strom=False, muss_lokal=ktx.privat, wie="mission")
+                            strom=False, muss_lokal=ktx.privat, wie="mission", bleibt_lokal=not ktx.cloud)
     if text is None:
         raise WerkzeugFehler("%s konnte die Aufgabe nicht erledigen." % bot["name"])
     if bot.get("art") == "suche":
@@ -232,8 +232,9 @@ registrieren(Werkzeug("wetter", "Wetter jetzt oder Vorhersage (bis 7 Tage) für 
                        "tag": "leer = jetzt; sonst morgen, übermorgen oder ein Wochentag"}, _wetter, "lesen",
                       verfuegbar=lambda k: "wetter" in k.app.dienste and not k.s.get("strikt_lokal")))
 registrieren(Werkzeug("systemwerte", "CPU, Arbeitsspeicher, Festplatte, Laufzeit dieses PCs.", {}, _system, "lesen"))
-registrieren(Werkzeug("gedaechtnis_lesen", "Was Jarvis sich über den Nutzer gemerkt hat.", {}, _gedaechtnis, "lesen",
-                      nur_lokal=True, verfuegbar=lambda k: "gedaechtnis" in k.app.dienste and
+registrieren(Werkzeug("gedaechtnis_lesen", "Was Jarvis sich über den Nutzer gemerkt hat.",
+                      {"suche": "Stichwörter, worum es geht, z. B. Verein oder Auto (leer = alles Neueste)"},
+                      _gedaechtnis, "lesen", nur_lokal=True, verfuegbar=lambda k: "gedaechtnis" in k.app.dienste and
                       (not k.cloud or k.s.get("gedaechtnis_cloud"))))
 registrieren(Werkzeug("websuche", "Sucht aktuell im Internet (Preise, Nachrichten, Öffnungszeiten, Fakten) und liefert "
                       "Treffer mit Quellen.", {"begriff": "wenige Suchbegriffe"}, _websuche, "aussen",

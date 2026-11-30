@@ -16,6 +16,7 @@
     projekte: ["Deine Projekte", "So kann Jarvis dir offene Aufgaben nennen und Claude Code zu deinen Projekten fragen."],
     stimme: ["Sprechen und Zuhören", "Du legst fest, wann Jarvis zuhört, und prüfst, ob du ihn hörst."],
     live: ["Live-Gespräch testen", "Ein kurzes Gespräch zeigt, ob Mikrofon, Schlüssel und Ton zusammenspielen."],
+    weckwort: ["Weckwort: nur deine Stimme", "Damit Videos und andere Leute Jarvis nicht aufwecken, lernt er, wie du „Hey Jarvis“ sagst."],
     kosten: ["Kostenlimit", "Ein Monatslimit schützt dich vor unerwarteten Ausgaben für Cloud-KI."],
     kamera: ["Kamera (optional)", "Mit Kamera begrüßt dich Jarvis, wenn du in den Raum kommst. Ohne Kamera: einfach überspringen."],
     handy: ["Handy (optional)", "So erreichst du Jarvis auch vom Sofa oder von unterwegs."],
@@ -730,6 +731,16 @@
         "Sag zum Beispiel: „Hallo Jarvis, was kannst du?“ Mit Kopfhörern klappt das Unterbrechen am besten.", "Auflegen und zurück in diesen Tab."]);
       link(zeile(z), "Zentrale öffnen", "/", "knopf");
       bestaetigen(z, "Hat Jarvis geantwortet?");
+    },
+
+    weckwort(z, d) {
+      if (!d.geladen) return brauchtPlugin(z, "Gemini Live");
+      const meine = seite;
+      window.JarvisStimmeLernen.bauen(z, d, {                 // app/einrichtung-stimme.js
+        p, h3, box, knopf, zeile, seite: meine,
+        schalter: () => { if (stand.darf_speichern) formular(z, ["weckwort_nur_meine_stimme"]); },
+        neu: async () => { await laden(); if (seite === meine) zeigen("weckwort"); },
+      });
     },
 
     kosten(z, d) {
