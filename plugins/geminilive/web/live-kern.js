@@ -14,7 +14,7 @@
      werkzeug    {id, name}                          a tool call starts
      ereignis    {id, ereignis}                      progress of a server tool, e.g. an approval request
      werkzeug-ende {id}                              answered or cancelled: open approval cards are obsolete
-     leinwand    {name, args}                        sent right before window.Leinwand draws
+     leinwand    {name, args}                        sent right before window.Leinwand shows or closes something
      pegel       {ein, aus}                          microphone and speaker level 0..1, once per frame
      hinweis     string
      kosten      string */
@@ -29,7 +29,15 @@
     bildStrom: null, bildTimer: null, bildArt: null, bildNr: 0, pegelEin: 0, bildRahmen: 0, zustand: "aus",
     sek: { ein: 0, aus: 0, bild: 0 }, usd: 0, kostenTimer: null, laufend: new Map(),
     offen: { nutzer: false, jarvis: false },
+    t0: 0, mess: {},                       // diagnostic log: start of the call and what happened already
   };
+
+  // Diagnostic log (weckwort-log.js, only in the Zentrale). Never audio, spoken words, the token or the socket address.
+  function log(e, d) {
+    if (window.JarvisWeckLog) window.JarvisWeckLog.log("live." + e, Object.assign({ nach_ms: Date.now() - z.t0 }, d));
+  }
+  // only the first time per call (the sound marks: per connection)
+  function einmal(e, d) { if (!z.mess[e]) { z.mess[e] = true; log(e, d); } }
 
   // ------------------------------------------------------------------ events
   const hoerer = {};
@@ -43,7 +51,7 @@
     return btoa(s);
   }
   function ausB64(t) { const s = atob(t), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u.buffer; }
-  function zustand(x) { z.zustand = x; melden("zustand", x); }
+  function zustand(x) { if (x !== z.zustand) log("zustand", { zustand: x }); z.zustand = x; melden("zustand", x); }
   function senden(obj) { if (z.ws && z.ws.readyState === 1) z.ws.send(JSON.stringify(obj)); }
 
   // ------------------------------------------------------------------ playback
@@ -87,10 +95,16 @@
 
   // ------------------------------------------------------------------ microphone
   async function mikroAn(nr) {
+    const frage = Date.now();
+    log("mikro.anfragen");
     const strom = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     if (nr !== z.anruf) { strom.getTracks().forEach((t) => t.stop()); return; }     // hung up while the browser asked
+    const spur = strom.getTracks()[0] || {};
+    log("mikro.offen", { ms: Date.now() - frage, geraet: spur.label, stumm: spur.muted });
     const ctx = new AudioContext();
     z.mikroStrom = strom; z.mikroCtx = ctx;
+    log("audio.kontext", { wer: "mikro", zustand: ctx.state, rate: ctx.sampleRate });
+    ctx.onstatechange = () => log("audio.zustand", { wer: "mikro", zustand: ctx.state });
     await ctx.audioWorklet.addModule("/plugins/geminilive/web/mikro.js");
     if (nr !== z.anruf) return;
     const node = new AudioWorkletNode(ctx, "mikro");
@@ -98,8 +112,16 @@
     node.port.onmessage = (e) => {
       if (nr !== z.anruf) return;
       z.pegelEin = Math.max(z.pegelEin, e.data.pegel);
-      if (z.stumm || !z.ws || z.ws.readyState !== 1 || !z.bereit) return;
+      einmal("mikro.erstes-paket");
+      if (z.stumm || !z.ws || z.ws.readyState !== 1 || !z.bereit) {
+        if (!z.stumm) {                    // Gemini is not listening yet: this piece (40 ms) is lost
+          z.mess.weg = (z.mess.weg || 0) + 1;
+          if (e.data.pegel >= 0.05) z.mess.laut = (z.mess.laut || 0) + 1;
+        }
+        return;
+      }
       senden({ realtimeInput: { audio: { data: b64(e.data.pcm), mimeType: "audio/pcm;rate=16000" } } });
+      einmal("audio.erstes-gesendet");
       z.sek.ein += 0.04;
     };
   }
@@ -194,9 +216,10 @@
     return ergebnis;
   }
 
+  const LEINWAND = { leinwand_zeigen: "zeigen", leinwand_schliessen: "schliessen" };    // drawn here, not by the server
   function leinwand(call) {
     melden("leinwand", { name: call.name, args: call.args || {} });
-    return call.name === "leinwand_zeigen" ? window.Leinwand.zeigen(call.args || {}) : window.Leinwand.leeren();
+    return window.Leinwand[LEINWAND[call.name]](call.args || {});
   }
 
   async function werkzeuge(calls) {
@@ -207,7 +230,7 @@
       melden("werkzeug", { id: call.id, name: call.name });
       let ergebnis;
       try {
-        if (call.name === "leinwand_zeigen" || call.name === "leinwand_leeren") ergebnis = leinwand(call);
+        if (Object.prototype.hasOwnProperty.call(LEINWAND, call.name)) ergebnis = leinwand(call);
         else ergebnis = await serverWerkzeug(call, abbruch);
       } catch (e) {
         if (abbruch.signal.aborted) continue;
@@ -224,19 +247,28 @@
     z.offen[wer] = true;
   }
   function nachricht(m) {
-    if (m.setupComplete) { z.bereit = true; z.versuche = 0; zustand("hoeren"); return; }
+    if (m.setupComplete) {
+      // verloren_ms: microphone sound that came before Gemini was listening, davon_laut_ms: the part that was not quiet
+      log("ws.setup-complete", { verloren_ms: (z.mess.weg || 0) * 40, davon_laut_ms: (z.mess.laut || 0) * 40 });
+      z.mess.weg = z.mess.laut = 0;
+      z.bereit = true; z.versuche = 0; zustand("hoeren"); return;
+    }
     if (m.sessionResumptionUpdate && m.sessionResumptionUpdate.resumable && m.sessionResumptionUpdate.newHandle) z.handle = m.sessionResumptionUpdate.newHandle;
-    if (m.goAway) { neuVerbinden(); return; }
+    if (m.goAway) { log("ws.goaway"); neuVerbinden(); return; }
     if (m.toolCall) werkzeuge(m.toolCall.functionCalls || []);
     if (m.toolCallCancellation) for (const id of m.toolCallCancellation.ids || []) { const a = z.laufend.get(id); if (a) a.abort(); }
     const c = m.serverContent;
     if (!c) return;
     if (c.interrupted) { stille(); z.offen.jarvis = false; zustand("hoeren"); }
-    if (c.inputTranscription && c.inputTranscription.text) transkript("nutzer", c.inputTranscription.text);
+    if (c.inputTranscription && c.inputTranscription.text) {
+      einmal("transkript.erstes-gehoert");                     // only that it happened, never the words
+      transkript("nutzer", c.inputTranscription.text);
+    }
     for (const p of (c.modelTurn && c.modelTurn.parts) || []) {
       const d = p.inlineData;
       if (d && d.data && /^audio\//.test(d.mimeType || "")) {
         const rate = Number(((d.mimeType || "").match(/rate=(\d+)/) || [])[1]) || 24000;
+        einmal("audio.erstes-empfangen", { wiedergabe: z.ausCtx ? z.ausCtx.state : "neu" });
         abspielen(d.data, rate); zustand("sprechen");
       }
     }
@@ -258,13 +290,21 @@
   async function verbinden() {
     const nr = z.anruf;
     zustand("verbinden");
+    const frage = Date.now();
+    log("token.start", { versuch: z.versuche });
     const r = await window.Jarvis.api("/api/plugin/geminilive/start", { sitzung: z.sitzung });
+    log("token.antwort", { ms: Date.now() - frage, ok: !!r.ok, status: r._status, fehler: r.ok ? undefined : r.fehler,
+      art: r.art, schon_aufgelegt: nr !== z.anruf || undefined });
     if (nr !== z.anruf) return;
     if (!r.ok) throw Object.assign(new Error(r.fehler || "Start fehlgeschlagen"), { grund: r.art || "" });
     z.sitzung = r.sitzung; z.bereit = false;
+    z.mess["audio.erstes-gesendet"] = z.mess["audio.erstes-empfangen"] = false;
+    const aufbau = Date.now();
+    log("ws.aufbau");
     const ws = new WebSocket(WS + "?access_token=" + encodeURIComponent(r.token));
     z.ws = ws;
     ws.onopen = () => {
+      log("ws.offen", { ms: Date.now() - aufbau });
       const setup = {
         model: "models/" + r.modell,
         generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: r.stimme } } } },
@@ -276,7 +316,9 @@
         sessionResumption: z.handle ? { handle: z.handle } : {},
       };
       ws.send(JSON.stringify({ setup }));
+      log("ws.setup-gesendet");
     };
+    ws.onerror = () => { if (z.ws === ws) log("ws.fehler", { ms: Date.now() - aufbau }); };
     ws.onmessage = async (e) => {
       let t = e.data;
       if (t instanceof Blob) t = await t.text();
@@ -286,6 +328,7 @@
     };
     ws.onclose = (e) => {
       if (z.ws !== ws) return;
+      log("ws.zu", { code: e.code, grund: e.reason, ms: Date.now() - aufbau, war_bereit: z.bereit });
       z.bereit = false;
       if (!z.an) return;
       const grund = grundVon(e.reason || "");
@@ -296,6 +339,7 @@
 
   async function neuVerbinden(grund) {
     if (!z.an) return;
+    log("neuverbinden", { versuch: z.versuche + 1, grund });
     if (++z.versuche > 3) return ende("Verbindung verloren" + (grund ? ": " + grund : ""), true);
     const alt = z.ws; z.ws = null;
     try { if (alt) alt.close(); } catch (e) {}
@@ -311,14 +355,19 @@
   }
 
   async function start() {
-    if (z.an) return;
+    if (z.an) return log("start-ignoriert", { grund: "läuft schon", zustand: z.zustand });
+    z.t0 = Date.now(); z.mess = {};
+    log("start");
     const nr = ++z.anruf;
     z.an = true; z.versuche = 0; z.handle = null; z.usd = 0; z.offen.nutzer = z.offen.jarvis = false;
     zustand("verbinden");
     try {
       await mikroAn(nr);
       if (nr !== z.anruf) return;
-      await ausgabe().resume();
+      const wieder = ausgabe();
+      log("wiedergabe.warten", { zustand: wieder.state });    // no "bereit" after this: the browser still blocks sound
+      await wieder.resume();
+      log("wiedergabe.bereit", { zustand: wieder.state });
       if (nr !== z.anruf) return;
       pegelRunde();
       await verbinden();
@@ -329,6 +378,7 @@
 
   function ende(text, fehler, grund) {
     if (!z.an) return;
+    log("ende", { text, fehler: !!fehler, grund, war_bereit: z.bereit, verloren_ms: (z.mess.weg || 0) * 40 });
     z.an = false; z.bereit = false; z.anruf++;
     const ws = z.ws; z.ws = null;
     try { if (ws) ws.close(); } catch (e) {}

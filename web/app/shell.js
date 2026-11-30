@@ -44,8 +44,13 @@
     const favoriten = r.favoriten || [], aktuell = r.anbieter + "|" + (r.modell || "");
     let gruppen;
     if (favoriten.length && !alle) {
-      gruppen = [{ titel: "Favoriten", eintraege: favoriten.map((f) => ({ wert: f.anbieter + "|" + f.modell,
-        text: f.name + (f.verfuegbar ? "" : " – " + f.grund), tipp: f.modell, gesperrt: !f.verfuegbar })) }];
+      // "orte" judges a provider by the current settings. A favourite that brings its own local server address (the
+      // model of the KI-Schalter) is local whatever that address is right now.
+      const lokal = (f) => /^http:\/\/127\.0\.0\.1[:/]/.test((f.werte || {}).openai_url || "") || r.orte[f.anbieter] !== "cloud";
+      gruppen = [["Lokal", favoriten.filter(lokal)], ["Cloud", favoriten.filter((f) => !lokal(f))]]
+        .filter(([, liste]) => liste.length)
+        .map(([titel, liste]) => ({ titel, eintraege: liste.map((f) => ({ wert: f.anbieter + "|" + f.modell,
+          text: f.name + (f.verfuegbar ? "" : " – " + f.grund), tipp: f.modell, gesperrt: !f.verfuegbar })) }));
     } else {
       gruppen = Object.keys(ANBIETER).filter((a) => r.liste[a]).map((a) => {
         const info = r.liste[a];
@@ -85,8 +90,8 @@
     zeichnen();
   }
 
-  // Jarvis switched the model itself (voice command or tool): update the list and the LOKAL/CLOUD badge without a
-  // reload. During a Live call the badge belongs to the call and is set when it ends.
+  // Jarvis switched the model itself (voice command or tool): update the list and the LOKAL/CLOUD mark without a
+  // reload. During a Live call the mark belongs to the call and is set when it ends.
   let ortOffen = false;
   async function nachWechsel() {
     ortOffen = true;
@@ -108,14 +113,27 @@
   });
   window.addEventListener("jarvis-mikro", ortZeigen);
 
+  // The dock at the bottom opens and closes the conversations and the chat. The dot under an entry follows the window
+  // itself, whoever opened or closed it (its close button, an approval card, plugins).
   function navigation() {
     if (!$("liste") || !$("schublade")) return;          // nur in der Zentrale
-    document.querySelectorAll(".schiene button[data-ziel]").forEach((b) => b.addEventListener("click", () => {
-      const ziel = b.dataset.ziel;
-      if (ziel === "gespraeche") { $("schublade").hidden = !$("schublade").hidden; b.classList.toggle("aktiv", !$("schublade").hidden); return; }
-      if (ziel === "chat") { $("chat-panel").classList.toggle("zu"); b.classList.toggle("aktiv", !$("chat-panel").classList.contains("zu")); }
+    const knoepfe = document.querySelectorAll(".dock button[data-ziel]");
+    const offen = { gespraeche: () => !$("schublade").hidden, chat: () => !$("chat-panel").classList.contains("zu") };
+    const punkte = () => knoepfe.forEach((b) => {
+      const an = offen[b.dataset.ziel]();
+      b.classList.toggle("offen", an);
+      b.setAttribute("aria-pressed", String(an));
+    });
+    knoepfe.forEach((b) => b.addEventListener("click", () => {
+      if (b.dataset.ziel === "gespraeche") $("schublade").hidden = !$("schublade").hidden;
+      else $("chat-panel").classList.toggle("zu");
+      punkte();
     }));
-    $("liste").addEventListener("click", (e) => { if (e.target.closest("button")) { $("schublade").hidden = true; document.querySelector('[data-ziel="gespraeche"]').classList.remove("aktiv"); } });
+    $("liste").addEventListener("click", (e) => { if (e.target.closest("button")) $("schublade").hidden = true; });
+    const waechter = new MutationObserver(punkte);
+    waechter.observe($("schublade"), { attributes: true, attributeFilter: ["hidden"] });
+    waechter.observe($("chat-panel"), { attributes: true, attributeFilter: ["class"] });
+    punkte();
   }
 
   // Plugins mit „zentrale“ in plugin.json (z. B. Gemini Live) ergänzen die Zentrale mit eigenen Skripten. Der Server
@@ -130,26 +148,12 @@
     }
   }
 
-  // The header stays one tidy row: when it overflows (plugins add buttons to it), it gives up labels first, then
-  // details, and only at the very end it wraps. The page below starts under its real height.
+  // The page below the header starts under its real height.
   function kopfzeile() {
     const kopf = document.querySelector("body.zentrale > .oben");
     if (!kopf) return;
-    const STUFEN = ["kompakt", "enger", "umbruch"];
-    let geplant = false;
-    const anpassen = () => {
-      geplant = false;
-      kopf.classList.remove(...STUFEN);
-      for (const stufe of STUFEN) {
-        if (kopf.scrollWidth <= kopf.clientWidth + 1) break;
-        kopf.classList.add(stufe);
-      }
-      document.body.style.setProperty("--kopf", kopf.offsetHeight + "px");
-    };
-    const planen = () => { if (!geplant) { geplant = true; requestAnimationFrame(anpassen); } };
-    new MutationObserver(planen).observe(kopf, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
-    new ResizeObserver(planen).observe(kopf);
-    addEventListener("resize", planen);
+    const anpassen = () => document.body.style.setProperty("--kopf", kopf.offsetHeight + "px");
+    new ResizeObserver(anpassen).observe(kopf);
     anpassen();
   }
 

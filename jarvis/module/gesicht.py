@@ -8,7 +8,8 @@ Gesicht als Teil der Erschaffer-Prüfung benutzt; das wird bewusst nicht überno
 Datenschutz (Gesichtsdaten sind biometrische Daten):
 - Die Erkennung läuft im Browser (face-api.js, MIT-Lizenz, liegt in web/vendor/faceapi). Kein Foto verlässt den PC
   und kein Foto wird gespeichert.
-- Gespeichert werden nur Merkmalswerte (128 Zahlen je Aufnahme) in daten/gesichter.json, nur auf diesem PC.
+- Gespeichert werden nur Merkmalswerte (128 Zahlen je Aufnahme) in daten/gesichter.json, nur auf diesem PC. Zu jeder
+  Aufnahme kann der Winkel stehen (frontal, links, rechts), damit auch ein seitlich gesehenes Gesicht erkannt wird.
 - Anlernen nur mit Name und ausdrücklich per Knopf. Löschen jederzeit (einzeln oder alles).
 - Nie an eine KI, nie ins Internet.
 """
@@ -31,8 +32,11 @@ OPTIONEN = [
 ]
 LAENGE = 128
 MAX_PERSONEN = 10
-MAX_AUFNAHMEN = 10
+MAX_AUFNAHMEN = 10        # captures without an angle (chat page, data from before the angles)
+WINKEL = ("frontal", "links", "rechts")       # "links"/"rechts": head turned half to the person's own left/right
+MAX_JE_WINKEL = 6
 SCHWELLE = 0.5            # strenger als der übliche Wert 0.6: lieber „unbekannt“ als falsch erkannt
+FREMD = 0.6               # only beyond this distance a face is clearly nobody known; in between it is "not sure"
 NAME_RE = re.compile(r"^[\wäöüÄÖÜß .\-]{1,40}$")
 
 
@@ -49,6 +53,13 @@ def deskriptor_pruefen(d):
 
 def abstand(a, b):
     return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)))
+
+
+def winkel_liste(p):
+    """One angle ("" = unknown) per capture of a person. Older data has no "winkel" entry at all."""
+    w = p.get("winkel")
+    w = w if isinstance(w, list) else []
+    return [w[i] if i < len(w) and w[i] in WINKEL else "" for i in range(len(p["aufnahmen"]))]
 
 
 class Gesicht(object):
@@ -68,14 +79,18 @@ class Gesicht(object):
             raise JarvisFehler(409, "Gesichtserkennung ist ausgeschaltet.")
 
     def liste(self):
-        return [{"name": p["name"], "aufnahmen": len(p["aufnahmen"]), "erstellt": p.get("erstellt", "")} for p in self._laden()]
+        return [{"name": p["name"], "aufnahmen": len(p["aufnahmen"]), "erstellt": p.get("erstellt", ""),
+                 "winkel": {w: winkel_liste(p).count(w) for w in WINKEL}} for p in self._laden()]
 
-    def anlernen(self, name, d):
+    def anlernen(self, name, d, winkel=""):
         self._an()
         name = re.sub(r"\s+", " ", str(name or "")).strip()
         if not NAME_RE.match(name):
             raise JarvisFehler(400, "Bitte einen Namen (Buchstaben, Ziffern, Leerzeichen).")
         d = deskriptor_pruefen(d)
+        winkel = winkel or ""
+        if winkel and winkel not in WINKEL:
+            raise JarvisFehler(400, "Unbekannter Winkel (frontal, links oder rechts).")
         with self.sperre:
             personen = self._laden()
             p = next((x for x in personen if x["name"].lower() == name.lower()), None)
@@ -84,23 +99,30 @@ class Gesicht(object):
                     raise JarvisFehler(400, "Höchstens %d Personen." % MAX_PERSONEN)
                 p = {"name": name, "aufnahmen": [], "erstellt": datetime.date.today().isoformat()}
                 personen.append(p)
-            p["aufnahmen"] = (p["aufnahmen"] + [d])[-MAX_AUFNAHMEN:]
+            paare = list(zip(p["aufnahmen"], winkel_liste(p))) + [(d, winkel)]
+            # full: only the oldest capture of the same angle goes, so a new angle never pushes out another one
+            gleiche = [i for i, (_, w) in enumerate(paare) if w == winkel]
+            weg = set(gleiche[:-(MAX_JE_WINKEL if winkel else MAX_AUFNAHMEN)])
+            paare = [x for i, x in enumerate(paare) if i not in weg]
+            p["aufnahmen"], p["winkel"] = [a for a, _ in paare], [w for _, w in paare]
             dateien.json_schreiben(self.pfad, {"personen": personen})
-            return {"name": p["name"], "aufnahmen": len(p["aufnahmen"])}
+            return {"name": p["name"], "aufnahmen": len(paare), "winkel": winkel,
+                    "im_winkel": p["winkel"].count(winkel)}
 
     def erkennen(self, d):
         self._an()
         d = deskriptor_pruefen(d)
-        bester, wert = None, None
+        bester, wert, winkel = None, None, ""
         for p in self._laden():
-            for a in p["aufnahmen"]:
+            for a, w in zip(p["aufnahmen"], winkel_liste(p)):
                 if isinstance(a, list) and len(a) == LAENGE:
                     x = abstand(d, a)
                     if wert is None or x < wert:
-                        bester, wert = p["name"], x
-        if wert is None or wert > SCHWELLE:
-            return {"name": None, "abstand": round(wert, 3) if wert is not None else None}
-        return {"name": bester, "abstand": round(wert, 3)}
+                        bester, wert, winkel = p["name"], x, w
+        name = bester if wert is not None and wert <= SCHWELLE else None
+        # "winkel": angle of the closest capture, also without a match (diagnostic log of the room watcher)
+        return {"name": name, "abstand": round(wert, 3) if wert is not None else None, "winkel": winkel,
+                "fremd": wert is None or wert > FREMD}
 
     def loeschen(self, name=None):
         with self.sperre:
@@ -122,7 +144,9 @@ def einrichten(app):
             raise JarvisFehler(400, "Name fehlt.")
         return {"ok": True, "geloescht": ge.loeschen(name)}
 
-    app.route("GET", "/api/gesicht", lambda a: {"ok": True, "an": app.einstellungen.wert("gesicht_an"), "personen": ge.liste()})
-    app.route("POST", "/api/gesicht/anlernen", lambda a: dict(ge.anlernen(a.daten.get("name"), a.daten.get("deskriptor")), ok=True))
+    app.route("GET", "/api/gesicht", lambda a: {"ok": True, "an": app.einstellungen.wert("gesicht_an"),
+                                                "winkel_moeglich": list(WINKEL), "personen": ge.liste()})
+    app.route("POST", "/api/gesicht/anlernen", lambda a: dict(
+        ge.anlernen(a.daten.get("name"), a.daten.get("deskriptor"), a.daten.get("winkel")), ok=True))
     app.route("POST", "/api/gesicht/erkennen", lambda a: dict(ge.erkennen(a.daten.get("deskriptor")), ok=True))
     app.route("POST", "/api/gesicht/loeschen", loeschen)

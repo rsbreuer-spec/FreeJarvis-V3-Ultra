@@ -62,7 +62,7 @@ async function browser(opt = {}) {
     start: () => { t.start++; aktiv = true; melden("zustand", "verbinden"); }, stop: () => {},
   };
   w.Jarvis = {
-    el: element, mikroErsatz: { an: () => t.live },
+    el: element, mikroErsatz: { an: () => t.live }, liveWeckwort: (an) => { t.imTooltip = an; },
     api: async (pfad) => {
       t.anfragen.push(pfad);
       if (pfad === "/api/status") return { ok: true, geraet: opt.geraet || null };
@@ -168,6 +168,7 @@ const FAELLE = {
     assert.deepStrictEqual(t.worker[0].post.map((m) => m.typ), ["laden", "ton"]);
     assert.strictEqual(t.hoert(), true);
     assert.strictEqual(t.chip().textContent, "Hey Jarvis");
+    assert.strictEqual(t.imTooltip, true, "the orb mentions it");
     await t.treffer();
     assert.strictEqual(t.start, 1);
     assert.strictEqual(t.hoert(), false, "paused during the call");
@@ -222,6 +223,7 @@ const FAELLE = {
     assert.strictEqual(t.hoert(), false);
     assert.strictEqual(t.worker[0].tot, true);
     assert.strictEqual(t.chip().hidden, true);
+    assert.strictEqual(t.imTooltip, false);
   },
   async "never on a paired phone"() {
     const t = await browser({ geraet: { name: "Handy" } });

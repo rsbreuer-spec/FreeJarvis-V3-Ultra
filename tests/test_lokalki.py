@@ -143,6 +143,33 @@ class LokalKiTest(ServerTest):
         self.assertEqual(self.app.einstellungen.wert("anbieter"), "openai")
         self.assertEqual(self.app.einstellungen.wert("openai_url"), "http://127.0.0.1:8099/v1")
 
+    def test_bild_modul_wird_angehaengt(self):
+        mmproj = os.path.join(self.ordner, "modell-mmproj.gguf")
+        open(mmproj, "w").close()
+        self.addCleanup(self.app.einstellungen.aendern, {"lokalki_bildmodul": "", "lokalki_argumente": self.m.STANDARD_ARGS})
+        for pfad, eigene in (("", self.m.STANDARD_ARGS), ('"%s"' % mmproj, "--mmproj-offload")):
+            self.app.einstellungen.aendern({"lokalki_bildmodul": pfad, "lokalki_argumente": eigene})
+            with mock.patch.object(self.m, "prozesse", return_value=[]), \
+                    mock.patch.object(self.m.subprocess, "Popen") as popen, mock.patch.object(self.m, "gpu", return_value=None):
+                s, _, j = self.post("/api/plugin/lokalki/laden", {})
+            self.assertEqual(s, 200, j)
+            befehl = popen.call_args[0][0]
+            if not pfad:
+                self.assertNotIn("--mmproj", befehl)
+                self.assertNotIn("--no-mmproj-offload", befehl)
+        ab = befehl.index("--mmproj")
+        self.assertEqual(befehl[ab:], ["--mmproj", mmproj, "--no-mmproj-offload", "--image-max-tokens", "1024",
+                                       "--mmproj-offload"], "own options come last and win")
+
+    def test_fehlendes_bild_modul_wird_gemeldet(self):
+        self.addCleanup(self.app.einstellungen.aendern, {"lokalki_bildmodul": ""})
+        self.app.einstellungen.aendern({"lokalki_bildmodul": os.path.join(self.ordner, "gibtsnicht.gguf")})
+        with mock.patch.object(self.m.subprocess, "Popen") as popen:
+            s, _, j = self.post("/api/plugin/lokalki/laden", {})
+        self.assertEqual(s, 409)
+        self.assertIn("Bild-Modul", j["fehler"])
+        popen.assert_not_called()
+
     def test_status_zeigt_kontext(self):
         with mock.patch.object(self.m, "prozesse", return_value=[{"pid": 42, "ram_mb": 700}]), \
                 mock.patch.object(self.m, "bereit", return_value=True), mock.patch.object(self.m, "gpu", return_value=None), \

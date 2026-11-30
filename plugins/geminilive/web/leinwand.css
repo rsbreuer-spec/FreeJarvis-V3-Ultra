@@ -1,4 +1,4 @@
-/* Gemini Live plugin: the canvas panel (Live page and Zentrale) */
+/* Gemini Live plugin: what Jarvis shows (canvas panel of the Live page, windows of the Zentrale) */
 .leinwand { background: var(--flaeche); border: 1px solid var(--rand); border-radius: var(--radius); padding: 22px;
   overflow: auto; min-height: 0; }
 .leinwand .leer { margin-top: 30%; text-align: center; }
@@ -12,4 +12,4 @@
   background: var(--flaeche-2); border-radius: 10px; }
 .leinwand ol.plan li::before { content: counter(s); position: absolute; left: 12px; top: 8px; width: 26px; height: 26px;
   border-radius: 50%; background: var(--akzent-mittel); text-align: center; line-height: 26px; font-weight: 600; }
-.leinwand canvas { width: 100%; height: 340px; }
+.leinwand canvas { display: block; width: 100%; height: 340px; }

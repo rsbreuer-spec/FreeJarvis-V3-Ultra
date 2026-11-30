@@ -1,9 +1,10 @@
 # Project FreeJarvis · © Max Kröner · Lizenz: PolyForm Noncommercial 1.0.0 (siehe LICENSE)
 """Modul hoeren: the offline fallback voice ("Ersatz-Stimme"), speech recognition with Whisper on this PC.
+Reading out is the local voice of module stimme (Phonon, else Piper).
 
 Gemini Live (plugin geminilive) stays the primary voice. When it is not available, the classic voice path of the browser
 records one utterance at a time and sends it here; whisper-server (whisper.cpp, CPU only - the graphics card belongs to
-the local language model) turns it into text. Reading out is Piper (module stimme).
+the local language model) turns it into text.
 
 whisper-server is started only when it is needed and ended after some idle minutes, so it costs no memory while Live
 works. On Windows it is tied to the Jarvis process and ends with it, however Jarvis is stopped. Audio never leaves the
@@ -37,8 +38,9 @@ TITEL = "Ersatz-Stimme"
 G = "stimme"
 OPTIONEN = [
     Option("ersatz_an", "bool", True, G, "Ersatz-Stimme (offline)",
-           "Wenn Gemini Live nicht läuft: Jarvis erkennt deine Sprache mit Whisper und spricht mit Piper, beides auf dem "
-           "Prozessor dieses PCs. Aus: Spracherkennung und Stimme des Browsers. Wirkt nach dem Neuladen der Seite."),
+           "Wenn Gemini Live nicht läuft: Jarvis erkennt deine Sprache mit Whisper und spricht mit Phonon (ersatzweise "
+           "Piper), beides auf dem Prozessor dieses PCs. Aus: Spracherkennung und Stimme des Browsers. Wirkt nach dem "
+           "Neuladen der Seite."),
     Option("ersatz_testen", "bool", False, G, "Ersatz-Stimme jetzt testen",
            "Der Mikrofon-Knopf nimmt den lokalen Weg, auch wenn Gemini Live gehen würde. Nach dem Test wieder "
            "ausschalten. Wirkt nach dem Neuladen der Seite."),
@@ -289,7 +291,7 @@ def einrichten(app):
         an = bool(s.get("ersatz_an"))
         stimme = app.dienste.get("stimme")
         grund_h = h.grund(s)
-        grund_s = stimme.piper_grund(s) if stimme else "Modul stimme fehlt."
+        grund_s = stimme.lokal_grund(s) if stimme else "Modul stimme fehlt."
         return {"ok": True, "an": an, "testen": an and bool(s.get("ersatz_testen")),
                 "erkennung": an and s.get("ersatz_erkennung") == "whisper" and not grund_h,
                 "stimme": an and s.get("stimme") != "aus" and not grund_s,
@@ -303,6 +305,11 @@ def einrichten(app):
         s = app.einstellungen.alle()
         an_sein(s)
         h.starten(s)
+        stimme = app.dienste.get("stimme")
+        if stimme and s.get("stimme") not in ("aus", "elevenlabs") and stimme.lokal_name(s) == "phonon" \
+                and not stimme.phonon.laeuft():
+            # Phonon loads while you are still speaking
+            threading.Thread(target=stimme.phonon.vorwaermen, args=(s,), daemon=True).start()
         return {"ok": True}
 
     def erkennen(a):
@@ -320,15 +327,24 @@ def einrichten(app):
         return {"ok": True, "text": text, "sekunden": round(time.monotonic() - t, 2)}
 
     def testen(a):
-        """Self test without a microphone: Piper speaks a sentence, Whisper writes it down again."""
+        """Self test without a microphone: the local voice speaks a sentence, Whisper writes it down again."""
         s = app.einstellungen.alle()
+        stimme = app.dienste["stimme"]
+        art = stimme.lokal_name(s)
         t0 = time.monotonic()
-        wav = app.dienste["stimme"].piper(s, TESTSATZ)
+        wav = stimme.lokal(s, TESTSATZ, art)
         t1 = time.monotonic()
         text = h.erkennen(s, wav)
         t2 = time.monotonic()
+        name = "Phonon" if art == "phonon" else "Piper"
+        if art == "phonon" and not stimme.phonon.laeuft():
+            name = "Piper (Phonon ist ausgefallen, siehe Protokoll)"
+        hinweis = ""
+        if art == "piper" and s.get("stimme") != "piper":
+            hinweis = " " + stimme.phonon.grund(s)
         return {"ok": True, "gehoert": text,
-                "text": "Ersatz-Stimme bereit. Piper %.1f s, Whisper %.1f s, verstanden: „%s“" % (t1 - t0, t2 - t1, text)}
+                "text": "Ersatz-Stimme bereit. %s %.1f s, Whisper %.1f s, verstanden: „%s“%s"
+                        % (name, t1 - t0, t2 - t1, text, hinweis)}
 
     app.route("GET", "/api/hoeren", stand)
     app.route("POST", "/api/hoeren", erkennen, max_koerper=MAX_AUDIO * 4 // 3 + 1000)

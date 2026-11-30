@@ -35,6 +35,9 @@
     if (!M.lokal && (!SR || M.werte.strikt_lokal)) return false;
     if (M.zustand === "denken" || M.zustand === "sprechen") return false;
     if (M.einmal) return true;
+    // Live mode, but the plugin has not taken the button over yet (its scripts load after this one): never start
+    // listening on our own in that gap. Afterwards ersatz() decides: the classic path runs only as the fallback.
+    if (M.werte.sprachmodus === "gemini_live" && !J.mikroErsatz) return false;
     if (M.pause || M.werte.mikro === "aus") return false;
     return M.werte.mikro === "immer" || (M.werte.mikro === "nach_antwort" && M.nachAntwort);
   }
@@ -191,7 +194,7 @@
       M.liveWegBis = Date.now() + LIVE_PAUSE;
       M.pause = false;
       setTimeout(() => window.dispatchEvent(new CustomEvent("jarvis-mikro")), LIVE_PAUSE + 500);    // back to Live
-      window.JarvisChat.hinweis("Gemini Live ist nicht erreichbar, ich höre jetzt auf diesem PC zu. „Live starten“ oben versucht es erneut.", true);
+      window.JarvisChat.hinweis("Gemini Live ist nicht erreichbar, ich höre jetzt auf diesem PC zu. Ein Klick auf den Orb versucht es erneut.", true);
       M.danachZuhoeren = true;
       if (M.werte.stimme === "aus") nachAnsage();
       else J.klassisch.sprechen("Live ist nicht erreichbar, ich mache lokal weiter.");

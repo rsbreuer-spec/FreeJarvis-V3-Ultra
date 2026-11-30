@@ -9,7 +9,7 @@ lokalen Sprachmodell.
 | Fall | Was passiert |
 |---|---|
 | Gemini-Kontingent erschöpft oder Schlüssel ungültig | Das Plugin `geminilive` schaltet für die Browser-Sitzung um ("Live erneut versuchen"). |
-| Kein Internet, Fehler bei Google, Verbindung weg | Der Mikrofon-Knopf bleibt 5 Minuten lokal, Jarvis sagt es und hört zu. "Live starten" oben versucht es sofort wieder. |
+| Kein Internet, Fehler bei Google, Verbindung weg | Der Mikrofon-Knopf bleibt 5 Minuten lokal, Jarvis sagt es und hört zu. Ein Klick auf den Orb versucht es sofort wieder. |
 | Einstellung "Sprachmodus: Klassisch" oder Plugin aus | Immer lokal. |
 | Schalter "Ersatz-Stimme jetzt testen" | Immer lokal, auch wenn Live ginge. |
 
@@ -27,8 +27,61 @@ Antworten kommen in diesem Weg von der KI, die gerade eingestellt ist. Ohne Inte
    (nur 127.0.0.1, freier Port, `-ng` = ohne Grafikkarte) und beendet ihn nach 5 Minuten ohne Sprache. Unter Windows
    endet er immer mit Jarvis. Aufnahmen werden nicht gespeichert.
 3. Der Text geht in den normalen Chat. Mit "Nur auf Weckwort reagieren" zählen auch knapp verhörte Formen ("Javis").
-4. Jeder fertige Satz geht sofort an `POST /api/stimme`; Piper erzeugt ihn (ein Prozess je Satz). Datum, Uhrzeit,
-   Einheiten und einige Namen werden vorher sprechbar geschrieben (`jarvis/kern/sprechtext.py`).
+4. Jeder fertige Satz geht sofort an `POST /api/stimme`; die lokale Stimme erzeugt ihn. Datum, Uhrzeit, Einheiten und
+   einige Namen werden vorher sprechbar geschrieben (`jarvis/kern/sprechtext.py`).
+
+## Lokale Stimme: Phonon, sonst Piper
+
+| Einstellung "Stimme" | Chat-Antworten und Ersatz-Stimme |
+|---|---|
+| Browser (Ersatz-Stimme an) | Phonon, Piper wenn Phonon fehlt |
+| Browser (Ersatz-Stimme aus) | Stimme des Browsers |
+| Phonon (lokal) | Phonon, Piper wenn Phonon fehlt |
+| Piper (lokal) | Piper |
+| ElevenLabs | ElevenLabs; fällt es aus, Phonon bzw. Piper |
+| aus | stumm |
+
+Scheitert Phonon bei einem Satz (Absturz, Hänger, kaputte Datei), spricht Piper diesen Satz. Scheitern beide, liest
+die Browser-Stimme. Phonon spricht nur Deutsch; bei anderer Sprache gilt Piper.
+
+**Phonon** ist das Paket `ptts` (github.com/gradium-ai/xn-ptts, MIT/Apache-2.0) mit dem Modell
+`gradium/phonon-40m-de` (**CC BY-NC 4.0: nur privat**), Stimmen "Anton" (männlich, Standard) und "Jette" (weiblich) aus
+`gradium/phonon-voices`. `jarvis/kern/phonon.py` startet beim ersten Satz einen Prozess
+(`jarvis/kern/phonon_worker.py` mit dem Python der eigenen venv), der das Modell geladen hält, und beendet ihn nach
+10 Minuten ohne Satz. Er rechnet mit 4 Prozessor-Kernen, ohne Grafikkarte, öffnet keinen Port, darf nichts
+nachladen (`HF_HUB_OFFLINE`) und endet mit Jarvis. Beim Start des Mikrofons wird er vorab geladen. Der Ordner ist
+bewusst nicht einstellbar: Keine Einstellung bestimmt, welches Programm startet. "Tempo" wirkt, "Tonhöhe" nicht.
+
+Für andere Teile der Oberfläche: `window.JarvisStimme.sagen(text)` (`web/kern/chat.js`) liest eine Ansage mit der
+lokalen Stimme vor, sonst mit der Browser-Stimme.
+
+### Phonon einrichten
+
+```powershell
+uv venv E:\KI-Modelle\stimme\phonon\venv --python 3.12
+uv pip install --python E:\KI-Modelle\stimme\phonon\venv\Scripts\python.exe ptts==0.8.0
+```
+
+Modell (nur mit eigenem Hugging-Face-Konto, nach Zustimmung zur Lizenz) im Browser laden und nach
+`E:\KI-Modelle\stimme\phonon\modell\` legen:
+
+- https://huggingface.co/gradium/phonon-40m-de/resolve/79cfc7b47fcfc0b666657b981eb366415023a862/config.json?download=true
+- https://huggingface.co/gradium/phonon-40m-de/resolve/79cfc7b47fcfc0b666657b981eb366415023a862/tokenizer.json?download=true
+- https://huggingface.co/gradium/phonon-40m-de/resolve/79cfc7b47fcfc0b666657b981eb366415023a862/model.q8.gguf?download=true
+
+`config.json` und `tokenizer.json` zeigt der Browser als Text an, statt sie zu laden. Sie müssen unverändert
+gespeichert werden; die Prüfung unten erkennt Abweichungen.
+
+Stimmen (frei zugänglich) nach `E:\KI-Modelle\stimme\phonon\stimmen\`, umbenannt:
+
+- https://huggingface.co/gradium/phonon-voices/resolve/0ee17205f254b5abc43b266c8a0f215565c352f7/voices/3ZKKapPOvuWFcw9f.safetensors?download=true → `anton.safetensors`
+- https://huggingface.co/gradium/phonon-voices/resolve/0ee17205f254b5abc43b266c8a0f215565c352f7/voices/4Mn9VfG2wsLLEzi5.safetensors?download=true → `jette.safetensors`
+
+Prüfen (Dateien, Prüfsummen, Probesätze beider Stimmen, Tempo und Speicher; lädt nichts, läuft neben Jarvis):
+
+```powershell
+python werkzeuge\phonon_pruefen.py
+```
 
 ## Dateien
 
@@ -40,17 +93,22 @@ whisper\whisper-server.exe  (+ DLLs, whisper.cpp ohne CUDA)
 models\ggml-small.bin
 piper\piper.exe             (+ DLLs, espeak-ng-data)
 piper\de_DE-thorsten-high.onnx  (+ .onnx.json)
+phonon\venv\                    (Python mit dem Paket ptts)
+phonon\modell\                  config.json, tokenizer.json, model.q8.gguf
+phonon\stimmen\                 anton.safetensors, jette.safetensors
 ```
 
-Leere Pfade in den Einstellungen werden beim Start aus diesem Ordner vorbelegt.
+Leere Pfade (Whisper, Piper) in den Einstellungen werden beim Start aus diesem Ordner vorbelegt.
 
 ## Einstellungen (Stimme & Mikrofon)
 
+- **Stimme** (Anbieter) und **Lokale Stimme (Phonon)**: Anton oder Jette.
 - **Ersatz-Stimme (offline)**: an/aus. Aus: Spracherkennung und Stimme des Browsers wie früher.
 - **Ersatz-Stimme jetzt testen**: danach Seite neu laden. Bei Mikrofon "immer" hört Jarvis sofort zu.
 - **Spracherkennung der Ersatz-Stimme**: Whisper (lokal) oder Browser (online).
 - **Whisper-Programm / -Modell**, **Piper-Programm / -Stimme**, **Eigene Wörter**, **Whisper beenden nach**.
-- Knopf **Ersatz-Stimme prüfen**: Piper spricht einen Satz, Whisper schreibt ihn mit (ohne Mikrofon).
+- Knopf **Ersatz-Stimme prüfen**: die lokale Stimme spricht einen Satz, Whisper schreibt ihn mit (ohne Mikrofon).
+  Die Meldung nennt, ob Phonon oder Piper gesprochen hat und warum Phonon fehlt.
 
 Änderungen an den Schaltern wirken nach dem Neuladen der Seite. Die Stimme "aus" bleibt stumm; "ElevenLabs" bleibt
 ElevenLabs und weicht nur aus, wenn es nicht antwortet.
@@ -64,6 +122,20 @@ ElevenLabs und weicht nur aus, wenn es nicht antwortet.
 | Piper thorsten-high | 0,6 bis 1,8 s je Satz, kurzzeitig 290 MB |
 | Ende der Äußerung bis erster Ton | rund 3,6 s (0,8 Pause, 1,0 Whisper, 0,5 Bonsai, 1,3 Piper) |
 | dasselbe, wenn Bonsai erst aufwachen muss | rund 9 s |
+
+Phonon (`phonon-40m-de`, q8, 4 Fäden, 30.11.2026, `werkzeuge\phonon_pruefen.py`):
+
+| | Wert |
+|---|---|
+| Satz bis etwa 4 s Ton | fertig nach 0,23 bis 0,46 s |
+| Satz mit 5,4 bis 5,8 s Ton | fertig nach 0,57 bis 0,59 s |
+| Start mit erstem Wort (nach Ruhezeit) | 0,66 s |
+| Arbeitsspeicher, solange der Prozess läuft | 285 MB |
+| Zum Vergleich: ein neuer Prozess je Satz (englisches Modell, 4,4 s Ton) | 0,8 bis 1,0 s |
+
+"Erster Ton unter 0,5 s" gilt also für kurze und mittlere Sätze; Jarvis spielt einen Satz erst ab, wenn er ganz
+erzeugt ist. Whisper small schrieb die Probesätze beider Stimmen richtig mit (bis auf "Ralph"/"Ralf"). "Tempo" wirkt
+nur begrenzt: 0,75 macht etwa 17 % langsamer, 1,5 etwa 23 % schneller, weiter außen ändert sich kaum etwas.
 
 Vergleich: `ggml-large-v3-turbo` verstand verrauschte Sätze besser, braucht auf dem Prozessor aber 6 s je Satz und
 1,7 GB. Parakeet ließ sich nicht vergleichen: Das Programm läuft auf dem Prozessor, ein Modell

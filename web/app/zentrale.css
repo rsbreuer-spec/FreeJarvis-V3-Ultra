@@ -1,10 +1,13 @@
 /* Project FreeJarvis · © Max Kröner · Lizenz: PolyForm Noncommercial 1.0.0 (siehe LICENSE) */
-/* Project FreeJarvis · Zentrale (Hauptoberfläche): Kopfzeile mit Navigation, große Mitte für den Orb, frei
-   schwebende Widget-Fenster links, Chat rechts. Unter 900 px alles untereinander. */
+/* Project FreeJarvis · Zentrale (Hauptoberfläche): schmale Kopfzeile, unten das Dock mit der Navigation, dazwischen
+   ein kleiner Arbeitsbereich: Widget-Fenster links, Chat rechts, in der Mitte der Orb, dazu die Fenster, die Jarvis
+   selbst öffnet. Alles lässt sich verschieben und in der Größe ändern (app/fenster.js, app/widgets.js). Unter 900 px
+   alles untereinander, das Dock als untere Leiste. */
 body.zentrale {
   overflow: hidden;
   --kopf: 56px;                                   /* real header height, set by app/shell.js */
   --oben: calc(var(--kopf) + 24px);
+  --dock-platz: 100px;                            /* height the dock takes at the bottom */
   --chat: clamp(340px, 23vw, 440px);
   --fenster: 232px;
   --rechts: calc(var(--chat) + 24px);
@@ -15,10 +18,13 @@ body.zentrale.ohne-widgets { --zone: calc(var(--chat) + 24px); }
 body.zentrale:has(#chat-panel.zu) { --rechts: var(--zone); }
 .thema-gl { position: fixed; top: 0; left: 0; height: 100vh; width: 100vw; z-index: 0; display: block; }
 #kern { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; }
-.zentrale .oben, .zentrale .buehne, .zentrale .chat-panel, .zentrale .schublade { position: fixed; z-index: 2; }
+.zentrale .oben, .zentrale .buehne, .zentrale .chat-panel, .zentrale .schublade { position: fixed; }
+.nur-vorlesen { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+
+/* Stack: scene and orb 0-1, floating windows 10-39 (app/fenster.js), header and dock 40, drawers and cards above */
 
 /* ------------------------------------------------------------------ header */
-.zentrale .oben { z-index: 4; }
+.zentrale .oben { z-index: 40; }
 .oben { top: 12px; left: 12px; right: 12px; min-height: 56px; display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 16px; border-radius: 28px; }
 .oben > * { flex: none; }
 .marke { display: flex; align-items: center; gap: 10px; }
@@ -27,38 +33,30 @@ body.zentrale:has(#chat-panel.zu) { --rechts: var(--zone); }
 .modellwahl { width: 210px; }
 .modellwahl select { width: 100%; padding: 5px 10px; border-radius: 999px; font-size: 13px; text-overflow: ellipsis; }
 .versteckt { display: none; }
-/* The status text gives way first; its dot has the colour of the orb */
-.oben > .zustand { flex: 0 1 150px; min-width: 70px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.zustand::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--orb-farbe, var(--akzent)); }
-.oben .werkzeuge { margin-left: 0; }
-.oben .werkzeuge:not(:has(> :not([hidden]))) { display: none; }
-.werkzeuge .knopf .ic { width: 18px; height: 18px; }
-#widget-knopf { font-size: 13px; padding: 7px 12px; gap: 6px; }
+.oben > .waechter-platz { display: flex; flex: 0 1 auto; min-width: 0; margin-left: auto; }
 
-.schiene { display: flex; align-items: center; gap: 2px; margin: 0 auto; }
-.schiene a, .schiene button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; min-width: 36px; padding: 0 10px; border: 1px solid transparent; border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 13px; text-decoration: none; white-space: nowrap; cursor: pointer; transition: background calc(.15s * var(--tempo)), border-color calc(.15s * var(--tempo)); }
-.schiene a:hover, .schiene button:hover { background: var(--flaeche-2); }
-.schiene button.aktiv { border-color: var(--akzent-mittel); background: var(--akzent-weich); }
-.schiene button:disabled { opacity: .35; cursor: default; }
-.schiene .ic { width: 18px; height: 18px; stroke-width: 1.5; }
-.schiene button.aktiv .ic, .schiene a:hover .ic { color: var(--akzent-glanz); }
-.schiene .trenner { width: 1px; height: 20px; margin: 0 6px; background: var(--rand-stark); }
-.schiene a:has(.offen) { border-color: var(--akzent); color: var(--akzent-glanz); }
-
-/* Not enough room in one row: app/shell.js adds these step by step. Hidden labels stay readable for screen readers. */
-.oben.kompakt .schiene span, .oben.kompakt #widget-knopf span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.oben.kompakt .schiene a, .oben.kompakt .schiene button { padding: 0; }
-.oben.kompakt .schiene a:has(.offen) { width: 36px; }
-.oben.kompakt .schiene .trenner { margin: 0 3px; }
-.oben.kompakt #widget-knopf { padding: 7px 10px; }
-.zentrale .oben.enger .marke strong, .zentrale .oben.enger #live-kosten, .zentrale .oben.enger .waechter select { display: none; }
-.zentrale .oben.enger .waechter > span { max-width: 110px; }
-.oben.enger .modellwahl { width: 160px; }
-.oben.umbruch { flex-wrap: wrap; }
-.oben.umbruch .schiene { order: 9; flex: 1 0 100%; justify-content: center; }
+/* ------------------------------------------------------------------ dock */
+/* Always there, centred at the bottom. Each entry: a tile (i) and its name (span) as the tooltip. */
+.dock { position: fixed; z-index: 40; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; gap: 12px; padding: 8px 12px; border-radius: 22px; }
+.zentrale .dock { background: color-mix(in srgb, var(--grund-2) 62%, transparent); }
+.dock > * { position: relative; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 13px; background: none; color: var(--text); font: inherit; text-decoration: none; cursor: pointer; }
+.dock i { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; box-sizing: border-box; border: 1px solid var(--rand); border-radius: 13px; background: var(--flaeche-2); transform-origin: 50% 100%; transition: transform calc(.18s * var(--tempo)) ease-out, background calc(.15s * var(--tempo)), border-color calc(.15s * var(--tempo)); }
+.dock .ic { width: 24px; height: 24px; stroke-width: 1.5; }
+.dock > :hover i, .dock > :focus-visible i, .dock > .offen i { border-color: var(--akzent-mittel); background: var(--akzent-weich); }
+.dock > :hover .ic, .dock > :focus-visible .ic, .dock > .offen .ic { color: var(--akzent-glanz); }
+.dock > .offen::after { content: ""; position: absolute; left: calc(50% - 2.5px); bottom: -7px; width: 5px; height: 5px; border-radius: 50%; background: var(--akzent-glanz); box-shadow: 0 0 6px var(--akzent); }
+.dock span { position: absolute; left: 50%; bottom: calc(100% + 14px); transform: translateX(-50%); padding: 3px 10px; border: 1px solid var(--rand-stark); border-radius: 8px; background: var(--grund-2); font-size: 12px; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity calc(.15s * var(--tempo)); }
+.dock > :hover span, .dock > :focus-visible span { opacity: 1; }
+/* the entry under the pointer grows, its neighbours a little */
+@media (min-width: 900px) and (hover: hover) and (prefers-reduced-motion: no-preference) {
+  html:not([data-bewegung="wenig"]) .dock > :hover i, html:not([data-bewegung="wenig"]) .dock > :focus-visible i { transform: scale(1.35); }
+  html:not([data-bewegung="wenig"]) .dock > :hover + * i, html:not([data-bewegung="wenig"]) .dock > :has(+ :hover) i { transform: scale(1.14); }
+  html:not([data-bewegung="wenig"]) .dock > :hover span, html:not([data-bewegung="wenig"]) .dock > :focus-visible span { bottom: calc(100% + 31px); }
+}
 
 /* ------------------------------------------------------------------ widget menu and floating windows */
 .menue { position: fixed; inset: auto; margin: 0; min-width: 250px; max-height: calc(100vh - var(--oben) - 12px); overflow: auto; padding: 8px; color: var(--text); background: color-mix(in srgb, var(--grund-2) 94%, transparent); }
+.menue > strong { display: block; padding: 4px 10px 6px; font-size: 13px; }
 .menue label { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; cursor: pointer; font-size: 14px; }
 .menue label:hover { background: var(--flaeche-2); }
 .menue label small { margin-left: auto; color: var(--leise); font-size: 12px; }
@@ -66,53 +64,315 @@ body.zentrale:has(#chat-panel.zu) { --rechts: var(--zone); }
 .menue input { width: 16px; height: 16px; margin: 0; accent-color: var(--akzent); }
 .menue .knopf { width: 100%; justify-content: center; margin-top: 8px; font-size: 13px; }
 
-.fenster-ebene { position: fixed; inset: 0; z-index: 3; pointer-events: none; }
+.fenster-ebene { display: contents; }                      /* the windows float in the page's own stack */
 .kachel { border-radius: var(--radius); background: color-mix(in srgb, var(--grund) 62%, transparent); border: 1px solid var(--rand); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); box-shadow: 0 10px 28px rgba(0, 0, 0, .28); }
 /* light scheme: the scenes of 2.1 stay dark behind the panels, so these need to be nearly opaque */
 html[data-schema="hell"] .kachel, html[data-schema="hell"] body.zentrale .glas { background: var(--flaeche-2); }
 html[data-schema="hell"] .kachel { box-shadow: var(--schatten); }
-.fenster { position: absolute; width: var(--fenster); pointer-events: auto; transition: border-color calc(.15s * var(--tempo)); }
+.fenster { position: fixed; z-index: 10; width: var(--fenster); display: flex; flex-direction: column; transition: border-color calc(.15s * var(--tempo)); }
 .fenster:not(.platziert) { visibility: hidden; }
 .fenster:hover, .fenster:focus-within { border-color: var(--rand-stark); }
-.fenster.zieht { border-color: var(--akzent); }
-.fenster-kopf { display: flex; align-items: center; gap: 2px; padding: 5px 5px 5px 14px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
-.fenster.zieht .fenster-kopf { cursor: grabbing; }
+.fenster.zieht, .chat-panel.zieht { border-color: var(--akzent); user-select: none; -webkit-user-select: none; }
+.fenster-kopf { flex: none; display: flex; align-items: center; gap: 2px; padding: 5px 5px 5px 14px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.zieht > .fenster-kopf { cursor: grabbing; }
 .fenster-kopf h3 { flex: 1; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fenster-knopf { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--leise); cursor: pointer; }
 .fenster-knopf:hover { background: var(--flaeche-2); color: var(--text); }
 .fenster-knopf .ic { width: 15px; height: 15px; }
 .winkel { width: 7px; height: 7px; margin-top: -3px; border: solid currentColor; border-width: 0 1.6px 1.6px 0; transform: rotate(45deg); transition: transform calc(.18s * var(--tempo)) ease-out; }
 .fenster.zu .winkel { margin: 0 3px 0 0; transform: rotate(-45deg); }
-.fenster .rumpf { padding: 0 14px; }
+.fenster .rumpf { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0 14px; container: fenster / inline-size; scrollbar-width: thin; }
+.fenster.fest:not(.zu) > .rumpf { container-type: size; }       /* own height: the content may ask about it, too */
 .fenster .inhalt { padding-bottom: 12px; }
-.fenster.zu .rumpf { height: 0; overflow: hidden; visibility: hidden; }
+.fenster.fest .inhalt { height: 100%; display: flex; flex-direction: column; }        /* height set by the user */
+.fenster.fest .inhalt > * { flex-shrink: 0; }
+.fenster.zu .rumpf { flex: none; height: 0; overflow: hidden; visibility: hidden; }
+
+/* Resize handles: thin strips along the edges, corners above them; the bottom right one shows itself */
+.griff { position: absolute; z-index: 3; touch-action: none; }
+.griff-n, .griff-s { left: 12px; right: 12px; height: 6px; cursor: ns-resize; }
+.griff-w, .griff-e { top: 12px; bottom: 18px; width: 6px; cursor: ew-resize; }
+.griff-n { top: 0; }  .griff-s { bottom: 0; }  .griff-w { left: 0; }  .griff-e { right: 0; }
+.griff-nw, .griff-ne, .griff-sw { width: 12px; height: 12px; }
+.griff-nw { top: 0; left: 0; cursor: nwse-resize; }
+.griff-ne { top: 0; right: 0; width: 6px; height: 6px; cursor: nesw-resize; }     /* the close button sits there */
+.griff-sw { bottom: 0; left: 0; cursor: nesw-resize; }
+.griff-se { bottom: 1px; right: 1px; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px 4px calc(var(--radius) - 2px) 4px; background: none; color: var(--leise); cursor: nwse-resize; opacity: .35; }
+.griff-se::after { content: ""; position: absolute; right: 4px; bottom: 4px; width: 7px; height: 7px; background: linear-gradient(135deg, transparent 0 38%, currentColor 38% 50%, transparent 50% 72%, currentColor 72% 84%, transparent 84%); }
+.schwebt:hover > .griff-se, .griff-se:focus-visible, .zieht > .griff-se { opacity: 1; color: var(--akzent-glanz); }
+.griff-se:focus-visible { outline-offset: -2px; }
+.fenster.zu > .griff:not(.griff-w, .griff-e) { display: none; }
 
 .kachel .gross { font-size: 28px; font-weight: 300; line-height: 1.15; }
 .kachel .balken { height: 6px; border-radius: 3px; background: var(--flaeche-2); overflow: hidden; margin: 4px 0 8px; }
 .kachel .balken i { display: block; height: 100%; background: var(--akzent); transition: width calc(.6s * var(--tempo)); }
 .kachel ul { margin: 0; padding-left: 16px; font-size: 13px; }
 .kachel small { color: var(--leise); }
-.kachel .kosten-zahlen { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; }
-.kachel .kosten-zahlen div { display: flex; flex-direction: column; }
-.kachel .kosten-zahlen b { font-size: 14px; font-weight: 600; }
-.kachel .kosten-verlauf { display: flex; align-items: flex-end; gap: 3px; height: 34px; margin: 6px 0 2px; }
-.kachel .kosten-verlauf i { flex: 1; background: var(--akzent-mittel); border-radius: 2px 2px 0 0; }
-.kachel .kosten-verlauf i:last-child { background: var(--akzent); }
+.kachel .inhalt > small { display: block; }
 .kachel .knopf.klein { margin-top: 8px; padding: 6px 12px; font-size: 12px; width: 100%; justify-content: center; }
 .kachel .warnzeile { display: block; margin-top: 6px; color: var(--warn); font-size: 13px; }
 
-/* System widget: drives and the two uptimes */
-.wert { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--leise); font-variant-numeric: tabular-nums; }
+/* Weather pictures (app/wetterbild.js): colours and movement */
+:root { --sonne: #ffc65d; --mond: #cbd6ff; --wolke: #a9bccd; --regen: #58c4ff; --schnee: #eef6ff; --blitz: #ffe14d; }
+html[data-schema="hell"] { --sonne: #e89400; --mond: #6470b8; --wolke: #8195a8; --regen: #1b7fc4; --schnee: #6fa8d6; --blitz: #c99700; }
+.wb { display: block; width: 100%; height: auto; overflow: visible; }
+.wb line { stroke-width: 3.2; stroke-linecap: round; }
+.wb-sonne, .wb-sonne-hinten { fill: var(--sonne); stroke: var(--sonne); }
+.wb-mond, .wb-mond-hinten { fill: var(--mond); }
+.wb-wolke, .wb-wolke-hoch { fill: var(--wolke); }
+.wb-wolke-hinten { fill: color-mix(in srgb, var(--wolke) 50%, var(--grund-2)); }
+.wb-regen, .wb-schauer { stroke: var(--regen); }
+.wb-schnee { fill: var(--schnee); }
+.wb-nebel { stroke: color-mix(in srgb, var(--wolke) 75%, transparent); }
+.wb-blitz { fill: var(--blitz); }
+.wetter-jetzt .wb-strahlen { animation: wb-drehen 24s linear infinite; }
+.wetter-jetzt .wb-wolke, .wetter-jetzt .wb-wolke-hoch { animation: wb-ziehen 7s ease-in-out infinite alternate; }
+.wetter-jetzt .wb-regen .wb-teil, .wetter-jetzt .wb-schauer .wb-teil { animation: wb-fallen 1.1s linear calc(var(--n) * -.37s) infinite; }
+.wetter-jetzt .wb-schnee .wb-teil { animation: wb-fallen 2.8s linear calc(var(--n) * -.93s) infinite; }
+.wetter-jetzt .wb-nebel .wb-teil { animation: wb-ziehen 5s ease-in-out calc(var(--n) * -1.7s) infinite alternate; }
+.wetter-jetzt .wb-blitz { animation: wb-blitz 3.6s linear infinite; }
+@keyframes wb-drehen { to { transform: rotate(360deg); } }
+@keyframes wb-ziehen { from { translate: -2px 0; } to { translate: 2.5px 0; } }
+@keyframes wb-fallen { 0% { translate: 1.5px -3px; opacity: 0; } 25%, 70% { opacity: 1; } 100% { translate: -2px 6px; opacity: 0; } }
+@keyframes wb-blitz { 0%, 62%, 70%, 78%, 100% { opacity: 1; } 66%, 74% { opacity: .15; } }
+html[data-bewegung="wenig"] .wetter-jetzt .wb * { animation: none !important; }
+
+/* ------------------------------------------------------------------ the content follows the size of its window
+   Widths: below 200 px compact, from 300 px more side by side, from 420 px columns. Values grow with the window
+   (cqw, cqh). Heights count only in windows with a height of their own (.fest); they take detail away, least
+   important first. Content widths: a window of the default 232 px has 204 px. */
+.fenster .inhalt { overflow-wrap: break-word; hyphens: auto; }
+.kachel .inhalt .balken { height: clamp(6px, 1.5cqw, 14px); border-radius: 7px; }
+
+/* clock */
+.kachel .w-uhr .gross { font-size: clamp(28px, min(25cqw, 55cqh), 150px); font-variant-numeric: tabular-nums; }
+.w-uhr small { font-size: clamp(12px, min(6cqw, 14cqh), 28px); }
+.fenster.fest .w-uhr { justify-content: center; align-items: center; text-align: center; }
+
+/* KI switch */
+.kachel .w-ki .gross { font-size: clamp(26px, min(13cqw, 19cqh), 76px); }
+.w-ki small { font-size: clamp(12px, 3.2cqw, 16px); }
+.w-ki .ki-werte { display: grid; align-content: start; }
+.w-ki .ki-werte > .warnzeile { grid-column: 1 / -1; order: 1; }       /* below the readings, also in two columns */
+.fenster.fest .inhalt.w-ki > .ki-werte { flex: 1 0 auto; align-content: space-evenly; }
+@container fenster (min-width: 420px) {
+  .w-ki .ki-kopf { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 14px; }
+  .w-ki .ki-werte { grid-template-columns: 1fr 1fr; column-gap: 22px; }
+  .kachel .w-ki .knopf.klein { width: auto; align-self: flex-start; padding: 8px 18px; font-size: 14px; }
+}
+@container fenster (max-height: 230px) { .kachel .w-ki .knopf.klein { margin-top: 4px; } .kachel .w-ki .balken { margin-bottom: 4px; } }
+@container fenster (max-height: 230px) and (max-width: 419px) { .w-ki .ki-kontext, .w-ki .ki-kopf > small { display: none; } }
+@container fenster (max-height: 160px) { .w-ki .ki-kontext, .w-ki .ki-gpu, .w-ki .ki-kopf > small { display: none; } }
+@container fenster (max-height: 100px) { .w-ki .warnzeile { display: none; } }
+
+/* costs */
+.kachel .w-kosten .gross { font-size: clamp(26px, min(14cqw, 24cqh), 92px); white-space: nowrap; }
+.w-kosten small { font-size: clamp(11px, 3cqw, 15px); }
+.kachel .kosten-zahlen { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; }
+.kosten-zahlen div { display: flex; flex-direction: column; }
+.kosten-zahlen b { font-size: clamp(14px, 4.6cqw, 34px); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kosten-bild { display: flex; flex-direction: column; }
+.kachel .kosten-verlauf { display: flex; align-items: flex-end; gap: clamp(2px, .8cqw, 8px); height: clamp(34px, 15cqw, 120px); margin: 6px 0 2px; }
+.kosten-verlauf i { flex: 1; background: var(--akzent-mittel); border-radius: 2px 2px 0 0; }
+.kosten-verlauf i:last-child { background: var(--akzent); }
+.fenster.fest .inhalt.w-kosten > .kosten-bild { flex: 1 1 52px; min-height: 52px; }
+.fenster.fest .w-kosten .kosten-verlauf { flex: 1 1 0; height: auto; min-height: 30px; }
+.kachel .kosten-modelle { margin: 6px 0; padding: 0; list-style: none; font-size: clamp(12px, 2.8cqw, 15px); color: var(--leise); }
+.kosten-modelle li { display: flex; justify-content: space-between; gap: 10px; }
+.kosten-modelle span { min-width: 0; overflow-wrap: anywhere; }
+.kosten-modelle b { flex: none; font-weight: 600; color: var(--text); }
+.kosten-mehr > small { display: block; }
+@container fenster (max-width: 199px) {
+  .kachel .kosten-zahlen { grid-template-columns: 1fr; gap: 0; }
+  .kosten-zahlen div { flex-direction: row-reverse; justify-content: space-between; align-items: baseline; }
+}
+@container fenster (min-width: 420px) {
+  .w-kosten .kosten-oben { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; }
+  .kachel .w-kosten .gross { font-size: clamp(30px, min(10cqw, 24cqh), 92px); }
+  .kachel .w-kosten .kosten-zahlen { flex: 0 1 62%; margin: 0 0 2px; text-align: right; }
+  .kosten-zahlen b { font-size: clamp(16px, 3.6cqw, 34px); }
+}
+@container fenster (max-height: 290px) { .w-kosten .kosten-mehr { display: none; } }
+@container fenster (max-height: 190px) and (max-width: 419px) { .w-kosten .kosten-bild { display: none !important; } }
+@container fenster (max-height: 140px) { .w-kosten .kosten-bild { display: none !important; } }
+@container fenster (max-height: 130px) and (max-width: 419px) { .w-kosten .kosten-zahlen { display: none; } }
+
+/* system: drives and the two uptimes */
+.wert { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 8px; font-size: clamp(12px, 2.4cqw, 15px); color: var(--leise); font-variant-numeric: tabular-nums; }
 .wert b { font-weight: 600; color: var(--text); }
-.kachel .laufwerke .balken { height: 4px; margin: 2px 0 6px; }
+.wert .kurz { display: none; }
+.system-haupt, .kachel .laufwerke { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); column-gap: 22px; align-content: start; }
+.kachel .laufwerke .balken { height: clamp(4px, 1cqw, 10px); margin: 2px 0 6px; }
 .kachel .knapp .wert, .kachel .knapp .wert b { color: var(--warn); }
 .kachel .knapp .balken i { background: var(--warn); }
-.laufzeiten { display: grid; margin-top: 4px; border-top: 1px solid var(--rand); padding-top: 6px; }
+.laufzeiten { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); column-gap: 22px; margin-top: 4px; border-top: 1px solid var(--rand); padding-top: 6px; }
+.fenster.fest .inhalt.w-system > .laufwerke { flex: 1 0 auto; align-content: space-evenly; }
+@container fenster (max-width: 199px) { .wert .lang { display: none; } .wert .kurz { display: inline; } }
+@container fenster (min-width: 360px) {
+  .system-haupt { grid-template-columns: 1fr 1fr; margin-bottom: 8px; }
+  .system-haupt .wert { flex-direction: column; }
+  .system-haupt .wert b { font-size: clamp(22px, min(6.5cqw, 13cqh), 60px); font-weight: 300; line-height: 1.15; }
+}
+@container fenster (max-height: 270px) and (max-width: 559px) { .w-system .laufzeiten { display: none; } }
+@container fenster (max-height: 230px) and (max-width: 359px) { .w-system .laufwerke .balken { display: none; } }
+@container fenster (max-height: 180px) { .w-system .laufzeiten { display: none; } }
+@container fenster (max-height: 200px) and (max-width: 359px) {       /* low and narrow: two drives per row, short values */
+  .kachel .w-system .laufwerke { grid-template-columns: 1fr 1fr; column-gap: 10px; }
+  .w-system .laufwerke .wert { font-size: 11px; }
+  .w-system .laufwerke .wert .lang { display: none; }
+  .w-system .laufwerke .wert .kurz { display: inline; }
+  .kachel .w-system .balken { margin: 1px 0 4px; }
+}
+@container fenster (max-height: 130px) and (max-width: 359px) { .w-system .laufwerke { display: none; } }
+@container fenster (max-height: 190px) and (min-width: 360px) { .w-system .laufwerke .balken { display: none; } .w-system .laufzeiten { display: none; } }
+@container fenster (max-height: 110px) { .w-system .laufwerke { display: none; } }
+
+/* network: rates per adapter, history, WLAN, programs online. --rein / --raus: the two lines of the chart */
+.w-netzwerk { --rein: var(--akzent-glanz); --raus: var(--gut); }
+.w-netzwerk small { display: block; font-size: clamp(11px, 3cqw, 15px); color: var(--leise); }
+.w-netzwerk .rein { color: var(--rein); }
+.w-netzwerk .raus { color: var(--raus); }
+.netz-links, .netz-rechts { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.netz-rechts { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--rand); }
+.netz-rechts > strong { font-size: clamp(12px, 2.8cqw, 15px); }
+.netz-zeile { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 10px; font-size: clamp(12px, 2.4cqw, 15px); color: var(--leise); }
+.netz-werte { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; font-variant-numeric: tabular-nums; }
+.netz-werte b { font-size: clamp(16px, min(7cqw, 11cqh), 52px); font-weight: 300; line-height: 1.2; white-space: nowrap; }
+.netz-bild { display: flex; flex-direction: column; }
+.netz-bild svg { display: block; width: 100%; height: clamp(40px, 22cqw, 130px); border-bottom: 1px solid var(--rand); }
+.netz-bild polyline { fill: none; stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.netz-bild polyline.rein { stroke: var(--rein); }
+.netz-bild polyline.raus { stroke: var(--raus); }
+.w-netzwerk .netz-legende { display: flex; flex-wrap: wrap; gap: 0 10px; margin-top: 2px; }
+.netz-name { min-width: 0; overflow-wrap: anywhere; }
+.kachel .w-netzwerk .netz-wlan .balken { margin: 2px 0; }
+.kachel .w-netzwerk .netz-hinweise .warnzeile { margin: 0; color: var(--warn); }
+.netz-programme { margin: 0; padding: 0; list-style: none; font-size: clamp(12px, 2.8cqw, 15px); color: var(--leise); font-variant-numeric: tabular-nums; }
+.netz-programme li { display: flex; justify-content: space-between; gap: 10px; }
+.netz-programme span { min-width: 0; overflow-wrap: anywhere; }
+.netz-programme b { flex: none; font-weight: 600; color: var(--text); }
+.w-netzwerk .netz-rechts small { line-height: 1.35; }
+.fenster.fest .inhalt.w-netzwerk > .netz-links { flex: 1 0 auto; }
+.fenster.fest .netz-links > .netz-bild { flex: 1 0 auto; }
+.fenster.fest .netz-bild svg { flex: 1 0 auto; }
+@container fenster (min-width: 420px) {                       /* the programs beside the readings */
+  .fenster .inhalt.w-netzwerk { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); grid-auto-rows: min-content; column-gap: 22px; }
+  .netz-rechts { margin: 0; padding: 0 0 0 14px; border-top: 0; border-left: 1px solid var(--rand); }
+  .w-netzwerk > .warnzeile { grid-column: 1 / -1; }
+  .netz-werte b { font-size: clamp(18px, min(4.6cqw, 11cqh), 52px); }
+  .netz-bild svg { height: clamp(40px, 13cqw, 130px); }
+  .fenster.fest .inhalt.w-netzwerk { grid-template-rows: minmax(min-content, 1fr) auto; grid-auto-rows: auto; }
+  .fenster.fest .inhalt.w-netzwerk > .netz-links { min-height: 100%; }
+}
+@container fenster (max-height: 480px) and (max-width: 419px) { .w-netzwerk .netz-erklaerung { display: none; } }
+@container fenster (max-height: 300px) and (max-width: 419px) { .w-netzwerk .netz-rechts, .w-netzwerk .netz-legende, .w-netzwerk .netz-funk { display: none; } }
+@container fenster (max-height: 200px) { .w-netzwerk .netz-funk, .w-netzwerk .netz-legende, .w-netzwerk .netz-erklaerung { display: none; } }
+@container fenster (max-height: 170px) { .w-netzwerk .netz-bild { display: none !important; } }
+@container fenster (max-height: 120px) { .w-netzwerk .netz-wlan { display: none; } }
+
+/* weather: now, then the next hours and days */
+.wetter-jetzt { display: flex; align-items: center; gap: clamp(8px, 3cqw, 24px); }
+.wetter-jetzt .wb { width: clamp(48px, min(30cqw, 30cqh), 170px); flex: none; }
+.kachel .wetter-jetzt .gross { font-size: clamp(30px, min(17cqw, 20cqh), 108px); line-height: 1; }
+.wetter-text { font-size: clamp(13px, min(4.6cqw, 7cqh), 24px); line-height: 1.3; margin-top: 2px; }
+.wetter-ort { margin-top: 6px; font-weight: 600; font-size: clamp(13px, min(4.4cqw, 7cqh), 20px); }
+.wetter-blick > small { display: block; font-size: clamp(12px, min(3.8cqw, 6cqh), 16px); }
+.wetter-vorschau { min-width: 0; }
+.kachel .wetter-stunden { display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(38px, 11cqw, 62px), 1fr)); grid-template-rows: auto; grid-auto-rows: 0; overflow: hidden; column-gap: 2px; margin: 10px 0 0; padding: 8px 0 0; list-style: none; border-top: 1px solid var(--rand); }
+.wetter-stunden li { display: flex; flex-direction: column; align-items: center; gap: 1px; overflow: hidden; font-size: clamp(12px, 3cqw, 17px); font-variant-numeric: tabular-nums; }
+.wetter-stunden .wb { width: clamp(26px, 7cqw, 46px); }
+.wetter-stunden small { font-size: clamp(11px, 2.6cqw, 14px); white-space: nowrap; }
+.wetter-stunden .tropfen { color: var(--regen); }
+.kachel .wetter-tage { margin: 6px 0 0; padding: 6px 0 0; list-style: none; border-top: 1px solid var(--rand); }
+.wetter-tage li { display: grid; grid-template-columns: 24px 24px 30px 1fr 30px; align-items: center; gap: 6px; padding: 2px 0; font-variant-numeric: tabular-nums; }
+.wetter-tage small, .wetter-tage b { text-align: right; font-size: 13px; }
+.wetter-tage .strecke { position: relative; height: 4px; border-radius: 2px; background: var(--flaeche-2); }
+.wetter-tage .strecke i { position: absolute; top: 0; bottom: 0; min-width: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--regen), var(--sonne)); }
+.fenster.fest .inhalt.w-wetter { justify-content: space-evenly; }
+@container fenster (max-width: 199px) {
+  .wetter-tage li { grid-template-columns: 24px 24px 1fr auto; }
+  .wetter-tage .strecke { display: none; }
+  .wetter-tage small { text-align: right; }
+}
+@container fenster (min-width: 290px) {                       /* the days side by side */
+  .kachel .wetter-tage { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .wetter-tage li { grid-template-columns: 1fr 1fr; grid-template-areas: "tag tag" "bild bild" "tief hoch"; justify-items: center; gap: 2px 4px; }
+  .wetter-tage li > span:first-child { grid-area: tag; font-size: clamp(12px, 3.2cqw, 18px); }
+  .wetter-tage .wb { grid-area: bild; width: clamp(30px, min(10cqw, 14cqh), 72px); }
+  .wetter-tage small { grid-area: tief; justify-self: end; font-size: clamp(13px, 3.2cqw, 19px); }
+  .wetter-tage b { grid-area: hoch; justify-self: start; font-size: clamp(13px, 3.2cqw, 19px); }
+  .wetter-tage .strecke { display: none; }
+}
+@container fenster (min-width: 520px) {                       /* now on the left, the forecast on the right */
+  .fenster .inhalt.w-wetter:has(> .wetter-blick) { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 0 24px; align-content: center; align-items: center; }
+  .wetter-jetzt .wb { width: clamp(60px, min(15cqw, 36cqh), 180px); }
+  .kachel .wetter-jetzt .gross { font-size: clamp(36px, min(8.5cqw, 24cqh), 112px); }
+  .kachel .wetter-stunden { margin-top: 0; padding-top: 0; border-top: 0; grid-template-columns: repeat(auto-fill, minmax(clamp(40px, 6cqw, 62px), 1fr)); }
+  .wetter-stunden .wb { width: clamp(26px, min(4.5cqw, 12cqh), 48px); }
+  .wetter-tage .wb { width: clamp(30px, min(6cqw, 14cqh), 72px); }
+}
+@container fenster (min-width: 520px) and (min-height: 560px) {        /* large: one column again, everything bigger */
+  .fenster .inhalt.w-wetter:has(> .wetter-blick) { display: flex; align-items: stretch; justify-content: space-evenly; }
+  .wetter-blick { display: flex; flex-direction: column; align-items: center; text-align: center; }
+  .wetter-jetzt .wb { width: min(34cqw, 28cqh); }
+  .kachel .wetter-jetzt .gross { font-size: min(17cqw, 14cqh); }
+  .wetter-text, .wetter-ort { font-size: clamp(16px, min(3.6cqw, 4cqh), 30px); }
+  .wetter-blick > small { font-size: clamp(14px, min(2.6cqw, 3cqh), 22px); }
+  .kachel .wetter-stunden { padding-top: 10px; border-top: 1px solid var(--rand); grid-template-columns: repeat(auto-fit, minmax(clamp(48px, 9cqw, 90px), 1fr)); }
+  .wetter-stunden .wb { width: clamp(34px, min(7cqw, 8cqh), 68px); }
+  .wetter-tage .wb { width: clamp(44px, min(13cqw, 11cqh), 120px); }
+}
+@container fenster (max-height: 360px) and (max-width: 519px) { .w-wetter .wetter-stunden { display: none; } }
+@container fenster (max-height: 260px) and (max-width: 519px) { .w-wetter .wetter-vorschau { display: none; } }
+@container fenster (max-height: 150px) and (max-width: 519px) { .w-wetter .wetter-blick > small, .w-wetter .wetter-ort { display: none; } }
+@container fenster (max-height: 230px) and (min-width: 520px) { .w-wetter .wetter-stunden { display: none; } }
+@container fenster (max-height: 150px) and (min-width: 520px) { .w-wetter .wetter-blick > small { display: none; } }
+
+/* memory: notes that can be added, changed and deleted in place */
+.notiz-neu { display: flex; gap: 4px; margin-bottom: 8px; }
+.kachel .notiz-neu input, .kachel .notizen input, .kachel .notizen textarea { padding: 5px 9px; font-size: 13px; min-width: 0; }
+.notiz-neu .fenster-knopf { flex: none; width: 32px; height: auto; border: 1px solid var(--akzent-mittel); background: var(--akzent-weich); color: var(--text); }
+.kachel .notizen { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; column-gap: 20px; max-height: 230px; margin: 0 -6px 6px 0; padding: 0 6px 0 0; overflow: auto; list-style: none; font-size: clamp(13px, 2.4cqw, 16px); scrollbar-width: thin; }
+.fenster.fest .inhalt > .notizen { flex: 1 1 0; min-height: 44px; max-height: none; }
+.notizen li { display: flex; align-items: flex-start; gap: 4px; min-width: 0; padding: 5px 0; border-top: 1px solid var(--rand); line-height: 1.4; }
+.notizen li:first-child { border-top: 0; }
+.notiz-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.notiz-knoepfe { display: flex; flex: none; opacity: .45; }
+.notiz-knoepfe .fenster-knopf { width: 24px; height: 22px; }
+.notizen li:hover .notiz-knoepfe, .notizen li:focus-within .notiz-knoepfe { opacity: 1; }
+@media (hover: none) { .notiz-knoepfe { opacity: 1; } }
+.notizen li.bearbeiten { grid-column: 1 / -1; flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 2px; }
+.notizen textarea { resize: vertical; min-height: 62px; }
+.notiz-wahl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.notiz-wahl strong { flex: 1 0 100%; font-size: 13px; }
+.kachel .notiz-wahl .knopf.klein { width: auto; margin-top: 0; }
+@container fenster (max-width: 199px) { .notiz-knoepfe { flex-direction: column; } }
+@container fenster (min-width: 420px) {                       /* two and more columns */
+  .kachel .notizen { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); max-height: 320px; }
+  .notizen li:nth-child(2) { border-top: 0; }
+}
+@container fenster (max-height: 170px) { .w-gedaechtnis > small { display: none !important; } }
 
 /* ------------------------------------------------------------------ orb: stage and state colours (app/buehne.js) */
-.buehne { top: var(--oben); left: var(--zone); right: var(--rechts); bottom: 34px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 8px; pointer-events: none; }
+/* The stage is where the orb is drawn: placed here until app/fenster.js takes over (movable, resizable) */
+.buehne { z-index: 1; top: var(--oben); left: var(--zone); right: var(--rechts); bottom: var(--dock-platz); pointer-events: none; }
+.orb-griff { position: absolute; inset: 19%; border-radius: 50%; pointer-events: auto; cursor: grab; touch-action: none; }
+.orb-griff[role="button"] { cursor: pointer; }        /* a click starts and ends a Live call (J.orbKnopf) */
+.buehne.zieht .orb-griff { cursor: grabbing; }
+.orb-griff:hover, .buehne.zieht .orb-griff { box-shadow: 0 0 0 1px var(--akzent-mittel); }
+.orb-groesse { position: absolute; right: 19%; bottom: 19%; width: 22px; height: 22px; padding: 0; border: 1px solid var(--akzent-mittel); border-radius: 50%; background: var(--grund-2); color: var(--akzent-glanz); pointer-events: auto; cursor: nwse-resize; touch-action: none; opacity: 0; transition: opacity calc(.15s * var(--tempo)); }
+.orb-groesse::after { content: ""; position: absolute; inset: 5px; background: linear-gradient(135deg, transparent 0 28%, currentColor 28% 42%, transparent 42% 58%, currentColor 58% 72%, transparent 72%); }
+.buehne:hover .orb-groesse, .orb-groesse:focus-visible, .buehne.zieht .orb-groesse { opacity: 1; }
+
+/* captions of the classic voice: low in the free middle */
+.buehne-texte { position: fixed; z-index: 2; left: var(--zone); right: var(--rechts); bottom: var(--dock-platz); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
 .live { min-height: 24px; font-size: 18px; color: var(--akzent-glanz); text-align: center; text-shadow: 0 2px 12px var(--grund); }
 .untertitel { max-width: 640px; text-align: center; font-size: 16px; color: var(--text); opacity: .9; text-shadow: 0 2px 12px var(--grund); }
+
+/* A scene (app/buehne.js) is a square around the orb and fades into the page */
+body[data-thema] #kern, body[data-thema] .thema-gl, body[data-thema] .orb-farbe, body[data-thema] .orb-dunkel {
+  -webkit-mask-image: radial-gradient(circle closest-side at 50% 46%, #000 64%, transparent); mask-image: radial-gradient(circle closest-side at 50% 46%, #000 64%, transparent); }
+body[data-thema] .orb-farbe, body[data-thema] .orb-dunkel { left: var(--szene-x, 0); top: var(--szene-y, 0); width: var(--szene-l, 100vw); height: var(--szene-l, 100vh); }
 
 /* Three layers above the animation, whatever draws it: the hue of the state, dimming at rest, a glow around the orb */
 .orb-farbe, .orb-dunkel, .orb-glanz { position: fixed; z-index: 0; pointer-events: none; }
@@ -141,8 +401,10 @@ body[data-orb="fehler"] .orb-glanz { opacity: .9; animation: orb-fehler .45s eas
 html[data-bewegung="wenig"] .orb-dunkel, html[data-bewegung="wenig"] .orb-glanz { animation: none !important; }
 
 /* ------------------------------------------------------------------ chat and conversations */
-.chat-panel { top: var(--oben); right: 12px; bottom: 12px; width: var(--chat); display: flex; flex-direction: column; overflow: hidden; }
-.chat-panel #nachrichten { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.chat-panel { z-index: 10; top: var(--oben); right: 12px; bottom: 12px; width: var(--chat); display: flex; flex-direction: column; overflow: hidden; container: chat / inline-size; }
+.chat-panel .fenster-kopf { border-bottom: 1px solid var(--rand); padding-left: 16px; }
+.chat-panel .twitch { flex: none; }
+.chat-panel #nachrichten { flex: 1; min-height: 0; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .chat-panel .eingabe { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--rand); align-items: flex-end; }
 .chat-panel textarea { flex: 1; min-width: 0; resize: none; max-height: 160px; border-radius: 14px; }
 .chat-panel textarea:placeholder-shown { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -151,20 +413,56 @@ html[data-bewegung="wenig"] .orb-dunkel, html[data-bewegung="wenig"] .orb-glanz 
 #mikro.an { background: var(--akzent); color: #000; box-shadow: 0 0 18px var(--akzent); }
 #mikro.gesperrt { opacity: .4; }
 .chat-panel.zu { display: none; }
+#senden { flex: none; gap: 6px; }
+#senden .ic { display: none; }
+.chat-panel .nachricht, .chat-panel .freigabe, .chat-panel .mission { min-width: 0; overflow-wrap: anywhere; }
+.chat-panel .foto, .chat-panel .bild { max-width: min(100%, 520px); }
+@container chat (min-width: 540px) {                          /* a wide panel: larger writing, shorter lines */
+  .chat-panel #nachrichten { padding: 18px 24px; font-size: 16px; }
+  .chat-panel .nachricht { max-width: min(85%, 70ch); }
+  .chat-panel textarea { font-size: 16px; }
+}
+@container chat (max-width: 379px) {                          /* a narrow panel: everything closer together */
+  .chat-panel #nachrichten { padding: 10px; gap: 8px; font-size: 14px; }
+  .chat-panel .eingabe { gap: 6px; padding: 8px; }
+  #senden { width: 40px; height: 40px; padding: 0; justify-content: center; }
+  #senden .ic { display: block; width: 20px; height: 20px; }
+  #senden span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 
-.schublade { top: var(--oben); left: 12px; width: 300px; bottom: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; z-index: 5 !important; }
+.schublade { top: var(--oben); left: 12px; width: 300px; bottom: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; z-index: 90; }
 .zentrale .schublade { background: color-mix(in srgb, var(--grund-2) 90%, transparent); }
+/* narrower desktop windows: the dock reaches under the chat and the drawer, so both end above it */
+@media (min-width: 900px) and (max-width: 1100px) { .zentrale .chat-panel, .zentrale .schublade { bottom: var(--dock-platz); } }
 .schublade #liste { overflow: auto; display: flex; flex-direction: column; gap: 4px; }
 .schublade #liste button { text-align: left; background: none; border: 1px solid transparent; color: var(--text); padding: 8px 10px; border-radius: 8px; cursor: pointer; font: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .schublade #liste button:hover, .schublade #liste button.aktiv { border-color: var(--rand); background: var(--flaeche-2); }
 
-/* Plugin geminilive: its canvas panel lies over the stage */
-body.zentrale .live-leinwand { top: var(--oben); left: var(--zone); right: var(--rechts); max-height: calc(100vh - var(--oben) - 48px); }
+/* ------------------------------------------------------------------ windows Jarvis opens (app/fenster.js) */
+.fenster.jarvis { width: 480px; background: color-mix(in srgb, var(--grund-2) 86%, transparent); border-color: var(--akzent-mittel); }
+.fenster.jarvis:hover, .fenster.jarvis:focus-within { border-color: var(--akzent); }
+.fenster.jarvis .fenster-kopf { padding: 8px 8px 6px 18px; }
+.fenster.jarvis .fenster-kopf h3 { font-size: 15px; }
+.fenster.jarvis .rumpf { padding: 0 18px; }
+.fenster.jarvis .inhalt { height: 100%; display: flex; flex-direction: column; padding-bottom: 18px; }
+.fenster.jarvis .inhalt > * { flex-shrink: 0; }
+.fenster.jarvis.neu { animation: fenster-neu calc(.7s * var(--tempo)) ease-out; }
+@keyframes fenster-neu { 0% { box-shadow: 0 0 0 3px var(--akzent), 0 0 40px var(--akzent-mittel); } }
+/* facts and diagrams of the chat, shown as a window (web/kern/sinne.js) */
+.fenster .fakten, .fenster .diagramm { max-width: none; align-self: stretch; border: 0; background: none; padding: 0; }
+.fenster .fakten > strong, .fenster .diagramm > strong { display: none; }        /* the title bar says it */
+.fenster .fakten ul { margin: 0; padding-left: 20px; font-size: clamp(15px, 2.4cqw, 21px); line-height: 1.6; }
+.fenster .fakten li { break-inside: avoid; }
+.fenster .inhalt > .diagramm { flex: 1 1 0; min-height: 150px; display: flex; flex-direction: column; gap: 6px; }
+.fenster .diagramm svg { flex: 1 1 0; width: 100%; height: auto; min-height: 110px; }
+.fenster .diagramm text { font-size: clamp(11px, 2.2cqw, 17px); }
+@container fenster (min-width: 620px) { .fenster .fakten ul { columns: 270px; column-gap: 40px; } }
+.hinweis .knopf.klein { margin-left: 8px; padding: 2px 10px; font-size: 12px; }
 
 /* Kreisende Bots */
 #bots-ebene { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none; }
 body.bot-hover { cursor: pointer; }
-.botkarte { position: fixed; z-index: 6; width: 270px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.botkarte { position: fixed; z-index: 80; width: 270px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .botkarte .kopf { display: flex; gap: 8px; align-items: center; margin: 0; }
 .botkarte .kopf i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 .botkarte .kopf .abzeichen { margin-left: auto; }
@@ -172,8 +470,8 @@ body.bot-hover { cursor: pointer; }
 .botkarte .arbeitet { color: var(--akzent-glanz); }
 .botkarte .zeile { margin-top: 6px; }
 
-/* Fußzeile: Lizenz und Copyright, dezent, unter dem Orb */
-.fuss { position: fixed; z-index: 2; left: calc((var(--zone) + 100vw - var(--rechts)) / 2); transform: translateX(-50%); bottom: 10px; font-size: 11px; color: var(--leise); display: flex; gap: 10px; white-space: nowrap; }
+/* Fußzeile: Lizenz und Copyright, dezent, unter dem Dock */
+.fuss { position: fixed; z-index: 2; left: 50%; transform: translateX(-50%); bottom: 4px; font-size: 11px; color: var(--leise); display: flex; gap: 10px; white-space: nowrap; }
 .fuss a { color: var(--leise); text-decoration: none; }
 .fuss a:hover { color: var(--akzent-glanz); }
 
@@ -181,25 +479,31 @@ body.bot-hover { cursor: pointer; }
    (width also in app/widgets.js) */
 @media (max-width: 899px) {
   html:has(> body.zentrale), body.zentrale { height: auto; }
-  body.zentrale { overflow: visible; min-height: 100vh; display: flex; flex-direction: column; gap: 8px; padding: 8px; --buehne-hoch: clamp(200px, 34vh, 320px); }
-  .zentrale .oben, .zentrale .buehne, .zentrale .chat-panel, .fenster-ebene, .fuss { position: relative; inset: auto; }
+  body.zentrale { overflow: visible; min-height: 100vh; display: flex; flex-direction: column; gap: 8px; padding: 8px 8px calc(var(--dock-hoch) + 8px); --buehne-hoch: clamp(200px, 34vh, 320px); --dock-hoch: 58px; }
+  .zentrale .oben, .zentrale .buehne, .zentrale .chat-panel, .buehne-texte, .fuss { position: relative; inset: auto; }
   .oben { order: 1; flex-wrap: wrap; gap: 6px 8px; padding: 8px 10px; border-radius: var(--radius); }
   .oben > .modellwahl { flex: 1 1 130px; width: auto; }
-  .oben > .zustand { flex: 1 1 90px; }
-  .oben::after { content: ""; order: 8; flex-basis: 100%; }          /* navigation and widget button: the last row */
-  .oben .schiene { order: 9; flex: 1 1 0; min-width: 0; justify-content: space-between; gap: 0; margin: 0; }
-  .oben #widget-knopf { order: 10; }
-  .oben .schiene span, .oben #widget-knopf span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .oben .schiene a, .oben .schiene button { flex: 0 1 40px; min-width: 0; padding: 0; height: 40px; }
-  .oben .schiene .trenner { margin: 0; }
   .zentrale .oben .marke strong { display: none; }
+  .oben > .waechter-platz:empty { display: none; }
+  /* the dock as a bar at the bottom edge, nothing grows */
+  .zentrale .dock { left: 0; right: 0; bottom: 0; transform: none; justify-content: space-around; gap: 0; height: var(--dock-hoch); box-sizing: border-box; padding: 6px 4px 10px; border-radius: var(--radius) var(--radius) 0 0; background: color-mix(in srgb, var(--grund-2) 90%, transparent); }
+  .dock > * { flex: 1 1 0; width: auto; min-width: 0; height: 40px; }
+  .dock i { width: 44px; margin: 0 auto; border-color: transparent; background: none; }
+  .dock span { opacity: 0 !important; }
   .zentrale .buehne { order: 2; height: var(--buehne-hoch); flex: none; }
-  .zentrale .chat-panel { order: 3; width: auto; flex: none; height: max(360px, calc(100vh - var(--kopf) - var(--buehne-hoch) - 32px)); height: max(360px, calc(100dvh - var(--kopf) - var(--buehne-hoch) - 32px)); }
+  .orb-griff:not([role="button"]), .orb-groesse, .griff { display: none; }
+  .orb-griff { touch-action: auto; }
+  .orb-griff:hover { box-shadow: none; }
+  .buehne-texte { order: 2; }
+  .jarvis-ebene { order: 2; }
+  .jarvis-ebene:empty { display: none; }
+  .zentrale .chat-panel { order: 3; width: auto; flex: none; height: max(300px, calc(100vh - var(--kopf) - var(--buehne-hoch) - var(--dock-hoch) - 80px)); height: max(300px, calc(100dvh - var(--kopf) - var(--buehne-hoch) - var(--dock-hoch) - 80px)); }
   .zentrale .chat-panel.zu { display: none; }
-  .fenster-ebene { order: 4; display: flex; flex-direction: column; gap: 8px; pointer-events: auto; }
-  .fenster { position: relative; width: auto; }
+  .fenster-ebene { display: flex; flex-direction: column; gap: 8px; }
+  #widgets { order: 4; }
+  .fenster, .fenster.jarvis { position: relative; width: auto; z-index: auto; }
+  .fenster.jarvis .rumpf { max-height: 70vh; }
   .fenster-kopf { cursor: default; touch-action: auto; }
   .fuss { order: 5; transform: none; justify-content: center; flex-wrap: wrap; }
-  .zentrale .schublade { left: 8px; right: 8px; width: auto; bottom: 8px; }
-  body.zentrale .live-leinwand { left: 8px; right: 8px; max-height: calc(100vh - var(--oben) - 16px); }
+  .zentrale .schublade { left: 8px; right: 8px; width: auto; bottom: calc(var(--dock-hoch) + 8px); }
 }

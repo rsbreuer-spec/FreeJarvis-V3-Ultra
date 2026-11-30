@@ -53,7 +53,8 @@ class Vendor(unittest.TestCase):
             self.assertNotIn(verboten, plugins_mod.ERLAUBT)
 
     def test_nichts_von_aussen(self):
-        for name in ("weckwort.js", "weckwort-worker.js", "weckwort-pipeline.js", "weckwort-mikro.js", "auflegen.js"):
+        for name in ("weckwort.js", "weckwort-worker.js", "weckwort-pipeline.js", "weckwort-mikro.js", "auflegen.js",
+                     "weckwort-log.js"):
             with open(os.path.join(VENDOR, "..", name), encoding="utf-8") as f:
                 js = f.read()
             for verboten in ("http://", "https://", "wss://", "WebSocket", "sendBeacon"):

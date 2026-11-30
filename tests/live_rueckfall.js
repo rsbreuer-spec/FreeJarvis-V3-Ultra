@@ -37,14 +37,13 @@ async function browser(opt = {}) {
   const t = { sockets: [], gesagt: [], erkennung: 0, spuren: [], speicher, start: opt.start || null };
   const body = new Element("body"), head = new Element("head");
   const fest = (tag, attrs, text) => body.appendChild(new Element(tag, attrs, text));
-  const kopf = fest("header", { class: "oben" });
-  kopf.appendChild(new Element("span", { class: "werkzeuge" }));
+  fest("div", { class: "buehne-texte" });
   for (const id of ["nachrichten", "chat-panel", "k-kamera", "k-bildschirm", "mikro", "live"]) fest("div", { id });
   fest("span", { id: "ort" }, opt.ort || "LOKAL");
   const finde = (id) => body.alle().find((e) => e.id === id) || null;
   const geladen = [], ereignisse = {};
   const w = {
-    console, btoa, atob, Blob, setImmediate, setTimeout: () => 0, setInterval: () => 0, clearInterval: () => {},
+    console, btoa, atob, Blob, AbortController, setImmediate, setTimeout: () => 0, setInterval: () => 0, clearInterval: () => {},
     requestAnimationFrame: () => 1, cancelAnimationFrame: () => {},
     CustomEvent: class { constructor(type, o) { this.type = type; this.detail = (o || {}).detail; } },
     addEventListener: (n, fn) => (ereignisse[n] = ereignisse[n] || []).push(fn),
@@ -74,7 +73,7 @@ async function browser(opt = {}) {
     AudioWorkletNode: class { constructor() { this.port = {}; } },
     WebSocket: class {
       constructor() { this.readyState = 1; t.sockets.push(this); }
-      send() {}
+      send(daten) { (this.gesendet = this.gesendet || []).push(JSON.parse(daten)); }
       close() { this.readyState = 3; }
     },
   };
@@ -83,10 +82,11 @@ async function browser(opt = {}) {
     el: (tag, attrs, text) => new Element(tag, attrs, text),
     mitIcon: (tag, attrs, icon, text) => { const e = new Element(tag, attrs); e.appendChild(new Element("span", {}, text)); return e; },
     toast: () => {},
+    orbKnopf: (titel, klick) => { t.orb = { titel, klick }; },
     zustand: (zustand) => w.dispatchEvent(new w.CustomEvent("jarvis-zustand", { detail: { zustand } })),
     api: async (pfad) => {
-      if (pfad === "/api/einstellungen") return { ok: true, werte: { mikro: "immer", stimme: "browser" } };
-      if (pfad === "/api/plugin/geminilive/status") return { ok: true, modus: opt.modus || "gemini_live" };
+      if (pfad === "/api/einstellungen") return { ok: true, werte: { mikro: "immer", stimme: "browser", sprachmodus: opt.modus || "gemini_live" } };
+      if (pfad === "/api/plugin/geminilive/status") return { ok: true, modus: opt.modus || "gemini_live", weckwort: opt.weckwort };
       if (pfad === "/api/plugin/geminilive/start") return t.start || { ok: true, token: "t", sitzung: "s", modell: "m", stimme: "v", anweisung: "", werkzeuge: [] };
       return { ok: true };
     },
@@ -202,6 +202,39 @@ const FAELLE = {
     assert.ok(t.chat().startsWith("Gemini-Kontingent erschöpft"), t.chat());
     assert.strictEqual(t.knoepfe().length, 1);
     assert.deepStrictEqual(t.gesagt, []);
+  },
+  async "window tools are drawn in the browser and answered to Gemini"() {
+    const t = await browser();
+    const gezeigt = [];
+    t.w.Leinwand = { zeigen: (a) => { gezeigt.push(["zeigen", a.fenster]); return "wird angezeigt"; },
+      schliessen: (a) => { gezeigt.push(["schliessen", a.fenster]); return "Geschlossen"; } };
+    await t.anrufen();
+    await t.verbunden();
+    const s = t.sockets[0];
+    await s.onmessage({ data: JSON.stringify({ toolCall: { functionCalls: [
+      { id: "1", name: "leinwand_zeigen", args: { titel: "Plan", art: "liste", fenster: "plan" } },
+      { id: "2", name: "leinwand_schliessen", args: { fenster: "plan" } }] } }) });
+    await warten();
+    assert.deepStrictEqual(gezeigt, [["zeigen", "plan"], ["schliessen", "plan"]]);
+    const antworten = s.gesendet.filter((m) => m.toolResponse).map((m) => m.toolResponse.functionResponses[0]);
+    assert.deepStrictEqual(antworten.map((a) => [a.name, a.response.result]),
+      [["leinwand_zeigen", "wird angezeigt"], ["leinwand_schliessen", "Geschlossen"]]);
+    assert.strictEqual(t.chat(), "Fenster: Plan Wieder zeigen", "one line in the chat, only for showing");
+  },
+  async "a click on the orb starts and ends the call, its tooltip says what the click does"() {
+    const t = await browser({ weckwort: { an: true } });
+    assert.strictEqual(t.orb.titel, "Klicken für Live · oder sag „Hey Jarvis“");
+    t.orb.klick();
+    await warten();
+    await t.verbunden();
+    assert.strictEqual(t.L.aktiv(), true);
+    assert.strictEqual(t.orb.titel, "Klicken zum Auflegen");
+    t.orb.klick();
+    await warten();
+    assert.strictEqual(t.L.aktiv(), false);
+    assert.strictEqual(t.orb.titel, "Klicken für Live · oder sag „Hey Jarvis“");
+    t.w.Jarvis.liveWeckwort(false);                          // switched off in the settings, or a paired phone
+    assert.strictEqual(t.orb.titel, "Klicken für Live");
   },
   async "the classic path has one interface: listen, stop, speak"() {
     const t = await browser({ modus: "klassisch" });

@@ -85,9 +85,18 @@ try {
     } elseif (-not (Test-Path -LiteralPath $JarvisKonfig.BonsaiProgramm) -or -not (Test-Path -LiteralPath $JarvisKonfig.BonsaiModell)) {
         Write-Protokoll "Bonsai: Programm oder Modell nicht gefunden (siehe $Konfig). Jarvis startet ohne lokale KI."
     } else {
-        $argumente = '-m "{0}" --alias {1} --host 127.0.0.1 --port {2} {3} --log-file "{4}"' -f `
+        $bild = ""
+        if ($JarvisKonfig.BonsaiBildModul) {
+            if (Test-Path -LiteralPath $JarvisKonfig.BonsaiBildModul) {
+                $bild = '--mmproj "{0}" {1}' -f $JarvisKonfig.BonsaiBildModul, $JarvisKonfig.BonsaiBildArgumente
+            } else {
+                Write-Protokoll "Bonsai: Bild-Modul nicht gefunden (siehe $Konfig). Bonsai startet ohne Bilder."
+            }
+        }
+        # the vision options come first: llama.cpp takes the last word, so BonsaiArgumente can overrule them
+        $argumente = '-m "{0}" --alias {1} --host 127.0.0.1 --port {2} {5} {3} --log-file "{4}"' -f `
             $JarvisKonfig.BonsaiModell, $JarvisKonfig.BonsaiName, $bp, $JarvisKonfig.BonsaiArgumente,
-            (Join-Path $daten "bonsai.log")
+            (Join-Path $daten "bonsai.log"), $bild
         $prozess = Start-Process -FilePath $JarvisKonfig.BonsaiProgramm -ArgumentList $argumente `
             -WorkingDirectory (Split-Path -Parent $JarvisKonfig.BonsaiProgramm) -WindowStyle Hidden -PassThru
         Write-Protokoll "Bonsai: gestartet (PID $($prozess.Id)), warte auf /health ..."

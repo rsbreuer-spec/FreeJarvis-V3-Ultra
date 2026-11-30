@@ -48,12 +48,13 @@ def uebersicht(app, s):
         zeile("Spracheingabe", "mikro", "läuft über einen Online-Dienst des Browsers (Chrome: Google, Edge: Microsoft)"
               + (", nur wenn du das Mikrofon einschaltest." if s.get("mikro") == "aus" else "."), True)
     st = s.get("stimme")
-    if ersatz and st == "browser" and stimme and not stimme.piper_grund(s):
-        st = "piper"                      # the fallback voice speaks instead of the browser voice
+    if ersatz and st == "browser" and stimme and not stimme.lokal_grund(s):
+        st = "phonon"                     # the fallback voice speaks instead of the browser voice
     if st == "aus":
         zeile("Sprachausgabe", "stimme", "aus.", False)
-    elif st == "piper":
-        zeile("Sprachausgabe", "stimme", "Piper spricht auf deinem PC.", False)
+    elif st in ("phonon", "piper"):
+        name = "Phonon" if stimme and stimme.lokal_name(s) == "phonon" else "Piper"
+        zeile("Sprachausgabe", "stimme", "%s spricht auf deinem PC." % name, False)
     elif st == "elevenlabs" and not strikt:
         zeile("Sprachausgabe", "stimme", "Antworten aus der Cloud gehen zum Vorlesen an ElevenLabs"
               + (", lokale Antworten auch." if s.get("stimme_lokal_cloud") else ". Lokale Antworten liest der Browser."), True)
@@ -67,10 +68,16 @@ def uebersicht(app, s):
               "IP und den Kartenausschnitt) kommen aus dem Internet.", True)
     if s.get("websuche") and not strikt:
         if s.get("suche_dienst") in ("duckduckgo", "openrouter"):
+            ersatz = ["Tavily"] if s.get("tavily_key") else []
+            if s.get("suche_openrouter_ersatz") and s.get("openrouter_key"):
+                ersatz.append("OpenRouter (kostet je Suche)")
             ziel = "OpenRouter (kostet je Suche)" if s.get("suche_dienst") == "openrouter" else \
-                "DuckDuckGo" + (", ersatzweise an OpenRouter (kostet je Suche)" if s.get("openrouter_key") else "")
+                "DuckDuckGo" + (", ersatzweise an " + " bzw. ".join(ersatz) if ersatz else "")
             zeile("Websuche", "suche", "Suchbegriffe gehen an %s; beim Lesen einer Seite sieht deren Betreiber deine IP. "
                   "Bei privaten Daten wird nicht gesucht." % ziel, True)
+        elif s.get("suche_dienst") == "tavily" and s.get("tavily_key"):
+            zeile("Websuche", "suche", "Suchbegriffe gehen an Tavily (tavily.com, mit deinem Schlüssel); beim Lesen einer "
+                  "Seite sieht deren Betreiber deine IP. Bei privaten Daten wird nicht gesucht.", True)
         elif s.get("suche_dienst") == "searxng" and s.get("suche_url"):
             zeile("Websuche", "suche", "Suchbegriffe gehen an deine SearXNG-Instanz, die damit Suchmaschinen fragt. "
                   "Bei privaten Daten wird nicht gesucht.", True)
@@ -81,9 +88,10 @@ def uebersicht(app, s):
         zeile("PC-Steuerung", "pc", ("Ordnerlisten und gelesene Dateien gehen an %s." % wohin) if pc else
               "Dateiinhalte bleiben auf deinem PC" + (" (Lesen geht nur mit lokaler KI)." if cloud else "."), pc)
     if s.get("sehen_an"):
-        sc = s.get("sehen_anbieter") == "wie_ki" and s.get("sehen_cloud") and cloud
+        bild = s.get("sehen_anbieter")
+        sc = s.get("sehen_cloud") and ((bild == "wie_ki" and cloud) or (bild == "gemini" and not strikt))
         zeile("Kamera & Bildschirm", "auge", "Fotos gehen an die Cloud-KI, nur auf deinen Klick." if sc else
-              "Fotos sieht nur die lokale KI, nur auf deinen Klick.", sc)
+              "Fotos sieht nur die lokale KI, auf deinen Klick oder wenn du im Chat danach fragst.", sc)
     if s.get("mail_an"):
         mc = cloud and s.get("mail_cloud")
         zeile("Mail", "mail", "Mails werden von deinem Postfach gelesen" + (" und an %s gegeben." % wohin if mc else

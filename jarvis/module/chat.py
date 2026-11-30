@@ -226,7 +226,7 @@ def einrichten(app):
         erzwingen = a.daten.get("erzwingen_cloud") is True
         senden = a.strom()
         try:
-            gespraech_fuehren(app, gs, g, text, erzwingen, senden)
+            gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=a.geraet is None)
         except Abgebrochen:
             pass
         return None
@@ -285,7 +285,9 @@ def cloud_zum_denken(s, kosten, frage, vorher):
     return a, modell
 
 
-def gespraech_fuehren(app, gs, g, text, erzwingen, senden):
+def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False):
+    """am_pc: the message was typed or spoken in the page on this PC. Only then may the AI ask for a camera picture
+    (never for a paired device or a schedule)."""
     s = app.einstellungen.alle()
     s["_anlass"] = denken.anlass(text)                    # "auto": think about this message? (bots see it too)
     kosten = app.dienste.get("kosten")
@@ -534,11 +536,27 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden):
         teile.append(t)
         senden({"t": "delta", "text": t})
 
+    # Camera: only a local AI may look on its own, asked at this PC, in a round without foreign text
+    sehen = app.dienste.get("sehen")
+    sehen_fehlt = sehen.hindernis(s) if sehen and am_pc and not cloud else ""
+
+    def kamera_grund():
+        """Why the AI cannot look in this round, "" if it can."""
+        if not am_pc:
+            return "Die Kamera nutze ich nur für Nachrichten aus der Seite am PC selbst"
+        if cloud:
+            return "Gerade antwortet eine Cloud-KI, und von selbst schaue ich nur mit der lokalen KI"
+        if zustand["fremd"]:
+            return "In dieser Runde wurde fremder Text gelesen, zum Beispiel aus dem Web oder einer Datei"
+        return sehen_fehlt
+
     def system_fuer(extra=(), pc_weiter=True, mit_team=True, darf_suchen=True):
         art = "claude" if s.get("_claude_websuche") and darf_suchen else ("marke" if searx and darf_suchen and not gesucht else "")
+        grund = kamera_grund() if sehen else ""
         return prompt.system(s, mem, kontext + list(extra), team=sichtbar if mit_team else (),
                              delegieren=bool(s.get("bot_delegieren")) and mit_team, suche=art,
-                             pc_text=pc.prompt(s) if pc_an and pc_weiter and not pcb else "")
+                             pc_text=pc.prompt(s) if pc_an and pc_weiter and not pcb else "",
+                             kamera=(prompt.KAMERA_NEIN % grund if grund else prompt.KAMERA_JA) if sehen else "")
 
     filt = Filter()
     try:
@@ -556,6 +574,20 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden):
     if fehler:
         sichern(True)
         return senden({"t": "fehler", "text": fehler})
+
+    # Die KI will durch die Kamera sehen ([kamera: Frage]): Der Browser holt EIN Bild vom Raumwächter und schickt es an
+    # /api/sehen. Die Antwort kommt von dort, deshalb endet diese Runde hier.
+    if filt.gesammelt["kamera"] and sehen:
+        grund = kamera_grund()
+        if grund:
+            luecke()
+            sagen("Ich kann gerade nicht durch die Kamera sehen. %s." % grund)
+        else:
+            antwort = sichern()                   # saved first: /api/sehen adds its answer to this conversation
+            # "sehen_bot" is the event the chat page already hands to sinne.js; "selbst" means: no click needed
+            senden({"t": "aktion", "typ": "sehen_bot", "selbst": True, "quelle": "kamera", "gespraech": g["id"],
+                    "frage": (filt.gesammelt["kamera"][0] or text)[:1000]})
+            return senden({"t": "fertig", "text": antwort, "index": len(g["nachrichten"]) - 1})
 
     # PC-Steuerung: Die KI hat eine Aktion verlangt ([pc: aktion | ziel | inhalt]). Höchstens 4 Schritte, jede Aktion
     # pro Runde nur einmal (sonst Endlosschleifen bei manchen Modellen, Meldung aus der Community zu 2.1).

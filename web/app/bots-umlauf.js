@@ -37,7 +37,9 @@
   // Halbe Breite der freien Bühne zwischen Widgets und Chat: dort bleiben die Bahnen (nicht hinter dem Chat)
   const freiHalb = () => Math.max(120, J.buehne().breite / 2);
   function geo() {
-    const o = mitte(), half = freiHalb(), R = Math.max(70, Math.min(o.r || 150, half * 0.62)), k = clamp(Math.min(B.w, B.h) / 900, 0.65, 1.2);
+    // around a small orb (app/fenster.js) the bots and their orbits shrink with it
+    const o = mitte(), half = freiHalb(), R = Math.max(40, Math.min(o.r || 150, half * 0.62)),
+      k = clamp(Math.min(B.w, B.h) / 900, 0.65, 1.2) * clamp(half / 300, 0.45, 1);
     return { x: o.x, y: o.y, R, k, sq: 0.42, maxRf: Math.max(1.1, Math.min((half * 0.9) / R, (B.h * 0.42) / (R * 0.42))) };
   }
   const radius = (b, g) => 26 * g.k * clamp(+b.cfg.groesse || 1, 0.4, 2.5);

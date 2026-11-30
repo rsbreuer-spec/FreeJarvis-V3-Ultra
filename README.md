@@ -113,8 +113,9 @@ Weitere Möglichkeiten:
 - **Persönlichkeit:** Profile anlegen, dann `Persönlichkeit: Name`.
 - **Kamera und Bildschirm:** Einstellungen, Sehen. Dann die Kamera- oder Bildschirm-Taste oben im Chat; Frage vorher ins Eingabefeld
   schreiben, „Objekte“ ankreuzen für Markierungen. Für lokal ein Bildmodell laden, z. B. `ollama pull gemma3`.
-- **Gesicht und Gesten:** Einstellungen, Sehen. Die Gesicht-Taste erkennt oder lernt an (nur Merkmalswerte,
-  kein Foto), die Hand-Taste schaltet die Gesten an (Faust = Stopp).
+- **Gesicht und Gesten:** Einstellungen, Sehen. Angelernt wird in der Einrichtung, Schritt „Kamera“ (frontal, halb
+  links, halb rechts; nur Merkmalswerte, kein Foto). Die Gesicht-Taste erkennt nur, die Hand-Taste schaltet die
+  Gesten an (Faust = Stopp).
 - **Twitch:** Einstellungen, Twitch: Kanal eintragen. Jarvis antwortet, wenn ihn jemand im Chat anspricht.
 - **Zeitpläne:** Einstellungen, Zeitpläne. Zum Beispiel werktags 07:00 „Guten Morgen“ (Briefing). Läuft ohne Mensch,
   deshalb werden alle Freigaben automatisch abgelehnt.

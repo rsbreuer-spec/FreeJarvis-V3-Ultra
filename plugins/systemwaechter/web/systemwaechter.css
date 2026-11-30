@@ -1,0 +1,28 @@
+/* Systemwächter plugin: the widget in the Zentrale. The window is the container "fenster" (app/zentrale.css). */
+.w-systemwaechter .sw-werte { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 8px; }
+.w-systemwaechter .sw-werte > span { display: flex; flex-direction: column; }
+.w-systemwaechter .sw-werte b { font-size: clamp(14px, 6cqw, 28px); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.w-systemwaechter .sw-meldungen { display: grid; gap: 8px; }
+.w-systemwaechter .sw-meldung { border: 1px solid var(--rand); border-left: 3px solid var(--akzent); border-radius: 8px; padding: 8px 10px; background: var(--flaeche-2); }
+.w-systemwaechter .sw-meldung.problem { border-left-color: var(--warn); }
+.w-systemwaechter .sw-kopf { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; }
+.w-systemwaechter .sw-kopf small { white-space: nowrap; }
+.w-systemwaechter .sw-meldung p { margin: 4px 0 0; font-size: 13px; line-height: 1.4; }
+.w-systemwaechter .sw-wahl { display: flex; flex-wrap: wrap; gap: 6px; }
+.kachel .w-systemwaechter .sw-wahl .knopf.klein { width: auto; flex: 1 1 90px; }
+.kachel .w-systemwaechter ul { list-style: none; margin: 2px 0 0; padding: 0; font-size: 12px; }
+.w-systemwaechter .sw-erledigt:not(:empty), .w-systemwaechter .sw-top:not(:empty) { margin-top: 10px; }
+.w-systemwaechter .sw-erledigt li { display: flex; gap: 8px; padding: 2px 0; }
+.w-systemwaechter .sw-erledigt li small { flex: none; font-variant-numeric: tabular-nums; }
+.w-systemwaechter .sw-top li { display: flex; justify-content: space-between; gap: 8px; }
+.w-systemwaechter .sw-top li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-systemwaechter .sw-top li b { flex: none; font-weight: 500; font-variant-numeric: tabular-nums; }
+.w-systemwaechter .sw-ruhe[hidden] { display: none; }
+@media (min-width: 900px) {
+  /* the biggest programs only in a window the user has made tall */
+  .fenster:not(.fest) .w-systemwaechter .sw-top { display: none; }
+  /* an unresized window must not grow over the whole screen: many messages scroll */
+  .fenster:not(.fest) .w-systemwaechter .sw-meldungen { max-height: 46vh; overflow: auto; }
+  .fenster.fest .w-systemwaechter > .sw-meldungen { flex-shrink: 0; }
+}
+@container fenster (min-width: 460px) { .w-systemwaechter .sw-meldungen { grid-template-columns: 1fr 1fr; align-items: start; } }

@@ -4,8 +4,10 @@
 .waechter.aktiv { background: var(--akzent-weich); color: var(--akzent-glanz); }
 .waechter .knopf.klein { padding: 3px 10px; font-size: .9em; }
 .waechter select { background: var(--flaeche); color: var(--text); border: 1px solid var(--rand); border-radius: 8px; font: inherit; max-width: 160px; }
-.zentrale .oben .waechter { margin-left: 0; }
-.zentrale .oben .waechter > span { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
-.zentrale .oben .waechter select { width: auto; max-width: 130px; padding: 2px 6px; }
-@media (max-width: 1300px) { .zentrale .oben .waechter select { display: none; } }
+.zentrale .oben .waechter { margin-left: 0; min-width: 0; }
+.zentrale .oben .waechter > span { min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.zentrale .oben .waechter select { width: auto; max-width: 200px; padding: 2px 6px; }
+/* no picture: the whole hint stays visible if there is room for it */
+.waechter.warnung { color: var(--warn); }
+.zentrale .oben .waechter.warnung > span { max-width: none; }
 @media (max-width: 760px) { .zentrale .oben .waechter { display: none; } }

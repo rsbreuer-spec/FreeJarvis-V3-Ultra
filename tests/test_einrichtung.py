@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -302,6 +303,15 @@ class MitPlugins(unittest.TestCase):
         for k in schluessel:
             self.assertIn(k, js)
             self.assertIn(k, app.einstellungen.optionen)
+
+
+@unittest.skipUnless(shutil.which("node"), "node ist nicht installiert")
+class KameraSchritt(unittest.TestCase):
+    def test_kamerawahl_und_drei_winkel(self):
+        """The camera step in a stand-in browser: camera choice, guided capture, Jarvis not reachable."""
+        r = subprocess.run([shutil.which("node"), os.path.join(helfer.WURZEL, "tests", "einrichtung_kamera.js")],
+                           capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 if __name__ == "__main__":

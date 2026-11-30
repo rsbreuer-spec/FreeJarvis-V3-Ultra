@@ -111,7 +111,8 @@
     K.puls *= Math.exp(-dt0 * 2);
 
     const { x: cx, y: cy, breite: frei, hoehe: hoch } = window.Jarvis.buehne();     // app/shell.js
-    const R = Math.max(64, Math.min(hoch, frei) * 0.235);       // the outer scale (2.13 R) just fits the stage
+    const R = Math.max(30, Math.min(hoch, frei) * 0.235);       // the outer scale (2.13 R) just fits the stage
+    const fein = Math.min(1, R / 110);                          // a small orb: thinner rings, smaller effects of the mouse
     window.JarvisOrbit = { x: cx, y: cy, r: R * 1.5 };
 
     // Maus: weich folgen, Neigung der Kugel
@@ -161,8 +162,8 @@
       const rr = R * zusammen * (1 + welle + Math.sin(K.t * 1.7 + p.ph) * 0.01);
       let [sx, sy] = proj(q3, rr);
       if (M.an > 0.02) {
-        const dx = sx - M.sx, dy = sy - M.sy, d2 = dx * dx + dy * dy, RM = 130;
-        if (d2 < RM * RM && d2 > 0.1) { const d = Math.sqrt(d2), f = (1 - d / RM) ** 2 * M.an * 30; sx += dx / d * f; sy += dy / d * f; }
+        const dx = sx - M.sx, dy = sy - M.sy, d2 = dx * dx + dy * dy, RM = 130 * fein;
+        if (d2 < RM * RM && d2 > 0.1) { const d = Math.sqrt(d2), f = (1 - d / RM) ** 2 * M.an * 30 * fein; sx += dx / d * f; sy += dy / d * f; }
       }
       for (const w of M.wellen) {
         const dx = sx - w.x, dy = sy - w.y, d = Math.hypot(dx, dy) || 1, df = d - w.t * 520;
@@ -253,7 +254,7 @@
 
     // 6. HUD
     const ring = (r, breite, a, start, laenge, strich) => {
-      ctx.strokeStyle = rgba(a, 0.35); ctx.lineWidth = breite; ctx.setLineDash(strich || []);
+      ctx.strokeStyle = rgba(a, 0.35); ctx.lineWidth = breite * fein; ctx.setLineDash(strich || []);
       ctx.beginPath(); ctx.arc(cx, cy, r, start, start + laenge); ctx.stroke();
     };
     ctx.globalAlpha = 1;
@@ -263,7 +264,7 @@
     ring(r1, 3, 0.55, K.t * 0.2 + TAU * 0.88, TAU * 0.025);
     ring(r2, 1, 0.22, -K.t * 0.12, TAU, [1, 5]);
     // segmentierter Ring
-    ctx.lineWidth = 5; ctx.setLineDash([]);
+    ctx.lineWidth = 5 * fein; ctx.setLineDash([]);
     for (let i = 0; i < 40; i++) {
       const w = -K.t * (0.1 + K.denken * 0.8) + i / 40 * TAU, an = (Math.sin(i * 1.7 + K.t * (1.2 + K.denken * 4)) + 1) / 2;
       ctx.strokeStyle = rgba(0.06 + an * (0.18 + K.denken * 0.25), 0.3);
@@ -272,7 +273,7 @@
     // Lauflichter auf dem segmentierten Ring
     for (let i = 0; i < 2; i++) {
       const w = K.t * (0.55 + K.denken * 1.6) + i * Math.PI;
-      leuchten(SPR.hell, cx + Math.cos(w) * r3, cy + Math.sin(w) * r3, 14, 0.9);
+      leuchten(SPR.hell, cx + Math.cos(w) * r3, cy + Math.sin(w) * r3, 14 * fein, 0.9);
       ring(r3, 2, 0.6, w - 0.5, 0.5);
     }
     // Skala

@@ -6,12 +6,13 @@
 (function () {
   const J = window.Jarvis;
   const $ = (id) => document.getElementById(id);
+  const T = window.JarvisEinstTexte;      // plain words and layout rules (einstellungen-texte.js)
   const BEREICHE = [
-    ["allgemein", "allgemein", "Allgemein"], ["ki", "ki", "KI & Modelle"], ["persona", "persona", "Persönlichkeit"], ["aussehen", "aussehen", "Aussehen"],
-    ["stimme", "stimme", "Stimme & Mikrofon"], ["gedaechtnis", "gehirn", "Gedächtnis"], ["befehle", "befehle", "Befehle & Links"],
-    ["bots", "team", "Bots (dein KI-Team)"], ["agenten", "agenten", "Missionen"], ["zeitplaene", "zeitplaene", "Zeitpläne"], ["websuche", "suche", "Websuche"],
+    ["allgemein", "allgemein", "Allgemein"], ["ki", "ki", "KI & Modelle"], ["lokalki", "tempo", "Lokale KI (Bonsai)"], ["persona", "persona", "Persönlichkeit"], ["aussehen", "aussehen", "Aussehen"],
+    ["stimme", "stimme", "Stimme & Mikrofon"], ["geminilive", "sprache", "Gemini Live (Sprache)"], ["gedaechtnis", "gehirn", "Gedächtnis"], ["befehle", "befehle", "Befehle & Links"],
+    ["bots", "team", "Bots (dein KI-Team)"], ["agenten", "agenten", "Missionen"], ["zeitplaene", "zeitplaene", "Zeitpläne"], ["claudecode", "code", "Claude Code & Projekte"], ["websuche", "suche", "Websuche"],
     ["welt", "welt", "Nachrichten & Welt"], ["homeassistant", "haus", "Home Assistant"], ["pc", "pc", "PC-Steuerung"], ["mail", "mail", "Mail"],
-    ["sehen", "auge", "Kamera, Gesicht, Gesten"], ["twitch", "stream", "Twitch"], ["kosten", "euro", "Kosten"], ["datenschutz", "schild", "Datenschutz"],
+    ["sehen", "auge", "Kamera, Gesicht, Gesten"], ["anwesenheit", "check", "Raumwächter"], ["systemwaechter", "schild", "Systemwächter"],["twitch", "stream", "Twitch"], ["kosten", "euro", "Kosten"], ["datenschutz", "schild", "Datenschutz"],
     ["netz", "netz", "Netz"], ["_gedaechtnis", "notiz", "Notizen verwalten"], ["_gesichter", "gesicht", "Gesichter verwalten"],
     ["_geraete", "handy", "Geräte (Handy)"], ["_tempo", "tempo", "Tempo & Hardware"], ["_plugins", "plugin", "Updates & Plugins"],
     ["_ueber", "info", "Über & Lizenz"],
@@ -32,6 +33,8 @@
       "„Öffne YouTube“ oder eine eigene Routine „Feierabend“, die mehrere Dinge nacheinander tut."],
   };
   const FARBEN = ["#36d6ff", "#4f8cff", "#a66bff", "#ff5fa2", "#ff7a2f", "#ffc65d", "#5dffa8", "#e8f1f8"];
+  const WIDGETS = { uhr: "Zeit", wetter: "Wetter", system: "System", netzwerk: "Netzwerk", kosten: "Kosten", ki: "KI-Schalter",
+    systemwaechter: "Systemwächter", gedaechtnis: "Gedächtnis" };
   let schema = [], werte = {}, aktiv = "allgemein", status = {};
 
   function schalter(wert) {
@@ -44,6 +47,8 @@
   function feld(o, wert) {
     if (o.typ === "bool") { const [box, inp] = schalter(wert); return [box, () => inp.checked]; }
     if (o.schluessel === "oberflaeche" && window.JarvisThemen) return galerie(o, wert);
+    if (o.schluessel === "sehen_anbieter") return bildKi(o, wert);
+    if (o.schluessel === "widgets") return widgetWahl(wert || []);
     if (o.typ === "wahl" && !o._tabelle && o.wahl.length <= 4 && o.wahl.every((w) => ((o.namen && o.namen[w]) || w || "x").length <= 26)) return segmente(o, wert);
     if (o.typ === "wahl") {
       const s = J.el("select");
@@ -83,6 +88,22 @@
     }
     const inp = J.el("input", { type: o.typ === "url" ? "url" : "text", value: wert || "", maxlength: o.max_laenge, spellcheck: "false" });
     return [inp, () => inp.value];
+  }
+
+  // Widgets of the Zentrale: one box each (names as in app/widgets.js). Entries this page does not know stay.
+  function widgetWahl(wert) {
+    const box = J.el("div", { class: "chips", role: "group", "aria-label": "Widgets" }), haken = [];
+    for (const [id, titel] of Object.entries(WIDGETS)) {
+      const zeile = J.el("label"), inp = J.el("input", { type: "checkbox", value: id });
+      inp.checked = wert.includes(id);
+      zeile.append(inp, J.el("span", {}, titel));
+      box.appendChild(zeile);
+      haken.push(inp);
+    }
+    return [box, () => {                                     // the order of the saved list is kept
+      const an = haken.filter((x) => x.checked).map((x) => x.value);
+      return wert.filter((id) => !(id in WIDGETS) || an.includes(id)).concat(an.filter((id) => !wert.includes(id)));
+    }];
   }
 
   // Schieberegler mit Zahl daneben (beides bleibt verbunden). Für Werte, die man eher „fühlt“ als eintippt.
@@ -146,35 +167,103 @@
   }
 
   // Liste von Einträgen mit festen Feldern (Routinen, Links, Ordner, Zeitpläne, Profile …)
+  // Ordner und Programme (PC-Steuerung) bekommen neben dem Pfad „Durchsuchen…“: den Auswahl-Dialog von Windows.
   function tabelle(o, liste) {
-    const box = J.el("div"), tab = J.el("table", { class: "tabelle" }), kopf = J.el("tr"), leser = [];
+    const art = T.AUSWAHL[o.schluessel];
+    const box = J.el("div"), tab = J.el("table", { class: "tabelle" + (art ? " pfade" : "") }), kopf = J.el("tr"), leser = [];
     for (const f of o.felder) kopf.appendChild(J.el("th", {}, f.titel));
     kopf.appendChild(J.el("th"));
     tab.appendChild(kopf);
+    const leer = art ? J.el("p", { class: "leise leer-hinweis" }, "Noch nichts freigegeben.") : null;
+    const leerZeigen = () => { if (leer) { leer.hidden = leser.length > 0; tab.hidden = !leser.length; } };
     function zeile(eintrag) {
-      const tr = J.el("tr"), lesen = {};
+      const tr = J.el("tr"), lesen = {}, felder = {};
       for (const f of o.felder) {
         const [el, l] = feld(Object.assign({}, f, { max_laenge: Math.min(f.max_laenge || 200, 300), _tabelle: true }), eintrag[f.schluessel] ?? f.standard);
-        lesen[f.schluessel] = l;
+        lesen[f.schluessel] = l; felder[f.schluessel] = el;
+        el.setAttribute("aria-label", f.titel);
         const td = J.el("td"); td.appendChild(el); tr.appendChild(td);
+      }
+      if (art && felder.pfad && !status.geraet) {         // the dialog opens on the PC, so no button on paired devices
+        const zelle = felder.pfad.parentNode, reihe = J.el("div", { class: "pfad-wahl" });
+        felder.pfad.setAttribute("placeholder", art === "ordner" ? "z. B. C:\\Users\\…\\Documents" : "z. B. C:\\…\\programm.exe");
+        reihe.append(felder.pfad, durchsuchen(art, felder));
+        zelle.appendChild(reihe);
       }
       const weg = J.el("button", { type: "button", class: "knopf leer klein", title: "Zeile löschen", "aria-label": "Zeile löschen" }); weg.appendChild(J.icon("x"));
       const eintragLeser = () => Object.fromEntries(Object.entries(lesen).map(([k, l]) => [k, l()]));
       leser.push(eintragLeser);
-      weg.addEventListener("click", () => { tr.remove(); leser.splice(leser.indexOf(eintragLeser), 1); });
+      weg.addEventListener("click", () => { tr.remove(); leser.splice(leser.indexOf(eintragLeser), 1); leerZeigen(); });
       const td = J.el("td"); td.appendChild(weg); tr.appendChild(td);
       tab.appendChild(tr);
+      leerZeigen();
     }
     liste.forEach(zeile);
-    const neu = J.mitIcon("button", { type: "button", class: "knopf leer" }, "plus", "Zeile");
+    const neu = J.mitIcon("button", { type: "button", class: "knopf leer" }, "plus",
+      art === "ordner" ? "Ordner hinzufügen" : art === "programm" ? "Programm hinzufügen" : "Zeile");
     neu.addEventListener("click", () => zeile({}));
-    box.append(tab, neu);
-    return [box, () => leser.map((l) => l())];
+    box.append(tab);
+    if (leer) box.appendChild(leer);
+    box.appendChild(neu);
+    leerZeigen();
+    return [box, () => { const z = leser.map((l) => l()); return art ? T.pfadZeilen(z) : z; }];
+  }
+
+  // Opens the Windows dialog on this PC and puts the choice into the row. The name is filled in only while empty.
+  function durchsuchen(art, felder) {
+    const b = J.el("button", { type: "button", class: "knopf leer durchsuchen" }, "Durchsuchen…");
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      J.toast("Das Auswahl-Fenster öffnet sich auf dem PC (siehe auch die Taskleiste).", false, 4000);
+      const r = await J.api("/api/pc/waehlen", { art });
+      b.disabled = false;
+      if (r.ok) {
+        felder.pfad.value = r.pfad;
+        if (felder.name && !felder.name.value.trim()) felder.name.value = r.name || T.nameAusPfad(r.pfad);
+        J.toast("Übernommen. Zum Behalten unten auf „Speichern“ klicken.", false, 4000);
+      } else if (!r.abgebrochen) J.toast(r.fehler || "Auswahl nicht möglich.", true, 7000);
+    });
+    return b;
+  }
+
+  // Bild-KI: Auswahl mit ehrlichem Stand darunter (ist „lokal“ überhaupt eingerichtet, fehlt der Gemini-Schlüssel?)
+  function bildKi(o, wert) {
+    const box = J.el("div", { class: "bild-ki" });
+    const [wahl, lesen] = segmente(T.bildWahl(o, wert), wert);
+    const stand = J.el("p", { class: "leise stand", role: "status" }, "Prüfe, was bereit ist …");
+    box.append(wahl, stand);
+    let s = null;
+    box.dataset.wahl = lesen();
+    const zeigen = () => {
+      box.dataset.wahl = lesen();
+      box.dispatchEvent(new Event("change", { bubbles: true }));
+      if (!s) return;
+      if (!s.ok) { stand.textContent = ""; return; }
+      const l = s.lokal;
+      const lokal = l.bereit ? (l.weg === "bonsai" ? "Lokal ist bereit: Bonsai kann Bilder lesen." : "Lokal ist bereit und nutzt Ollama.")
+        : "Lokal geht noch nicht: Bonsai läuft ohne Bild-Modul. Dafür braucht es die Datei Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf (0,6 GB, "
+          + "Hugging Face: prism-ml/Ternary-Bonsai-2.5-27B-GGUF) und beim Start von Bonsai den Zusatz --mmproj mit dem Pfad dieser Datei.";
+      stand.textContent = lesen() === "gemini" ? (s.gemini.schluessel ? "Gemini ist eingerichtet. „Bilder an Cloud-KI“ muss dafür an sein."
+        : "Für Gemini fehlt noch der Zugangsschlüssel (Bereich „KI & Modelle“).") : lesen() === "lokal" ? lokal : "Nutzt dieselbe KI wie der Chat. Sie muss Bilder verstehen.";
+    };
+    wahl.addEventListener("change", zeigen);
+    J.api("/api/sehen/status").then((r) => {
+      s = r;
+      if (r.ok && !r.lokal.bereit) {
+        const knopf = wahl.querySelectorAll("button")[T.bildWahl(o, wert).wahl.indexOf("lokal")];
+        if (knopf) { knopf.textContent += " – noch nicht eingerichtet"; knopf.classList.add("fehlt"); }
+      }
+      zeigen();
+    });
+    return [box, lesen];
   }
 
   function kopf(id, titelExtra) {
     const [, symbol, titel] = BEREICHE.find((b) => b[0] === id) || [0, "info", id];
-    return J.mitIcon("h2", { class: "mit-ic" }, symbol, titelExtra || titel);
+    const teil = document.createDocumentFragment();
+    teil.appendChild(J.mitIcon("h2", { class: "mit-ic" }, symbol, titelExtra || titel));
+    if (T.BEREICHE[id]) teil.appendChild(J.el("p", { class: "zweck" }, T.BEREICHE[id]));
+    return teil;
   }
   function erklaerung(ziel, id) {
     const e = ERKLAERUNG[id];
@@ -186,44 +275,131 @@
     ziel.appendChild(box);
   }
 
+  // One option as a row: title, explanation, input, error line
+  function optionZeile(roh, lesen, quelle) {
+    const o = T.anzeigen(roh);
+    const zeile = J.el("div", { class: "option" + (o.typ === "objekte" || o.schluessel === "oberflaeche" ? " breit" : ""), "data-option": o.schluessel });
+    const lab = J.el("label", { class: "titel" }, o.titel);
+    if (o.hilfe) lab.appendChild(J.el("small", {}, o.hilfe));
+    const [el, l] = feld(o, (quelle || werte)[o.schluessel]);
+    lesen[o.schluessel] = l;
+    zeile.append(lab, el, J.el("div", { class: "fehler", "data-fehler": o.schluessel }));
+    return zeile;
+  }
+  // Rarely needed options, folded away
+  function erweitert(liste, lesen) {
+    const d = J.el("details", { class: "erweitert" });
+    d.appendChild(J.el("summary", {}, "Erweitert (" + liste.length + ") – brauchst du selten"));
+    for (const o of liste) d.appendChild(optionZeile(o, lesen));
+    return d;
+  }
+  // Saves exactly the options of this section. Returns true when the server accepted them.
+  async function speichern(inhalt, lesen, meldung, anpassen) {
+    let neu = {};
+    for (const [k, l] of Object.entries(lesen)) neu[k] = l();
+    if (anpassen) neu = anpassen(neu);
+    inhalt.querySelectorAll("[data-fehler]").forEach((x) => (x.textContent = ""));
+    const r = await J.api("/api/einstellungen", { werte: neu });
+    if (r.ok) {
+      werte = r.werte; J.aussehen(werte);
+      meldung.textContent = r.geaendert.length ? "Gespeichert." + (r.geaendert.some((k) => (schema.find((o) => o.schluessel === k) || {}).neustart) ? " Wirkt nach einem Neustart." : "") : "Keine Änderung.";
+      return true;
+    }
+    meldung.textContent = r.fehler || "Fehler";
+    for (const [k, v] of Object.entries(r.felder || {})) {
+      const f = inhalt.querySelector('[data-fehler="' + k + '"]');
+      if (!f) continue;
+      f.textContent = v;
+      const d = f.closest("details"); if (d) d.open = true;
+    }
+    return false;
+  }
+
   function bereichSchema() {
     const lesen = {}, inhalt = $("inhalt");
     inhalt.replaceChildren(kopf(aktiv));
     erklaerung(inhalt, aktiv);
-    const opts = schema.filter((o) => o.gruppe === aktiv);
-    for (const o of opts) {
-      const zeile = J.el("div", { class: "option" + (o.typ === "objekte" || o.schluessel === "oberflaeche" ? " breit" : "") });
-      const lab = J.el("label", { class: "titel" }, o.titel);
-      if (o.hilfe) lab.appendChild(J.el("small", {}, o.hilfe));
-      const [el, l] = feld(o, werte[o.schluessel]);
-      lesen[o.schluessel] = l;
-      zeile.append(lab, el, J.el("div", { class: "fehler", "data-fehler": o.schluessel }));
-      inhalt.appendChild(zeile);
+    if (aktiv === "mail" && schema.some((o) => o.gruppe === "mail")) return bereichMail(inhalt, lesen);
+    const { basis, mehr } = T.aufteilen(aktiv, schema, werte);
+    for (const o of basis) inhalt.appendChild(optionZeile(o, lesen));
+    if (mehr.length) inhalt.appendChild(erweitert(mehr, lesen));
+    if (aktiv === "sehen") {                    // the permission for the cloud only matters while a cloud AI is chosen
+      const wahl = inhalt.querySelector(".bild-ki"), erlaubnis = inhalt.querySelector('[data-option="sehen_cloud"]');
+      const zeigen = () => { if (erlaubnis) erlaubnis.hidden = (wahl && wahl.dataset.wahl) === "lokal"; };
+      if (wahl) wahl.addEventListener("change", zeigen);
+      zeigen();
     }
     const unten = J.el("div", { class: "leiste-unten" });
-    const speichern = J.el("button", { type: "button", class: "knopf" }, "Speichern");
+    const knopf = J.el("button", { type: "button", class: "knopf" }, "Speichern");
     const meldung = J.el("span", { role: "status" });
-    speichern.addEventListener("click", async () => {
-      const neu = {};
-      for (const [k, l] of Object.entries(lesen)) neu[k] = l();
-      inhalt.querySelectorAll("[data-fehler]").forEach((x) => (x.textContent = ""));
-      const r = await J.api("/api/einstellungen", { werte: neu });
-      if (r.ok) {
-        werte = r.werte; J.aussehen(werte);
-        if (aktiv === "datenschutz") datenschutzBild(inhalt);
-        meldung.textContent = r.geaendert.length ? "Gespeichert." + (r.geaendert.some((k) => (schema.find((o) => o.schluessel === k) || {}).neustart) ? " Wirkt nach einem Neustart." : "") : "Keine Änderung.";
-      } else {
-        meldung.textContent = r.fehler || "Fehler";
-        for (const [k, v] of Object.entries(r.felder || {})) { const f = inhalt.querySelector('[data-fehler="' + k + '"]'); if (f) f.textContent = v; }
-      }
+    knopf.addEventListener("click", async () => {
+      if (await speichern(inhalt, lesen, meldung) && aktiv === "datenschutz") datenschutzBild(inhalt);
     });
-    unten.append(speichern, meldung);
+    unten.append(knopf, meldung);
     if (aktiv === "datenschutz") datenschutzBild(inhalt);
-    if (aktiv === "ki") for (const [a, n] of [["ollama", "Ollama"], ["openai", "ChatGPT"], ["gemini", "Gemini"], ["openrouter", "OpenRouter"], ["claude", "Claude"]]) unten.appendChild(testknopf("Test " + n, "/api/ki/testen", { anbieter: a }));
-    if (aktiv === "mail") unten.appendChild(testknopf("Verbindung testen", "/api/mail/testen", {}));
+    if (aktiv === "ki") for (const [a, n] of [["openai", "lokale KI / ChatGPT"], ["gemini", "Gemini"], ["openrouter", "OpenRouter"], ["claude", "Claude"], ["ollama", "Ollama"]]) {
+      if ((a === "ollama" || a === "claude") && !T.nutzt(werte, a) && !werte[a + "_key"]) continue;     // not in use
+      unten.appendChild(testknopf("Test " + n, "/api/ki/testen", { anbieter: a }));
+    }
     if (aktiv === "stimme") unten.appendChild(testknopf("Ersatz-Stimme prüfen", "/api/hoeren/testen", {}));
-    if (!opts.length) inhalt.appendChild(J.el("p", { class: "leise" }, "Keine Einstellungen in diesem Bereich."));
+    if (!basis.length && !mehr.length) inhalt.appendChild(J.el("p", { class: "leise" }, "Keine Einstellungen in diesem Bereich."));
     else inhalt.appendChild(unten);
+  }
+
+  // Mail: the short Gmail path (address and app password) or, for other providers, with the server settings
+  function bereichMail(inhalt, lesen) {
+    const option = (k) => schema.find((o) => o.schluessel === k);
+    inhalt.appendChild(optionZeile(option("mail_an"), lesen));
+    const wahlZeile = J.el("div", { class: "option" }), flaeche = J.el("div", { class: "mail-flaeche" });
+    let art = T.istGmail(werte) ? "gmail" : "andere";
+    const [wahl, artLesen] = segmente({ titel: "Mail-Anbieter", wahl: ["gmail", "andere"], namen: { gmail: "Gmail", andere: "anderer Anbieter" } }, art);
+    const lab = J.el("label", { class: "titel" }, "Wo liegt dein Postfach?");
+    lab.appendChild(J.el("small", {}, "Bei Gmail reichen deine Adresse und ein App-Passwort, den Rest stellt Jarvis selbst ein."));
+    wahlZeile.append(lab, wahl);
+    // typed values survive switching between the two paths
+    const entwurf = Object.assign({}, werte);
+    let felder = {};
+    function bauen() {
+      felder = {};
+      flaeche.replaceChildren();
+      const gmail = art === "gmail";
+      if (gmail) {
+        const box = J.el("div", { class: "erklaerung gmail" });
+        box.appendChild(J.el("p", {}, "So verbindest du Gmail (einmalig, etwa 3 Minuten):"));
+        const schritte = J.el("ol");
+        for (const s of T.GMAIL.schritte) schritte.appendChild(J.el("li", {}, s));
+        const link = J.el("a", { class: "knopf", href: T.GMAIL.seite, target: "_blank", rel: "noopener noreferrer" }, "Google: App-Passwort erstellen");
+        box.append(schritte, link, J.el("p", { class: "leise" }, T.GMAIL.hinweis));
+        flaeche.appendChild(box);
+      }
+      const keys = gmail ? ["mail_benutzer", "mail_passwort"] : ["mail_benutzer", "mail_passwort", "mail_server", "mail_port", "mail_ssl"];
+      for (const k of keys.concat("mail_cloud")) {
+        if (!option(k)) continue;
+        const o = gmail && k === "mail_benutzer" ? Object.assign({}, option(k), { titel: "Deine Gmail-Adresse" }) : option(k);
+        flaeche.appendChild(optionZeile(o, felder, entwurf));
+      }
+    }
+    wahl.addEventListener("change", () => {
+      for (const [k, l] of Object.entries(felder)) entwurf[k] = l();
+      art = artLesen(); bauen();
+    });
+    bauen();
+    const unten = J.el("div", { class: "leiste-unten" }), meldung = J.el("span", { role: "status" });
+    const sichern = () => speichern(inhalt, Object.assign({}, lesen, felder), meldung, (neu) => T.mailWerte(art, neu));
+    const nur = J.el("button", { type: "button", class: "knopf leer" }, "Speichern");
+    nur.addEventListener("click", sichern);
+    const testen = J.el("button", { type: "button", class: "knopf" }, "Speichern und Verbindung testen");
+    testen.addEventListener("click", async () => {
+      testen.disabled = true;
+      if (await sichern()) {
+        meldung.textContent = "Teste die Verbindung …";
+        const r = await J.api("/api/mail/testen", {});
+        meldung.textContent = r.ok ? "Verbunden. Jarvis kann deine Mails lesen." : "Keine Verbindung: " + (r.text || r.fehler || "unbekannter Fehler");
+      }
+      testen.disabled = false;
+    });
+    unten.append(testen, nur, meldung);
+    inhalt.append(wahlZeile, flaeche, unten);
   }
 
   function testknopf(text, pfad, daten) {
@@ -310,8 +486,8 @@
       const HINWEIS = {
         text: "Antwortet mit Text.", bild: "Braucht als KI „ChatGPT (OpenAI oder kompatibel)“ mit Bild-Modell, z. B. gpt-image-1.",
         sprache: "Antwortet immer in der gewählten Sprache und liest mit passender Stimme vor. Ideal als Dolmetscher oder Sprachlehrer.",
-        sehen: "Fragt vor jedem Foto nach deiner Freigabe. Braucht ein Modell, das Bilder versteht (lokal z. B. gemma3).",
-        suche: "Sucht vor jeder Antwort im Web (Einstellungen → Websuche, SearXNG). Danach braucht jede PC-Aktion einen Klick.",
+        sehen: "Fragt vor jedem Foto nach deiner Freigabe. Braucht eine KI, die Bilder versteht (z. B. Gemini).",
+        suche: "Sucht vor jeder Antwort im Web (Einstellungen → Websuche). Danach braucht jede PC-Aktion einen Klick.",
         code: "Schreibt und erklärt Code, führt aber nie etwas aus. In Missionen schreibt er Dateien nur in seinen Arbeitsordner.",
       };
       const artZeigen = () => {
@@ -401,7 +577,7 @@
   // ---------- Notizen (Gedächtnis)
   async function bereichNotizen() {
     const inhalt = $("inhalt"), r = await J.api("/api/gedaechtnis");
-    inhalt.replaceChildren(kopf("_gedaechtnis"), J.el("p", { class: "leise" }, "Was Jarvis über dich weiß. Thema und Text änderbar, Löschen sofort."));
+    inhalt.replaceChildren(kopf("_gedaechtnis"));
     for (const e of (r.eintraege || []).slice().reverse()) {
       const z = J.el("div", { class: "eintrag" });
       const thema = J.el("input", { type: "text", value: e.thema || "", maxlength: 28, placeholder: "Thema" }); thema.style.maxWidth = "150px";
@@ -420,8 +596,7 @@
   // ---------- Gesichter
   async function bereichGesichter() {
     const inhalt = $("inhalt"), r = await J.api("/api/gesicht");
-    inhalt.replaceChildren(kopf("_gesichter"), J.el("p", { class: "leise" },
-      "Angelernte Personen. Gespeichert sind nur Merkmalswerte (keine Fotos), nur auf diesem PC. Die Erkennung schaltet nichts frei."));
+    inhalt.replaceChildren(kopf("_gesichter"));
     for (const p of r.personen || []) {
       const z = J.el("div", { class: "eintrag" });
       const weg = J.el("button", { type: "button", class: "knopf gefahr" }, "Löschen");
@@ -734,12 +909,14 @@
     const [st, sc, ws, po] = await Promise.all([J.api("/api/status"), J.api("/api/einstellungen/schema"), J.api("/api/einstellungen"), J.api("/api/plugins/oberflaechen")]);
     if (po.ok && window.JarvisThemen) for (const t of po.oberflaechen || []) if (!window.JarvisThemen.some((x) => x.id === t.id)) window.JarvisThemen.push(t);
     if (!st.ok) { $("inhalt").textContent = st.fehler || "Server nicht erreichbar"; return; }
+    status = st;
     $("version").textContent = st.version;
     schema = sc.optionen || []; werte = ws.werte || {};
     J.aussehen(werte);
     const gruppen = new Set(schema.map((o) => o.gruppe));
     const nav = $("reiter");
-    nav.appendChild(J.mitIcon("a", { href: "/einrichtung.html" }, "check", "Einrichtung"));   // the setup assistant
+    // the setup assistant: since the Zentrale has no button of its own for it, this is the way there
+    nav.appendChild(J.mitIcon("a", { href: "/einrichtung.html", class: "einrichtung-start" }, "check", "Einrichtung starten"));
     for (const [id, symbol, titel] of BEREICHE) {
       if (!id.startsWith("_") && !gruppen.has(id)) continue;
       if ((id === "_geraete" || id === "_tempo" || id === "_plugins") && st.geraet) continue;   // Verwaltung und Messung nur am PC

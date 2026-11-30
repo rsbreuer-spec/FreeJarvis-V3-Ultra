@@ -1,7 +1,10 @@
 """Anwesenheit plugin: greet once per pause, unknown faces, absence frees the GPU via lokalki."""
 import datetime
 import importlib.util
+import json
 import os
+import shutil
+import subprocess
 import time
 import unittest
 from unittest import mock
@@ -38,7 +41,7 @@ class AnwesenheitTest(ServerTest):
 
     def setUp(self):
         self.app.einstellungen.aendern({"anwesenheit_an": True, "anwesenheit_pause_stunden": 3.0,
-                                        "anwesenheit_briefing": False, "anwesenheit_unbekannte": "still",
+                                        "anwesenheit_briefing": False,
                                         "anwesenheit_ki_schalter": False, "anwesenheit_weg_minuten": 30})
         self.an = self.app.dienste["anwesenheit"]
         self.an.gesehen.clear()
@@ -66,11 +69,29 @@ class AnwesenheitTest(ServerTest):
         self.assertTrue(self.an.gesehen_melden("Ralph", jetzt=abends)["sagen"].startswith("Guten Abend, Ralph"))
 
     def test_unbekannte(self):
-        self.assertEqual(self.an.gesehen_melden(None)["sagen"], "")
-        self.app.einstellungen.aendern({"anwesenheit_unbekannte": "hallo"})
-        self.assertEqual(self.an.gesehen_melden(None)["sagen"], "Hallo.")
-        self.assertEqual(self.an.gesehen_melden(None)["sagen"], "")          # at most every 10 minutes
-        self.assertNotIn(None, self.an.gesehen)
+        frage = "Hallo! Ich bin Jarvis. Kennen wir uns schon?"
+        t0 = time.time()
+        # a single unmatched face says nothing: only the browser's decision after its search does
+        self.assertEqual(self.an.gesehen_melden(None, jetzt=t0)["sagen"], "")
+        self.assertEqual(self.an.gesehen_melden(None, jetzt=t0, unbekannt=True)["sagen"], frage)
+        self.assertEqual(self.an.gesehen_melden(None, jetzt=t0 + 599, unbekannt=True)["sagen"], "")   # every 10 minutes
+        self.assertEqual(self.an.gesehen_melden(None, jetzt=t0 + 601, unbekannt=True)["sagen"], frage)
+        self.assertEqual(self.an.gesehen, {})
+        self.assertNotIn("anwesenheit_unbekannte", self.app.einstellungen.optionen)
+
+    def test_keine_frage_kurz_nach_einem_bekannten(self):
+        t0 = time.time()
+        self.an.gesehen_melden("Ralph", jetzt=t0)
+        self.assertEqual(self.an.gesehen_melden(None, jetzt=t0 + 300, unbekannt=True)["sagen"], "")
+        self.assertIn("Kennen wir uns", self.an.gesehen_melden(None, jetzt=t0 + 601, unbekannt=True)["sagen"])
+
+    def test_unbekannt_ueber_die_route(self):
+        for koerper in ({"name": ""}, {"name": "", "unbekannt": "ja"}):
+            _, _, j = self.post("/api/plugin/anwesenheit/gesehen", koerper)
+            self.assertEqual(j["sagen"], "", koerper)
+        _, _, j = self.post("/api/plugin/anwesenheit/gesehen", {"name": "", "unbekannt": True})
+        self.assertIn("Kennen wir uns schon?", j["sagen"])
+        self.assertFalse(os.path.exists(os.path.join(self.app.daten, "gesichter.json")), "nothing is ever taught")
 
     def test_abwesenheit_gibt_grafikkarte_frei(self):
         aufrufe = []
@@ -92,6 +113,29 @@ class AnwesenheitTest(ServerTest):
         self.app.dienste["kosten"].buchen_fest("gemini", "x", 0.5, True)
         r = self.an.gesehen_melden("Ralph")
         self.assertIn("Euro für Cloud-KI", r["sagen"])
+
+
+NODE = shutil.which("node")
+
+
+@unittest.skipUnless(NODE, "node ist nicht installiert")
+class WaechterLogTest(unittest.TestCase):
+    def test_waechter_schreibt_ins_diagnose_log(self):
+        """waechter.js in a stand-in browser; every entry must pass the server of the wake word log unshortened."""
+        r = subprocess.run([NODE, os.path.join(WURZEL, "tests", "waechter.js")], capture_output=True, text=True,
+                           encoding="utf-8", timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        eintraege = json.loads(r.stdout.strip().splitlines()[-1])
+        spec = importlib.util.spec_from_file_location(
+            "jarvis_plugin_geminilive_waechter_test", os.path.join(WURZEL, "plugins", "geminilive", "modul.py"))
+        gl = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gl)
+        self.assertGreater(len(eintraege), 20)
+        for e in eintraege:
+            zeile = gl.log_zeile("test", e)
+            for name, wert in e["d"].items():
+                if wert is not None:
+                    self.assertIn("  %s=" % name, zeile, e["e"])
 
 
 if __name__ == "__main__":

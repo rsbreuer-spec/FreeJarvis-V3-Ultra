@@ -1,0 +1,11 @@
+{
+  "id": "systemwaechter",
+  "name": "Systemwächter",
+  "version": "0.1.0",
+  "autor": "rsbreuer-spec",
+  "beschreibung": "Beobachtet im Hintergrund Prozessor, Arbeitsspeicher, Grafikkarte, Laufwerke, Netzwerk und die größten Programme. Er entlädt selbst eine lange unbenutzte lokale KI und beendet liegengebliebene Jarvis-Hilfsprogramme; alles andere fragt er mit „Ja, machen“ / „Nein, lassen“. Docker fasst er nie an.",
+  "mindest_version": "3.0.0",
+  "zentrale": ["systemwaechter.js"],
+  "geraet_pc": ["/api/plugin/systemwaechter/status", "/api/plugin/systemwaechter/antwort"],
+  "geraet_ohne_pc": {"systemwaechter_chat": false}
+}

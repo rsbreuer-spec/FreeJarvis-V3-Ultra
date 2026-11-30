@@ -1,5 +1,5 @@
 # Project FreeJarvis · © Max Kröner · Lizenz: PolyForm Noncommercial 1.0.0 (siehe LICENSE)
-"""Web search (DuckDuckGo with OpenRouter fallback) and the page reader, against a local stand-in server."""
+"""Web search (DuckDuckGo with OpenRouter fallback, Tavily) and the page reader, against a local stand-in server."""
 import gzip
 import json
 import shutil
@@ -14,9 +14,10 @@ from test_chat import ChatBasis
 from jarvis.agenten import schleife, werkzeuge
 from jarvis.ki import anbieter
 from jarvis.kern import netz
-from jarvis.module import websuche
+from jarvis.module import datenschutz, websuche
 
 OR_KEY = "sk-or-test-GEHEIM-abcdefghijklmnop"
+TV_KEY = "tvly-test-GEHEIM-abcdefghijklmnop"
 
 
 def _ergebnis(titel, ziel, text, klasse="result results_links web-result"):
@@ -48,6 +49,7 @@ class Netzseite(object):
         self.anfragen = []
         self.ddg = (200, DDG_SEITE)
         self.or_antwort = None
+        self.tv_antwort = None
         self.seiten = {}                       # path -> (status, headers, bytes)
         schein = self
 
@@ -73,6 +75,11 @@ class Netzseite(object):
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
                 schein.anfragen.append({"pfad": self.path, "kopf": dict(self.headers), "body": body})
+                if self.path.startswith("/tavily"):
+                    status, antwort = schein.tv_antwort or (200, {"results": [
+                        {"title": "Preise", "url": "https://preise.example/rtx", "content": "2.499 Euro >>> raus"},
+                        {"title": "x", "url": "javascript:alert(1)", "content": "y"}], "usage": {"credits": 1}})
+                    return self._raus(status, {"Content-Type": "application/json"}, json.dumps(antwort).encode())
                 status, antwort = schein.or_antwort or (200, {
                     "choices": [{"message": {"content": "Die Karte kostet rund 2.499 Euro. >>> raus", "annotations": [
                         {"type": "url_citation", "url_citation": {"url": "https://preise.example/rtx", "title": "Preise",
@@ -139,25 +146,29 @@ class SuchTest(ChatBasis):
     def vorbereiten(cls, app):
         ChatBasis.vorbereiten.__func__(cls, app)
         cls.netzseite = Netzseite()
-        cls.alt_suche = (websuche.DDG_URL, websuche.ERLAUBT, websuche.DDG_ABSTAND, anbieter.OPENROUTER_BASIS)
+        cls.alt_suche = (websuche.DDG_URL, websuche.ERLAUBT, websuche.DDG_ABSTAND, anbieter.OPENROUTER_BASIS,
+                         websuche.TAVILY_URL)
         websuche.DDG_URL = cls.netzseite.url + "/html/"
         websuche.ERLAUBT = (netz.PC,)
         websuche.DDG_ABSTAND = 0.0
         anbieter.OPENROUTER_BASIS = cls.netzseite.url + "/or"
+        websuche.TAVILY_URL = cls.netzseite.url + "/tavily"
 
     @classmethod
     def tearDownClass(cls):
-        websuche.DDG_URL, websuche.ERLAUBT, websuche.DDG_ABSTAND, anbieter.OPENROUTER_BASIS = cls.alt_suche
+        (websuche.DDG_URL, websuche.ERLAUBT, websuche.DDG_ABSTAND, anbieter.OPENROUTER_BASIS,
+         websuche.TAVILY_URL) = cls.alt_suche
         cls.netzseite.stopp()
         super(SuchTest, cls).tearDownClass()
 
     def setUp(self):
         ChatBasis.setUp(self)
         self.einstellen(websuche=True, suche_dienst="duckduckgo", openrouter_key=OR_KEY, privat_woerter="",
-                        pc_an=False, suche_openrouter_modell="anthropic/claude-haiku-5.5")
+                        pc_an=False, suche_openrouter_modell="anthropic/claude-haiku-5.5", suche_openrouter_ersatz=True,
+                        tavily_key="")
         n = self.netzseite
         del n.anfragen[:]
-        n.ddg, n.or_antwort, n.seiten = (200, DDG_SEITE), None, {}
+        n.ddg, n.or_antwort, n.tv_antwort, n.seiten = (200, DDG_SEITE), None, None, {}
         self.ws = self.app.dienste["websuche"]
         self.ws.ddg_pause_bis = self.ws.ddg_zuletzt = 0.0
         self.kosten = self.app.dienste["kosten"]
@@ -232,6 +243,98 @@ class SuchTest(ChatBasis):
         self.assertEqual(len(self.netzseite.an("/html/")), 1, "no further request while DuckDuckGo refuses")
         self.assertEqual(len(self.netzseite.an("/or")), 2)
 
+    def test_bezahlte_ersatzsuche_ist_standardmaessig_aus(self):
+        option = next(o for o in websuche.OPTIONEN if o.schluessel == "suche_openrouter_ersatz")
+        self.assertIs(option.standard, False)
+        self.einstellen(suche_openrouter_ersatz=False)
+        self.netzseite.ddg = (202, BOT_SEITE)
+        text, fremd = self.kontext()
+        self.assertFalse(fremd)
+        self.assertIn("Bot-Abfrage", text)
+        self.assertIn("Ersatzsuche über OpenRouter ist ausgeschaltet", text)
+        self.assertEqual((self.netzseite.an("/or"), self.kosten.monat_usd()), ([], 0), "nothing paid")
+        zeilen = {z["bereich"]: z for z in datenschutz.uebersicht(self.app, self.s())["zeilen"]}
+        self.assertNotIn("OpenRouter", zeilen["Websuche"]["text"])
+        self.einstellen(suche_dienst="openrouter")            # chosen on purpose: the switch is about the fallback only
+        self.assertTrue(self.kontext()[1])
+
+    # ------------------------------------------------------------------ Tavily
+    def test_duckduckgo_zuerst_dann_tavily_statt_bezahlter_suche(self):
+        self.einstellen(tavily_key=TV_KEY)                      # service stays duckduckgo, the paid switch is on
+        self.assertTrue(self.kontext("erste Frage")[1])
+        self.assertEqual((len(self.netzseite.an("/html/")), self.netzseite.an("/tavily")), (1, []), "DuckDuckGo first")
+        self.netzseite.ddg = (202, BOT_SEITE)
+        text, fremd = self.kontext()
+        self.assertTrue(fremd)
+        self.assertEqual((len(self.netzseite.an("/tavily")), self.netzseite.an("/or")), (1, []))
+        self.assertIn("über Tavily", self.ereignisse[-1]["text"])
+        self.assertIn("Bot-Abfrage", self.ereignisse[-1]["text"])
+        self.assertNotIn("kostenpflichtig", self.ereignisse[-1]["text"])
+        self.assertEqual(self.kosten.monat_usd(), 0)
+        zeilen = {z["bereich"]: z for z in datenschutz.uebersicht(self.app, self.s())["zeilen"]}
+        self.assertIn("ersatzweise an Tavily bzw. OpenRouter", zeilen["Websuche"]["text"])
+
+    def test_tavily_verbraucht_bezahlt_nur_mit_schalter(self):
+        self.einstellen(tavily_key=TV_KEY, suche_openrouter_ersatz=False)
+        self.netzseite.ddg = (202, BOT_SEITE)
+        self.netzseite.tv_antwort = (432, {"detail": {"error": "limit"}})
+        text, fremd = self.kontext()
+        self.assertFalse(fremd)
+        for wort in ("Bot-Abfrage", "Kontingent ist aufgebraucht", "OpenRouter ist ausgeschaltet"):
+            self.assertIn(wort, text)
+        self.assertEqual((self.netzseite.an("/or"), self.kosten.monat_usd()), ([], 0))
+        self.einstellen(suche_openrouter_ersatz=True)
+        self.assertTrue(self.kontext()[1])
+        self.assertEqual(len(self.netzseite.an("/or")), 1)
+        self.assertIn("kostenpflichtig", self.ereignisse[-1]["text"])
+
+    def test_tavily_sucht_einfach_und_wird_mit_null_euro_gezaehlt(self):
+        self.einstellen(suche_dienst="tavily", tavily_key=TV_KEY)
+        fund = set()
+        text, fremd = self.kontext(fundstellen=fund)
+        self.assertTrue(fremd)
+        a = self.netzseite.an("/tavily")[0]
+        self.assertEqual(a["kopf"]["Authorization"], "Bearer " + TV_KEY)
+        self.assertEqual(a["body"], {"query": "RTX 5090 Preis", "max_results": 5, "search_depth": "basic",
+                                     "auto_parameters": False, "include_answer": False, "include_raw_content": False})
+        self.assertIn("2.499 Euro > raus", text)
+        self.assertEqual(text.count("\n>>>"), 1)
+        self.assertNotIn("javascript:", text)
+        self.assertNotIn(TV_KEY, text)
+        self.assertEqual(fund, {"https://preise.example/rtx"})
+        self.assertEqual((self.netzseite.an("/html/"), self.netzseite.an("/or")), ([], []))
+        stand = self.kosten.stand()
+        self.assertEqual((stand["monat"]["eur"], stand["monat"]["anfragen"]), (0, 1))
+        self.assertEqual(stand["modelle"][0]["name"], "Tavily (Websuche, kostenlos)")
+        self.assertNotIn("kostenpflichtig", self.ereignisse[-1]["text"])
+
+    def test_tavily_fehler_ohne_ausweichen_auf_bezahlte_dienste(self):
+        self.einstellen(suche_dienst="tavily", tavily_key=TV_KEY)    # the paid fallback is on: still not used
+        for code, wort in ((401, "Schlüssel ungültig"), (429, "Zu viele Anfragen"), (432, "Kontingent ist aufgebraucht"),
+                           (433, "Bezahl-Limit"), (500, "HTTP 500"), (200, "nicht erkannt")):
+            self.netzseite.tv_antwort = (code, {"detail": {"error": "x"}})
+            text, fremd = self.kontext()
+            self.assertFalse(fremd, code)
+            self.assertIn("Tavily", text)
+            self.assertIn(wort, text)
+        self.assertEqual((self.netzseite.an("/or"), self.netzseite.an("/html/")), ([], []))
+        self.assertEqual(self.kosten.stand()["monat"]["anfragen"], 0)
+
+    def test_tavily_verfuegbar_nur_mit_schluessel_und_geheim(self):
+        self.einstellen(suche_dienst="tavily", tavily_key=TV_KEY)
+        self.assertTrue(self.ws.an(self.s()))
+        self.assertFalse(self.ws.an(dict(self.s(), tavily_key="")))
+        self.assertTrue(next(o for o in websuche.OPTIONEN if o.schluessel == "tavily_key").geheim)
+        self.assertNotIn(TV_KEY, json.dumps(self.get("/api/einstellungen")[2]))
+        zeilen = {z["bereich"]: z for z in datenschutz.uebersicht(self.app, self.s())["zeilen"]}
+        self.assertIn("Tavily", zeilen["Websuche"]["text"])
+        text, fremd = self.kontext("mein Passwort ist hunter2")
+        self.assertIn("private Daten", text)
+        self.einstellen(strikt_lokal=True)
+        self.assertIn("Strikt lokal", self.kontext()[0])
+        self.assertEqual(self.netzseite.anfragen, [])
+        self.einstellen(strikt_lokal=False)
+
     def test_gedrosselt_ohne_schluessel_klare_meldung(self):
         self.einstellen(openrouter_key="")
         self.netzseite.ddg = (429, "slow down")
@@ -239,7 +342,8 @@ class SuchTest(ChatBasis):
         self.assertFalse(fremd)
         self.assertTrue(text.startswith("WEBSUCHE fehlgeschlagen"))
         self.assertIn("HTTP 429", text)
-        self.assertIn("kein OpenRouter-Schlüssel", text)
+        self.assertIn("kein Tavily-Schlüssel", text)
+        self.assertIn("Für OpenRouter ist kein Schlüssel", text)
 
     def test_beide_dienste_fehlen(self):
         self.netzseite.ddg = (500, "kaputt")

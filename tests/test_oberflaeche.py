@@ -60,13 +60,14 @@ class Dateien(unittest.TestCase):
         for pid, name in (("geminilive", "live-kern.js"), ("geminilive", "live.js"), ("geminilive", "zentrale.js"),
                           ("geminilive", "leinwand.js"), ("geminilive", "auflegen.js"), ("geminilive", "weckwort.js"),
                           ("geminilive", "weckwort-worker.js"), ("geminilive", "weckwort-pipeline.js"),
-                          ("geminilive", "weckwort-mikro.js"), ("anwesenheit", "waechter.js")):
+                          ("geminilive", "weckwort-mikro.js"), ("geminilive", "weckwort-log.js"),
+                          ("anwesenheit", "waechter.js")):
             with open(os.path.join(plugins, pid, "web", name), encoding="utf-8") as f:
                 js = f.read()
             for verboten in ("innerHTML", "insertAdjacentHTML", "eval(", "new Function", "gemini_key", "x-goog-api-key"):
                 self.assertNotIn(verboten, js, name)
             if name == "zentrale.js":
-                eigene = {"live-anruf", "live-stumm", "live-kosten", "leinwand"}
+                eigene = {"live-stumm", "leinwand"}
                 for gesucht in re.findall(r'\$\("([a-z0-9-]+)"\)', js):
                     self.assertIn(gesucht, ids | eigene, "%s sucht #%s" % (name, gesucht))
         with open(os.path.join(plugins, "geminilive", "web", "live.js"), encoding="utf-8") as f:

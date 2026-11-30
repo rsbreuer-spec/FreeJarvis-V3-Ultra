@@ -1,7 +1,8 @@
 /* Gemini Live plugin: Live calls right in the Zentrale (main page). Live is the primary voice; when Google refuses
    (quota, rate limit, key), the microphone button goes back to the classic path for the rest of the browser session. Loaded by the core only while the plugin is active
-   (plugin.json "zentrale"). The call itself lives in live-kern.js; this file connects it to the orb, the chat panel,
-   the header buttons and the canvas overlay. Text only via textContent. */
+   (plugin.json "zentrale"). The call itself lives in live-kern.js; this file connects it to the orb and the chat
+   panel: a click on the orb starts and ends a call. What Jarvis shows (leinwand.js) opens as windows of the Zentrale.
+   Text only via textContent. */
 "use strict";
 (function () {
   const J = window.Jarvis, L = window.JarvisLive;
@@ -16,44 +17,44 @@
 
   let modus = "klassisch";              // setting "sprachmodus": which call the microphone button starts
   let ui = null, ort = null, ausfall = "";
+  let anruf = false, kosten = "", weckwort = false;      // what the tooltip of the orb says
   const zeilen = {};                    // current caption bubble per speaker
   const karten = new Map();             // tool call id -> approval cards in the chat
 
   const chat = () => window.JarvisChat;
+  // diagnostic log (weckwort-log.js)
+  const log = (e, d) => { if (window.JarvisWeckLog) window.JarvisWeckLog.log("zentrale." + e, d); };
   const unten = () => { const n = $("nachrichten"); n.scrollTop = n.scrollHeight; };
-  const umschalten = () => (L.aktiv() ? L.stop("Aufgelegt.") : L.start());
+  const umschalten = () => {
+    log("knopf", { macht: L.aktiv() ? "auflegen" : "starten" });
+    return L.aktiv() ? L.stop("Aufgelegt.") : L.start();
+  };
+  // The orb is the call button (app/fenster.js). weckwort.js says whether "Hey Jarvis" is switched on here.
+  function orb() {
+    J.orbKnopf(anruf ? "Klicken zum Auflegen" + (kosten ? " · " + kosten : "")
+      : "Klicken für Live" + (weckwort ? " · oder sag „Hey Jarvis“" : ""), umschalten);
+  }
+  J.liveWeckwort = (an) => { if (an !== weckwort) { weckwort = an; orb(); } };
 
   function stil(name) {
     document.head.appendChild(J.el("link", { rel: "stylesheet", href: "/plugins/geminilive/web/" + name }));
   }
 
+  // Below the orb, and only while needed: mute during a call, and the wake word chip of weckwort.js on a problem
   function aufbauen() {
-    const box = J.el("span", { class: "live-leiste" });
-    const anruf = J.mitIcon("button", { type: "button", id: "live-anruf", class: "knopf klein" }, "mikro", "Live starten");
+    const box = J.el("div", { class: "live-leiste" });
     const stumm = J.el("button", { type: "button", id: "live-stumm", class: "knopf klein leer", hidden: true }, "Stumm");
-    const kosten = J.el("small", { id: "live-kosten", class: "leise" });
-    anruf.addEventListener("click", umschalten);
     stumm.addEventListener("click", () => L.stummSchalten(!L.stumm()));
-    box.append(anruf, stumm, kosten);
-    const kopf = document.querySelector(".oben");
-    kopf.insertBefore(box, kopf.querySelector(".werkzeuge"));
-
-    const flaeche = J.el("section", { class: "live-leinwand glas", "aria-label": "Leinwand", hidden: true });
-    const zu = J.el("button", { type: "button", class: "knopf klein leer zu" }, "Schließen");
-    zu.addEventListener("click", () => { flaeche.hidden = true; });
-    flaeche.append(zu, J.el("div", { id: "leinwand", class: "leinwand" }));
-    document.body.appendChild(flaeche);
-    return { anruf, text: anruf.querySelector("span"), stumm, kosten, flaeche };
+    box.append(stumm);
+    document.querySelector(".buehne-texte").appendChild(box);
+    return { stumm };
   }
 
   // Approvals must be visible even when the chat panel is closed
-  function chatZeigen() {
-    $("chat-panel").classList.remove("zu");
-    const k = document.querySelector('.schiene [data-ziel="chat"]');
-    if (k) k.classList.add("aktiv");
-  }
+  const chatZeigen = () => $("chat-panel").classList.remove("zu");
 
   function merken(grund) {
+    log("rueckfall", { grund: grund || "vorbei, wieder Live" });
     ausfall = grund;
     try { if (grund) sessionStorage.setItem(AUSFALL, grund); else sessionStorage.removeItem(AUSFALL); } catch (e) { /* egal */ }
     window.dispatchEvent(new CustomEvent("jarvis-mikro"));          // the microphone button changes its job
@@ -77,11 +78,12 @@
     L.on("zustand", (x) => {
       const [zustand, text] = ZUSTAND[x] || ["bereit"];
       const an = x !== "aus";
-      ui.text.textContent = an ? "Auflegen" : "Live starten";
-      ui.anruf.classList.toggle("an", an);
       ui.stumm.hidden = !an;
+      anruf = an;
+      if (!an) kosten = "";
+      orb();
       J.zustand(zustand, text);
-      // header badge "where do your messages go?": a Live call always goes to the cloud
+      // the (hidden) mark "where do your messages go?": a Live call always goes to the cloud
       const o = $("ort");
       if (an) {
         if (!ort) ort = { text: o.textContent, klasse: o.className };
@@ -131,20 +133,28 @@
       }
       karten.delete(w.id);
     });
-    L.on("leinwand", (c) => {
-      ui.flaeche.hidden = c.name !== "leinwand_zeigen";    // visible before drawing: the diagram measures its width
-      if (c.name === "leinwand_zeigen") chat().hinweis("Leinwand: " + (c.args.titel || ""));
+    L.on("leinwand", (c) => {                              // the window itself: leinwand.js
+      if (c.name !== "leinwand_zeigen") return;
+      const zeile = chat().hinweis("Fenster: " + (c.args.titel || c.args.fenster || ""));
+      const knopf = J.el("button", { type: "button", class: "knopf klein leer" }, "Wieder zeigen");
+      knopf.addEventListener("click", () => window.Leinwand.zeigen(c.args));
+      zeile.append(" ", knopf);
     });
     L.on("hinweis", (text) => chat().hinweis(text, true));
-    L.on("kosten", (text) => { ui.kosten.textContent = text; });
+    L.on("kosten", (text) => { kosten = text; orb(); });
   }
 
   async function los() {
+    const frage = Date.now();
     const s = await J.api("/api/plugin/geminilive/status");
     if (!s.ok) return;                                     // plugin off: stay invisible
+    if (window.JarvisWeckLog) window.JarvisWeckLog.an(s.diagnose);
     modus = s.modus;
+    log("status", { ms: Date.now() - frage, modus, live_bereit: s.bereit, grund: s.grund });
     stil("leinwand.css"); stil("zentrale.css");
     ui = aufbauen();
+    weckwort = !!(s.weckwort && s.weckwort.an);
+    orb();
     verdrahten();
     // A call silences everything the classic chat would say out loud
     L.on("zustand", (x) => { if (x === "verbinden") chat().still(); });

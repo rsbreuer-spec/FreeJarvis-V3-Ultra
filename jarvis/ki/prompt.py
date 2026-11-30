@@ -29,11 +29,23 @@ class Prompt(str):
         return o
 
 
-def system(s, gedaechtnis_text=None, kontext=(), jetzt=None, team=(), delegieren=False, suche="", pc_text=""):
+KAMERA_JA = ("KAMERA: Du kannst für eine Antwort ein einzelnes Bild durch die Kamera ansehen. Fragt der Nutzer in seiner "
+             "neuen Nachricht, ob du ihn siehst, was er anhat oder in der Hand hält oder was gerade vor der Kamera ist, "
+             "antworte mit GENAU einer Zeile und sonst nichts: [kamera: seine Frage als ganzer Satz]. Schau bei jeder "
+             "solchen Frage neu und gib nie etwas aus dem Verlauf als das aus, was du gerade siehst. Ohne so eine Frage "
+             "schaust du nicht.")
+KAMERA_NEIN = ("KAMERA: Du kannst gerade nicht durch die Kamera sehen. Grund: %s. Fragt der Nutzer, ob du ihn siehst oder "
+               "was vor der Kamera ist, sag genau das. Rate nicht, ob die Kamera an oder aus ist, und beschreibe nichts, "
+               "was du nicht gesehen hast.")
+
+
+def system(s, gedaechtnis_text=None, kontext=(), jetzt=None, team=(), delegieren=False, suche="", pc_text="",
+           kamera=""):
     """gedaechtnis_text: None = Gedächtnis bleibt lokal (nicht senden), sonst der Text (auch leer).
     team: Bots, die Jarvis kennen soll. delegieren: Jarvis darf mit [bot: Name | Aufgabe] abgeben.
     suche: "" = kein Internet, "claude" = eingebaute Suche, "marke" = darf [suche: …] anfordern.
-    pc_text: Anleitung der PC-Steuerung (leer = aus)."""
+    pc_text: Anleitung der PC-Steuerung (leer = aus).
+    kamera: KAMERA_JA oder KAMERA_NEIN mit Grund (leer = nichts dazu sagen)."""
     jetzt = jetzt or datetime.datetime.now()
     profil = aktives_profil(s)
     name = (profil or {}).get("assistent") or s.get("name") or "Jarvis"
@@ -84,6 +96,8 @@ def system(s, gedaechtnis_text=None, kontext=(), jetzt=None, team=(), delegieren
     v = ["Es ist jetzt %s Uhr." % jetzt.strftime("%H:%M")]
     if kontext:
         v.append("GERADE ERLEDIGT / ECHTE DATEN:\n" + "\n".join(kontext))
+    if kamera:                  # changes with the round, so it belongs to the part that is not cached
+        v.append(kamera)
     return Prompt("\n\n".join(p), "\n\n".join(v))
 
 

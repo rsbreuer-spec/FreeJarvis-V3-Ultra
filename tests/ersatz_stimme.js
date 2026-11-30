@@ -233,6 +233,25 @@ const FAELLE = {
     assert.strictEqual(v.w.Jarvis.klassisch.hoert(), true, "the local way works with strictly local, too");
     assert.strictEqual(v.erkennung, 0);
   },
+  async "Live mode: nothing listens on its own before or after the plugin takes the button over"() {
+    for (const stand of [{ erkennung: false }, {}]) {
+      for (const mikro of ["immer", "nach_antwort"]) {
+        const t = await browser({ stand, werte: { mikro, sprachmodus: "gemini_live" } });
+        t.w.dispatchEvent(new t.w.CustomEvent("jarvis-vorlesen-ende"));
+        await warten();
+        assert.deepStrictEqual([t.erkennung, t.mikros.length], [0, 0], "plugin not there yet");
+        liveAttrappe(t);
+        await warten();
+        assert.deepStrictEqual([t.erkennung, t.mikros.length], [0, 0], "Live has the button");
+      }
+    }
+    // the plugin says classic (no key, strictly local): the classic path listens as it is set up
+    const u = await browser({ werte: { mikro: "immer", sprachmodus: "gemini_live" } });
+    u.w.Jarvis.mikroErsatz = { an: () => false, laeuft: () => false, titel: () => "", klick: () => {} };
+    u.w.dispatchEvent(new u.w.CustomEvent("jarvis-mikro"));
+    await warten();
+    assert.strictEqual(u.w.Jarvis.klassisch.hoert(), true);
+  },
   async "Live stays first; the test switch sends the button the local way"() {
     const t = await browser();
     liveAttrappe(t);
@@ -307,6 +326,36 @@ const FAELLE = {
     await warten();
     assert.deepStrictEqual(t.gesagt, ["Hallo."]);
     assert.ok(!t.anfragen.some(([p]) => p === "/api/stimme"));
+  },
+  async "reading out: the voice Phonon reads through the server, also without the fallback voice"() {
+    const t = await browser({ skripte: ["web/kern/chat.js"], stand: { stimme: false }, werte: { stimme: "phonon" }, antwort: [
+      { t: "delta", text: "Hallo Ralph. " }, { t: "fertig", text: "Hallo Ralph. ", index: 1 }] });
+    await t.w.JarvisChat.senden("Hallo");
+    await warten();
+    assert.deepStrictEqual(t.gespielt, ["Hallo Ralph."]);
+    assert.deepStrictEqual(t.gesagt, []);
+    assert.ok(t.anfragen.filter(([p]) => p === "/api/stimme").every(([, d]) => d.ersatz === undefined));
+  },
+  async "JarvisStimme: the local voice, the browser voice if it fails, silent while off or during Live"() {
+    const t = await browser({ skripte: ["web/kern/chat.js"] });
+    await t.w.JarvisStimme.sagen("Guten Morgen. Schön, dass du da bist.");
+    assert.deepStrictEqual(t.gespielt, ["Guten Morgen.", "Schön, dass du da bist."]);
+    assert.deepStrictEqual(t.gesagt, []);
+    assert.strictEqual(t.ende, 1);
+    const u = await browser({ skripte: ["web/kern/chat.js"], stimmeStatus: () => 409 });
+    await u.w.JarvisStimme.sagen("Hallo.");
+    assert.deepStrictEqual([u.gespielt, u.gesagt], [[], ["Hallo."]]);
+    const ohne = await browser({ skripte: ["web/kern/chat.js"], stand: { stimme: false } });
+    await ohne.w.JarvisStimme.sagen("Hallo.");
+    assert.deepStrictEqual([ohne.gespielt, ohne.gesagt], [[], ["Hallo."]], "no local voice: the browser voice");
+    const aus = await browser({ skripte: ["web/kern/chat.js"], werte: { stimme: "aus" } });
+    await aus.w.JarvisStimme.sagen("Hallo.");
+    aus.w.JarvisLive = { aktiv: () => true };
+    await t.w.JarvisStimme.sagen("");
+    assert.deepStrictEqual([aus.gespielt, aus.gesagt], [[], []]);
+    t.w.JarvisLive = { aktiv: () => true };
+    await t.w.JarvisStimme.sagen("Nicht dazwischenreden.");
+    assert.strictEqual(t.gespielt.length, 2);
   },
 };
 

@@ -25,14 +25,22 @@ NAME = "missionen"
 TITEL = "Missionen"
 G = "agenten"
 OPTIONEN = [
-    Option("agent_max_schritte", "int", 8, G, "Höchstens Schritte je Mission", minimum=1, maximum=30, regler=(1, "Schritte")),
-    Option("agent_max_minuten", "int", 10, G, "Höchstens Minuten je Mission", minimum=1, maximum=120, regler=(1, "min")),
-    Option("agent_modus", "wahl", "auto", G, "Werkzeug-Aufrufe",
-           "Automatisch passt für fast alle: Die KI ruft Werkzeuge direkt auf; kann ein Modell das nicht, nutzt Jarvis "
-           "Steuerzeilen (gehen mit jedem Modell).", wahl=["auto", "nativ", "steuerzeilen"], namen={"auto": "automatisch", "nativ": "nur Tool-Calling", "steuerzeilen": "Steuerzeilen"}),
-    Option("agent_max_eur", "float", 0.5, G, "Höchstens Euro je Mission (Cloud)",
-           "Ist die Grenze erreicht, hört der Agent auf. 0 = nur das Monatslimit gilt.", minimum=0.0, maximum=20.0,
-           regler=(0.1, "€")),
+    Option("agent_max_schritte", "int", 12, G, "Wie viele Arbeitsschritte höchstens",
+           "Ein Schritt ist einmal überlegen und etwas tun, z. B. im Web suchen oder eine Datei schreiben. Mehr Schritte "
+           "schaffen größere Aufgaben, dauern aber länger. 12 reicht für die meisten Aufträge.",
+           minimum=1, maximum=30, regler=(1, "Schritte")),
+    Option("agent_max_minuten", "int", 20, G, "Wie lange höchstens",
+           "Danach hört Jarvis auf, auch wenn der Auftrag nicht fertig ist. Eine lokale KI wie Bonsai braucht je "
+           "Schritt oft eine Minute oder länger, dafür kostet sie nichts. 20 Minuten sind ein guter Wert.",
+           minimum=1, maximum=120, regler=(1, "min")),
+    Option("agent_modus", "wahl", "auto", G, "Wie die KI Werkzeuge bedient",
+           "Technische Einstellung, „automatisch“ passt fast immer. Nur ändern, wenn ein Modell in Missionen nichts tut: "
+           "„nur Textbefehle“ funktioniert mit jedem Modell.", wahl=["auto", "nativ", "steuerzeilen"],
+           namen={"auto": "automatisch", "nativ": "nur direkte Aufrufe", "steuerzeilen": "nur Textbefehle"}),
+    Option("agent_max_eur", "float", 0.5, G, "Kostengrenze je Mission (nur Cloud-KI)",
+           "Gilt, wenn eine KI aus dem Internet die Mission bearbeitet: Ist der Betrag erreicht, hört Jarvis auf. Die "
+           "lokale KI kostet nichts. 0 = keine eigene Grenze, dann zählt nur das Monatslimit unter „Kosten“.",
+           minimum=0.0, maximum=20.0, regler=(0.1, "€")),
 ]
 ID_RE = re.compile(r"^[0-9a-f]{32}$")
 START_RE = re.compile(r"^\s*(?:mission|auftrag)\s*:\s*(.+)$", re.I | re.S)

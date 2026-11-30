@@ -5,6 +5,7 @@ Steuerzeilen:
   [merken: Satz]                       Gedächtnis
   [bot: Name | Aufgabe]                Aufgabe an einen Bot
   [suche: Begriffe]                    Websuche anfordern
+  [kamera: Frage]                      ein Bild durch die Kamera ansehen
   [pc: aktion | ziel | inhalt]         PC-Aktion
   [werkzeug: name | {"param": "…"}]    Werkzeug eines Agenten
   [fertig: Zusammenfassung]            Agent ist fertig
@@ -17,6 +18,7 @@ MARKEN = {
     "merken": re.compile(r"^\[\s*merken\s*:\s*(.+?)\s*\]$", re.I | re.S),
     "bot": re.compile(r"^\[\s*bot\s*:\s*([^|\]]+?)\s*\|\s*(.+?)\s*\]$", re.I | re.S),
     "suche": re.compile(r"^\[\s*suche\s*:\s*(.+?)\s*\]$", re.I | re.S),
+    "kamera": re.compile(r"^\[\s*kamera\b\s*:?\s*(.*?)\s*\]$", re.I | re.S),    # the question may be missing
 }
 PC_GRENZE = 60000
 LANG = ("[pc:", "[werkzeug:", "[fertig:")

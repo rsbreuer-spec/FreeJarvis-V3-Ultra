@@ -32,6 +32,9 @@ G = "lokalki"
 # field gpu_knapp reports it.
 STANDARD_ARGS = ("-ngl 99 -fa on -c 98304 -np 1 -ctk q8_0 -ctv q8_0 --jinja -lm none --sleep-idle-seconds 600 --metrics "
                  "--spec-type draft-mtp --spec-draft-n-min 0 --spec-draft-n-max 3 --spec-draft-p-min 0")
+# Added together with "--mmproj <file>" when a vision module is set: it runs on the processor, so it takes no graphics
+# memory, and one picture costs at most 1024 tokens of context. Same line in dienst/jarvis-config.ps1.
+BILD_ARGS = "--no-mmproj-offload --image-max-tokens 1024"
 # Below this much free graphics memory the status says "short". With Bonsai loaded and the usual programs open about
 # 2 GB stay free, so the limit sits below that.
 GPU_KNAPP_MB = 1536
@@ -39,6 +42,10 @@ OPTIONEN = [
     Option("lokalki_programm", "text", "", G, "llama-server-Programm",
            "Voller Pfad zu llama-server.exe (z. B. PrismML-Build).", max_laenge=400),
     Option("lokalki_modell", "text", "", G, "Modelldatei (.gguf)", "Voller Pfad zur GGUF-Datei.", max_laenge=400),
+    Option("lokalki_bildmodul", "text", "", G, "Bild-Modul (mmproj)",
+           "Voller Pfad zur mmproj-Datei, die zum Modell gehört. Damit versteht das lokale Modell Bilder. Es läuft auf "
+           "dem Prozessor; soll es in die Grafikkarte, schreib --mmproj-offload in die weiteren Startoptionen. Leer = "
+           "ohne Bilder. Wirkt beim nächsten Laden.", max_laenge=400),
     Option("lokalki_name", "text", "bonsai-2.5-27b", G, "Modellname in Jarvis", max_laenge=80),
     Option("lokalki_port", "int", 8080, G, "Port", minimum=1024, maximum=65535),
     Option("lokalki_argumente", "text", STANDARD_ARGS, G, "Weitere Startoptionen",
@@ -124,10 +131,16 @@ def starten(s, log):
         return "llama-server nicht gefunden. Pfad unter Einstellungen → KI-Schalter eintragen."
     if not os.path.isfile(modell) or not modell.lower().endswith(".gguf"):
         return "Modelldatei (.gguf) nicht gefunden."
+    bildmodul = (s.get("lokalki_bildmodul") or "").strip().strip('"')
+    if bildmodul and (not os.path.isfile(bildmodul) or not bildmodul.lower().endswith(".gguf")):
+        return "Bild-Modul (mmproj, .gguf) nicht gefunden. Pfad prüfen oder das Feld leer lassen."
     if prozesse(prog):
         return ""
+    # before the own options: llama.cpp takes the last word, so they can overrule BILD_ARGS
+    bild = ["--mmproj", bildmodul] + BILD_ARGS.split() if bildmodul else []
     befehl = [prog, "-m", modell, "--alias", s.get("lokalki_name") or "lokal", "--host", "127.0.0.1",
-              "--port", str(s.get("lokalki_port") or 8080)] + shlex.split(s.get("lokalki_argumente") or "", posix=False)
+              "--port", str(s.get("lokalki_port") or 8080)] + bild + \
+        shlex.split(s.get("lokalki_argumente") or "", posix=False)
     flags = _FLAGS | getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     with open(log, "ab") as f:
         subprocess.Popen(befehl, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,

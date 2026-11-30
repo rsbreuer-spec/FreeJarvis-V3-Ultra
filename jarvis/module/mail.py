@@ -34,14 +34,23 @@ NAME = "mail"
 TITEL = "Mail"
 G = "mail"
 OPTIONEN = [
-    Option("mail_an", "bool", False, G, "Mail", "Jarvis darf Mails lesen und Entwürfe anlegen. Senden kann er nie."),
-    Option("mail_server", "text", "imap.gmail.com", G, "IMAP-Server", max_laenge=200),
-    Option("mail_port", "int", 993, G, "Port", minimum=1, maximum=65535),
-    Option("mail_ssl", "bool", True, G, "Verschlüsselt (SSL)", "Ins Internet immer verschlüsselt."),
-    Option("mail_benutzer", "text", "", G, "Benutzer (Mail-Adresse)", max_laenge=200),
-    Option("mail_passwort", "text", "", G, "App-Passwort", geheim=True, max_laenge=200),
+    Option("mail_an", "bool", False, G, "Mail",
+           "An: Jarvis darf deine Mails lesen und Antworten als Entwurf speichern. Verschicken kann er nie, das machst "
+           "du selbst."),
+    Option("mail_server", "text", "imap.gmail.com", G, "Server zum Abholen der Mails (IMAP)",
+           "Steht in der Hilfe deines Mail-Anbieters unter „IMAP“, z. B. imap.gmx.net oder imap.web.de.",
+           max_laenge=200),
+    Option("mail_port", "int", 993, G, "Anschlussnummer (Port)", "Fast immer 993.", minimum=1, maximum=65535),
+    Option("mail_ssl", "bool", True, G, "Verschlüsselte Verbindung",
+           "Anlassen. Ins Internet verbindet sich Jarvis nur verschlüsselt."),
+    Option("mail_benutzer", "text", "", G, "Deine Mail-Adresse", "Die vollständige Adresse, z. B. name@gmail.com.",
+           max_laenge=200),
+    Option("mail_passwort", "text", "", G, "App-Passwort",
+           "Ein eigenes Passwort nur für Jarvis, nicht dein normales Kennwort. Du erzeugst es bei deinem Mail-Anbieter "
+           "und kannst es dort jederzeit löschen. Es bleibt auf diesem PC.", geheim=True, max_laenge=200),
     Option("mail_cloud", "bool", False, "datenschutz", "Mails an Cloud-KI",
-           "Aus: Mail-Inhalte bekommt nur die lokale KI."),
+           "Aus: Den Inhalt deiner Mails bekommt nur die lokale KI. An: Auch eine KI aus dem Internet (Gemini, ChatGPT, "
+           "Claude) darf ihn lesen."),
 ]
 UID_RE = re.compile(r"^\d{1,12}$")
 ADRESSE_RE = re.compile(r"^[^@\s<>\"',;]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$")

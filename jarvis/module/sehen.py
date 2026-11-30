@@ -5,8 +5,13 @@ Auf Wunsch markiert er Objekte im Bild. Standardmäßig AUS.
 Ablauf: Du klickst „Kamera“ oder „Bildschirm“ (der Browser fragt beim ersten Mal nach der Erlaubnis). Der Browser
 macht EIN Foto und schickt es an Jarvis. Es gibt keine Dauerüberwachung und keinen Mitschnitt.
 
+Ohne Klick nur so: Du fragst im Chat am PC nach dem, was die Kamera sieht, und die lokale KI schreibt [kamera: …]
+(module/chat.py). Dann holt der Browser EIN Bild aus der laufenden Raumwächter-Kamera und schickt es mit "nachfrage"
+hierher. Das geht nur mit einer Bild-KI auf dem PC oder im Heimnetz (Sehen.hindernis).
+
 Datenschutz:
-- Standard: lokale Bild-KI (Ollama mit einem Bildmodell, z. B. gemma3, llava, llama3.2-vision, qwen2.5vl).
+- Standard: lokale Bild-KI. Das ist der lokale OpenAI-kompatible Server (z. B. Bonsai), wenn er mit Bild-Modul läuft
+  (llama-server --mmproj …, er meldet das unter /props), sonst Ollama mit einem Bildmodell (z. B. gemma3, llava).
 - Eine Cloud-KI bekommt Bilder nur, wenn du „Bilder an Cloud-KI“ erlaubst. Bilder lassen sich nicht auf private Daten
   prüfen (die Privat-Weiche liest nur Text) – deshalb diese eigene Freigabe.
 - Bei „Strikt lokal“ nur lokal.
@@ -30,16 +35,28 @@ NAME = "sehen"
 TITEL = "Sehen"
 G = "sehen"
 OPTIONEN = [
-    Option("sehen_an", "bool", False, G, "Kamera und Bildschirm",
-           "Jarvis darf sich auf deinen Klick ein Foto von Kamera oder Bildschirm ansehen."),
-    Option("sehen_anbieter", "wahl", "lokal", G, "Bild-KI",
-           "Lokal: Ollama mit Bildmodell (z. B. gemma3). Wie die Chat-KI: dieselbe KI wie im Chat (ChatGPT, Gemini, Claude …).", wahl=["lokal", "wie_ki"], namen={"lokal": "lokal (Ollama)", "wie_ki": "wie die Chat-KI"}),
-    Option("sehen_modell", "text", "", G, "Bildmodell", "Für lokal z. B. gemma3, llava, llama3.2-vision. Leer = Chat-Modell.",
-           max_laenge=120),
+    Option("sehen_an", "bool", False, G, "Fotos ansehen (Kamera und Bildschirm)",
+           "An: Wenn du auf „Kamera“ oder „Bildschirm“ klickst, macht der Browser ein einzelnes Foto und Jarvis sagt, "
+           "was darauf zu sehen ist. Fragst du im Chat „Siehst du mich?“, holt die lokale KI selbst ein einzelnes Bild "
+           "vom Raumwächter. Sonst passiert ohne deinen Klick nichts."),
+    Option("sehen_anbieter", "wahl", "lokal", G, "Wer versteht deine Fotos? (Bild-KI)",
+           "Das ist die KI, die bei „Was siehst du?“ das Foto anschaut. Gemini: Google im Internet, das Foto verlässt "
+           "den PC, dafür braucht es deine Erlaubnis „Bilder an Cloud-KI“. Lokal: Bonsai auf diesem PC, das geht erst "
+           "mit dem Bild-Modul. In Gemini Live brauchst du das nicht: Dort sieht Gemini über den Kamera-Knopf selbst.",
+           wahl=["gemini", "lokal", "wie_ki"],
+           namen={"gemini": "Gemini (Cloud)", "lokal": "lokal (Bonsai mit Bild-Modul)", "wie_ki": "wie die Chat-KI"}),
+    Option("sehen_modell", "text", "", G, "Anderes Bildmodell",
+           "Normalerweise leer lassen. Nur wenn du gezielt ein bestimmtes Modell nutzen willst, z. B. gemini-2.5-flash. "
+           "Bei „lokal“ ist ein Eintrag der Name eines Ollama-Bildmodells.", max_laenge=120),
     Option("sehen_cloud", "bool", False, "datenschutz", "Bilder an Cloud-KI",
-           "Aus: Kamera- und Bildschirmfotos bekommt nur die lokale KI."),
-    Option("sehen_aufbewahren", "bool", False, G, "Bilder aufbewahren", "Fotos in daten/sehen/ speichern."),
+           "Aus: Kamera- und Bildschirmfotos bekommt nur die lokale KI. An: Eine KI aus dem Internet (z. B. Gemini) darf "
+           "sie sehen, immer nur auf deinen Klick."),
+    Option("sehen_aufbewahren", "bool", False, G, "Fotos aufheben",
+           "An: Jedes angesehene Foto wird im Ordner daten/sehen/ gespeichert. Aus: Es wird sofort verworfen."),
 ]
+BONSAI_FEHLT = ("Lokales Bild-Verstehen ist noch nicht eingerichtet: Bonsai läuft ohne Bild-Modul. Wähle unter "
+                "Einstellungen → Kamera als Bild-KI „Gemini“ (und erlaube „Bilder an Cloud-KI“), oder nutze in Gemini "
+                "Live den Kamera-Knopf.")
 MAX_BILD = 6_000_000
 MEDIEN = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 
@@ -98,6 +115,35 @@ def objekte_lesen(text):
     return out
 
 
+def bild_modul(s):
+    """Name of the local model if the local OpenAI-compatible server reads images, else "". llama-server reports this
+    under /props once it runs with a vision module (--mmproj). Asking /props does not wake a sleeping server."""
+    basis = (s.get("openai_url") or "").rstrip("/")
+    if not basis or netz.ist_internet(basis):
+        return ""
+    wurzel = basis[:-3] if basis.endswith("/v1") else basis
+    try:
+        props = netz.json_anfrage(wurzel + "/props", erlaubt=(netz.PC, netz.NETZ), zeit=3)
+    except (netz.NetzFehler, urllib.error.URLError, OSError, ValueError):
+        return ""
+    if not isinstance(props, dict) or not isinstance(props.get("modalities"), dict) \
+            or props["modalities"].get("vision") is not True:
+        return ""
+    return str(props.get("model_alias") or os.path.basename(str(props.get("model_path") or "")) or "lokal")
+
+
+def gemini_modell(s):
+    """Model for "Gemini": an explicit Gemini name, the chat model, a Gemini favourite, else any flash model."""
+    eigenes = s.get("sehen_modell") or ""
+    if eigenes.startswith("gemini"):
+        return eigenes
+    if s.get("anbieter") == "gemini" and s.get("modell"):
+        return s["modell"]
+    favorit = next((f.get("modell") for f in s.get("modell_favoriten") or []
+                    if f.get("anbieter") == "gemini" and f.get("modell")), "")
+    return favorit or anbieter.modell_waehlen(dict(s, anbieter="gemini", modell=""))[1]
+
+
 class Sehen(object):
     def __init__(self, app):
         self.app = app
@@ -105,19 +151,61 @@ class Sehen(object):
 
     def ziel(self, s):
         """(anbieter, modell, cloud) oder JarvisFehler."""
-        if s.get("sehen_anbieter") == "wie_ki" and not s.get("strikt_lokal"):
+        wahl = s.get("sehen_anbieter")
+        if wahl == "gemini":
+            if s.get("strikt_lokal") or not s.get("sehen_cloud"):
+                raise self._keine_cloud()                 # before anything asks Google for its model list
+            if not s.get("gemini_key"):
+                raise JarvisFehler(409, "Für Gemini fehlt der Schlüssel (Einstellungen → KI & Modelle).")
+            a, m = "gemini", gemini_modell(s)
+        elif wahl == "wie_ki" and not s.get("strikt_lokal"):
             a, m = anbieter.modell_waehlen(s)
             m = s.get("sehen_modell") or m
         else:
-            a, m = "ollama", s.get("sehen_modell") or (s.get("modell") if s.get("anbieter") == "ollama" else "") or \
-                anbieter.lokales_modell(s)
+            m = s.get("sehen_modell") or ""
+            bonsai = "" if m else bild_modul(s)
+            if bonsai:
+                a, m = "openai", bonsai
+            else:
+                a, m = "ollama", m or (s.get("modell") if s.get("anbieter") == "ollama" else "") or \
+                    anbieter.lokales_modell(s)
         cloud = anbieter.ist_cloud(s, a)
         if cloud and (s.get("strikt_lokal") or not s.get("sehen_cloud")):
-            raise JarvisFehler(409, "Bilder gehen nicht an eine Cloud-KI (Einstellung „Bilder an Cloud-KI“ ist aus). "
-                                    "Stell die Bild-KI auf lokal oder erlaube es ausdrücklich.")
+            raise self._keine_cloud()
         if not m:
-            raise JarvisFehler(409, "Kein Bildmodell verfügbar. Für lokal z. B. im Terminal: ollama pull gemma3")
+            raise JarvisFehler(409, BONSAI_FEHLT if a == "ollama" else "Kein Bildmodell verfügbar.")
         return a, m, cloud
+
+    @staticmethod
+    def _keine_cloud():
+        return JarvisFehler(409, "Bilder gehen nicht an eine Cloud-KI (Einstellung „Bilder an Cloud-KI“ ist aus). "
+                                 "Stell die Bild-KI auf lokal oder erlaube es ausdrücklich.")
+
+    def hindernis(self, s):
+        """Why the chat AI may not look through the camera on its own, "" if it may. Only a vision AI on this PC or in
+        the home network counts: without a click no picture goes to the internet."""
+        if not s.get("sehen_an"):
+            return "„Fotos ansehen“ ist in den Einstellungen unter Kamera ausgeschaltet"
+        if not (s.get("anwesenheit_an") and s.get("gesicht_an")):
+            return "Der Raumwächter ist ausgeschaltet, von ihm käme das Bild"
+        wahl = s.get("sehen_anbieter")
+        if wahl == "gemini":
+            return "Als Bild-KI ist Gemini in der Cloud eingestellt, und von selbst schaue ich nur mit der lokalen KI"
+        if wahl == "lokal" and s.get("sehen_modell"):                      # an Ollama vision model chosen by name
+            bereit = not anbieter.ist_cloud(s, "ollama")
+        else:
+            bereit = (wahl == "lokal" or s.get("anbieter") == "openai") and bool(bild_modul(s))
+        return "" if bereit else "Die lokale KI läuft ohne Bild-Modul oder ist nicht erreichbar"
+
+    def status(self, s):
+        """What the settings page shows next to the choice of the vision AI."""
+        weg = ""
+        if not s.get("sehen_modell") and bild_modul(s):
+            weg = "bonsai"
+        elif anbieter.lokales_modell(s):
+            weg = "ollama"
+        return {"ok": True, "lokal": {"bereit": bool(weg), "weg": weg},
+                "gemini": {"schluessel": bool(s.get("gemini_key"))}}
 
     def fragen(self, s, daten, art, frage):
         a, modell, cloud = self.ziel(s)
@@ -145,6 +233,7 @@ class Sehen(object):
                 body = {"model": modell, "messages": [{"role": "user", "content": [
                     {"type": "text", "text": frage},
                     {"type": "image_url", "image_url": {"url": "data:%s;base64,%s" % (MEDIEN[art], b64)}}]}]}
+                body.update(anbieter.denk_zusatz(s, a, basis))    # local server: no long thinking about a photo
                 j = netz.json_anfrage(basis + "/chat/completions", erlaubt=erlaubt, daten=body, zeit=120,
                                       kopf={"Authorization": "Bearer " + key} if key else None)
                 text = (((j.get("choices") or [{}])[0] or {}).get("message") or {}).get("content") or ""
@@ -184,10 +273,31 @@ def einrichten(app):
     se = Sehen(app)
     app.dienste["sehen"] = se
 
+    def merken(gid, *nachrichten):
+        """Adds (rolle, text, ort, extra) entries to a conversation, if it still exists."""
+        gs = app.dienste.get("gespraeche")
+        g = gs.laden(gid) if gs and isinstance(gid, str) else None
+        if g is not None:
+            from jarvis.module.chat import nachricht
+            g["nachrichten"].extend(nachricht(rolle, text, ort, **extra) for rolle, text, ort, extra in nachrichten)
+            gs.speichern(g)
+
     def ansehen(a):
         s = app.einstellungen.alle()
         if not s.get("sehen_an"):
             raise JarvisFehler(409, "Kamera und Bildschirm sind ausgeschaltet (Einstellungen, Sehen).")
+        # "nachfrage": the chat AI asked for this picture, nobody clicked. The question is already in the conversation.
+        nachfrage = a.daten.get("nachfrage") is True
+        if nachfrage:
+            hindernis = "Das geht nur am PC selbst" if a.geraet is not None else se.hindernis(s)
+            if hindernis:
+                raise JarvisFehler(409, hindernis + ".")
+            grund = a.daten.get("grund")
+            if not a.daten.get("bild") and isinstance(grund, str) and grund.strip():
+                # the page had no picture: keep that in the conversation, so the AI does not think it saw something
+                antwort = "Ich kann gerade nicht durch die Kamera sehen. %s." % grund.strip().rstrip(".")[:200]
+                merken(a.daten.get("gespraech"), ("assistant", antwort, "lokal", {}))
+                return {"ok": True, "antwort": antwort}
         daten, art = bild_pruefen(a.daten.get("bild"))
         quelle = a.daten.get("quelle") if a.daten.get("quelle") in ("kamera", "bildschirm") else "bild"
         frage = a.daten.get("frage")
@@ -212,18 +322,13 @@ def einrichten(app):
         gefunden = objekte_lesen(text) if objekte else []
         antwort = ("Ich sehe: " + ", ".join(o["name"] for o in gefunden) + ".") if objekte and gefunden else \
             ("Ich habe keine Objekte sicher erkannt." if objekte else text or "Dazu kann ich nichts sagen.")
-        gid = a.daten.get("gespraech")
-        gs = app.dienste.get("gespraeche")
-        if gs and isinstance(gid, str):
-            g = gs.laden(gid)
-            if g is not None:
-                from jarvis.module.chat import nachricht
-                g["nachrichten"].append(nachricht("user", "[%s] %s" % (quelle, frage), "cloud" if cloud else "lokal", bild=True))
-                extra = {"bot": bot["name"]} if bot else {}
-                g["nachrichten"].append(nachricht("assistant", antwort, "cloud" if cloud else "lokal", anbieter=anb, modell=modell, **extra))
-                gs.speichern(g)
+        ort = "cloud" if cloud else "lokal"
+        eintraege = [] if nachfrage else [("user", "[%s] %s" % (quelle, frage), ort, {"bild": True})]
+        extra = dict({"anbieter": anb, "modell": modell}, **({"bot": bot["name"]} if bot else {}))
+        merken(a.daten.get("gespraech"), *eintraege, ("assistant", antwort, ort, extra))
         name = se.aufbewahren(daten, art) if s.get("sehen_aufbewahren") else ""
         return {"ok": True, "antwort": antwort, "objekte": gefunden, "anbieter": anb, "modell": modell, "cloud": cloud,
                 "gespeichert": name, "bot": bot["name"] if bot else ""}
 
     app.route("POST", "/api/sehen", ansehen, max_koerper=8_500_000)
+    app.route("GET", "/api/sehen/status", lambda a: se.status(app.einstellungen.alle()))

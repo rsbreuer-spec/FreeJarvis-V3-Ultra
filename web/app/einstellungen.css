@@ -6,6 +6,7 @@
 .reiter button { display: flex; gap: 10px; align-items: center; text-align: left; background: none; border: 1px solid transparent; color: var(--text); padding: 8px 12px; border-radius: 10px; font: inherit; cursor: pointer; }
 .reiter button:hover, .reiter a:hover { background: var(--flaeche-2); }
 .reiter a { display: flex; gap: 10px; align-items: center; border: 1px solid var(--akzent-mittel); color: var(--text); padding: 8px 12px; border-radius: 10px; text-decoration: none; }
+.reiter a.einrichtung-start { margin-bottom: 8px; padding: 10px 12px; border-color: var(--akzent); background: var(--akzent-mittel); font-weight: 600; box-shadow: 0 0 14px var(--akzent-weich); }
 .reiter button.aktiv { border-color: var(--akzent-mittel); background: var(--akzent-weich); }
 .reiter .trenner { height: 1px; background: var(--rand); margin: 6px 4px; }
 .inhalt { padding: 22px 26px; }
@@ -40,6 +41,32 @@
 .eintrag { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--rand); }
 .eintrag .text { flex: 1; }
 @media (max-width: 820px) { .einst { grid-template-columns: 1fr; } .reiter { position: static; flex-direction: row; flex-wrap: wrap; } .option { grid-template-columns: 1fr; } }
+
+/* Section line, "Erweitert", folder/program picker, vision AI, mail */
+.inhalt p.zweck { margin: 4px 0 10px; color: var(--leise); max-width: 860px; }
+/* the explanations are the long part, the inputs are short: give the text the wider column */
+.option { grid-template-columns: minmax(240px, 1.35fr) minmax(220px, 1fr); }
+.option small { font-size: 13px; line-height: 1.45; max-width: 760px; }
+.option.breit { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 820px) { .option { grid-template-columns: minmax(0, 1fr); } .option .fehler { grid-column: 1; } }
+.option[hidden] { display: none; }
+details.erweitert { margin-top: 14px; border-top: 1px solid var(--rand-stark); }
+details.erweitert > summary { cursor: pointer; padding: 12px 0 8px; color: var(--leise); font-weight: 600; }
+details.erweitert > summary:hover { color: var(--text); }
+.tabelle[hidden] { display: none; }
+.tabelle.pfade td:first-child, .tabelle.pfade th:first-child { width: 28%; }
+.tabelle.pfade td:last-child { width: 1%; }
+.pfad-wahl { display: flex; gap: 8px; align-items: center; }
+.pfad-wahl input { flex: 1; min-width: 0; }
+.knopf.durchsuchen { flex: none; padding: 6px 14px; font-size: 13px; }
+.leer-hinweis { margin: 6px 0; }
+.bild-ki { display: grid; gap: 6px; justify-items: start; }
+.bild-ki .stand { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.segmente button.fehlt:not(.aktiv) { color: var(--leise); }
+.erklaerung.gmail ol { margin: 6px 0 12px; padding-left: 22px; display: grid; gap: 6px; }
+.erklaerung.gmail a.knopf { text-decoration: none; }
+.erklaerung.gmail p.leise { margin: 10px 0 0; font-size: 13px; }
+@media (max-width: 620px) { .pfad-wahl { flex-wrap: wrap; } .pfad-wahl input { flex-basis: 100%; } }
 
 /* Geräte koppeln */
 .koppeln { padding: 16px; border-radius: var(--radius); margin: 12px 0 20px; display: grid; gap: 8px; max-width: 760px; }

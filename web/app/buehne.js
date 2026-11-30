@@ -60,6 +60,7 @@
   // Jedes Leuchtteilchen läuft über glowAt: Hier reagiert es auf den Zeiger („abstossen“, „anziehen“, „wirbel“,
   // eingestellt von der Szene über registerTheme({maus})) und auf Klick-Wellen. Abschaltbar: Option maus_effekt.
   const RM = 140, WELLE_V = 560, WELLE_T = 1.7;
+  const MITTE_Y = 0.46;                       // the scenes of 2.1 place their centre here (see "Zeichnen")
   let mausAn = true;
   B.glowAt = (c, spr, x, y, size, alpha) => {
     const m = B.maus, modus = (B.theme && B.theme.maus) || "abstossen";
@@ -99,7 +100,7 @@
   function kippen(dt) {
     const m = B.maus, ok = mausAn && !(B.theme && B.theme.kippen === false) && m.an > 0.05;
     const kurve = (v) => { const a = Math.max(-1, Math.min(1, v)); return a * (0.35 + 0.65 * a * a); };
-    const zx = ok ? kurve((m.sx + versatz - innerWidth / 2) / (innerWidth / 2)) : 0, zy = ok ? kurve((m.sy + voben - innerHeight / 2) / (innerHeight / 2)) : 0;
+    const zx = ok ? kurve((m.sx * mass + versatz - mitte.x) / (innerWidth / 2)) : 0, zy = ok ? kurve((m.sy * mass + voben - mitte.y) / (innerHeight / 2)) : 0;
     const h = Math.min(0.04, dt);
     for (const [w, k, v, z] of [[3.1, "kx", "vx", zx], [2.7, "ky", "vy", zy]]) { kipp[v] += (w * w * (z - kipp[k]) - 2 * w * kipp[v]) * h; kipp[k] += kipp[v] * h; }
     const ziele = [cv, ersatz.gl].filter(Boolean);
@@ -107,10 +108,7 @@
       kipp.kx = kipp.ky = kipp.vx = kipp.vy = 0; ziele.forEach((z) => { if (z.style.transform) z.style.transform = ""; }); return;
     }
     const t = "perspective(1600px) rotateX(" + (-kipp.ky * 3.2).toFixed(3) + "deg) rotateY(" + (kipp.kx * 4.2).toFixed(3) + "deg) scale(1.06)";
-    ziele.forEach((z) => {
-      const eigen = z === cv ? [0, 0] : [versatz, voben];            // the WebGL canvas starts off screen
-      z.style.transformOrigin = (mitte.x - eigen[0]) + "px " + (mitte.y - eigen[1]) + "px"; z.style.transform = t;
-    });
+    ziele.forEach((z) => { z.style.transformOrigin = "50% " + MITTE_Y * 100 + "%"; z.style.transform = t; });
   }
 
   // ------------------------------------------------------------------ Signale aus der Zentrale
@@ -135,11 +133,11 @@
     const m = B.maus;
     m.frei = !(e.target.closest && e.target.closest(BLOCK));
     if (!m.frei) return;
-    m.x = e.clientX - versatz; m.y = e.clientY - voben; m.zuletzt = performance.now();
+    m.x = (e.clientX - versatz) / mass; m.y = (e.clientY - voben) / mass; m.zuletzt = performance.now();
   }, { passive: true });
   addEventListener("pointerdown", (e) => {
     if (e.button || (e.target.closest && e.target.closest(BLOCK))) return;   // nur Klicks auf den freien Hintergrund
-    B.maus.waves.push({ x: e.clientX - versatz, y: e.clientY - voben, t: 0 }); if (B.maus.waves.length > 5) B.maus.waves.shift();
+    B.maus.waves.push({ x: (e.clientX - versatz) / mass, y: (e.clientY - voben) / mass, t: 0 }); if (B.maus.waves.length > 5) B.maus.waves.shift();
   });
 
   // ------------------------------------------------------------------ Zustandsfarben (Kern und jede Oberfläche)
@@ -197,6 +195,7 @@
     const buehne = document.querySelector(".buehne"), verlauf = document.getElementById("nachrichten");
     if (buehne) new ResizeObserver(orbOrt).observe(buehne);
     addEventListener("resize", orbOrt);
+    window.addEventListener("jarvis-buehne", orbOrt);              // the orb was moved (app/fenster.js)
     if (verlauf) new MutationObserver((liste) => {
       if (liste.some((m) => [...m.addedNodes].some((k) => k.matches && k.matches(".hinweis.fehler")))) orbFehler();
     }).observe(verlauf, { childList: true });
@@ -205,21 +204,31 @@
   orbZeigen();
 
   // ------------------------------------------------------------------ Zeichnen
-  const ZOOM = 1.22;                 // the scenes of 2.1 were drawn for a smaller orb
-  let W = 0, H = 0, DPR = 1, versatz = 0, voben = 0, mitte = { x: 0, y: 0, breite: 0, hoehe: 0 };
+  // A scene does not fill the screen: it is a square around the orb (app/fenster.js moves and resizes it) that fades
+  // into the page (mask in app/zentrale.css). It draws in at least VIRTUELL pixels and is scaled down, so that a small
+  // orb looks like a large one, only smaller.
+  const SZENE = 1.35;                // side of the square, in sides of the orb stage
+  const VIRTUELL = 640;
+  let W = 0, H = 0, DPR = 1, versatz = 0, voben = 0, mass = 1, mitte = { x: 0, y: 0, breite: 0, hoehe: 0 };
   let letzt = performance.now(), aktiv = false, farbe = "grundfarbe", basis = "#36d6ff";
 
-  function groesse() {
-    // Die Szene glaubt, sie sei mittig in einem größeren Fenster; so steht ihre Mitte (um 46 % der Höhe) auf der
-    // Mitte der freien Bühne, sie erscheint größer, und ihr Hintergrund deckt trotzdem den ganzen Bildschirm.
+  function groesse(neu) {
     // (a window without a size, e.g. a tab that is still hidden, must not turn the numbers into NaN: scenes would stop)
-    const b = window.Jarvis.buehne(), zoom = Math.max(1, Math.min(ZOOM, Math.min(b.breite, b.hoehe) / (innerHeight * 0.6 || 1)));
-    W = Math.round(Math.max(b.x, innerWidth - b.x) * 2 * zoom); versatz = b.x - W / 2;
-    H = Math.round(Math.max(innerHeight * zoom, (innerHeight - b.y) / 0.54, b.y / 0.46)); voben = Math.round(b.y - 0.46 * H);
-    DPR = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt((B.theme && B.theme.scharf ? 1.2e7 : 2.8e6) / Math.max(1, innerWidth * innerHeight)));
-    cv.width = Math.round(innerWidth * DPR); cv.height = Math.round(innerHeight * DPR);
-    if (ersatz.gl) Object.assign(ersatz.gl.style, { left: versatz + "px", top: voben + "px", width: W + "px", height: H + "px" });
-    if (B.theme && B.theme.resize) { try { B.theme.resize(W, H); } catch (e) { console.error(e); } }
+    const b = window.Jarvis.buehne(), seite = Math.max(1, Math.round(Math.min(b.breite, b.hoehe) * SZENE) || 1);
+    const virtuell = Math.max(VIRTUELL, seite);
+    mass = seite / virtuell; versatz = b.x - seite / 2; voben = b.y - MITTE_Y * seite;
+    DPR = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt((B.theme && B.theme.scharf ? 1.2e7 : 2.8e6) / (seite * seite)));
+    const punkte = Math.max(1, Math.round(seite * DPR));
+    if (cv.width !== punkte || cv.height !== punkte) cv.width = cv.height = punkte;
+    const lage = { left: versatz + "px", top: voben + "px", width: seite + "px", height: seite + "px" };
+    Object.assign(cv.style, lage);
+    if (ersatz.gl) Object.assign(ersatz.gl.style, lage);
+    // the colour and dimming layers of a scene cover the same square
+    for (const [name, wert] of [["x", lage.left], ["y", lage.top], ["l", lage.width]]) document.body.style.setProperty("--szene-" + name, wert);
+    if (virtuell !== W || neu === true) {
+      W = H = virtuell;
+      if (B.theme && B.theme.resize) { try { B.theme.resize(W, H); } catch (e) { console.error(e); } }
+    }
     mitte = b;
   }
 
@@ -245,7 +254,8 @@
     const b = window.Jarvis.buehne();                     // chat closed, widgets hidden, header taller …
     if (["x", "y", "breite", "hoehe"].some((n) => Math.abs(b[n] - mitte[n]) > 1)) groesse();
     if (B.theme && B.theme.draw) {
-      ctx.setTransform(DPR, 0, 0, DPR, versatz * DPR, voben * DPR);
+      const k = cv.width / W;
+      ctx.setTransform(k, 0, 0, k, 0, 0);
       ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
       try { B.theme.draw(ctx, W, H, S); } catch (e) { console.error(e); B.theme.draw = null; }
       ctx.globalAlpha = 1; wellenZeichnen(ctx);
@@ -253,7 +263,7 @@
     kippen(dt);
     // Mittelpunkt für die kreisenden Bots (bots-umlauf.js), in Bildschirm-Koordinaten
     const o = B.orbit || { x: W / 2, y: H * 0.46, r: Math.min(W, H) * 0.2 };
-    window.JarvisOrbit = { x: o.x + versatz, y: o.y + voben, r: o.r || 150 };
+    window.JarvisOrbit = { x: versatz + o.x * mass, y: voben + o.y * mass, r: (o.r || 150) * mass };
     if (wenig) setTimeout(() => requestAnimationFrame(bild), 250); else requestAnimationFrame(bild);
   }
 
@@ -296,10 +306,10 @@
       if (!B.theme) return;
       aktiv = true; document.body.dataset.thema = t.id;
       window.dispatchEvent(new CustomEvent("jarvis-thema", { detail: { id: t.id } }));
-      groesse();
-      if (B.theme.init) { try { B.theme.init(B); } catch (e) { console.error(e); } groesse(); }
+      groesse(true);
+      if (B.theme.init) { try { B.theme.init(B); } catch (e) { console.error(e); } groesse(true); }
       faerben();
-      addEventListener("resize", groesse);
+      addEventListener("resize", () => groesse(true));
       requestAnimationFrame(bild);
     };
     s.onerror = () => console.warn("Oberfläche nicht gefunden: " + t.id);

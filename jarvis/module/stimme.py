@@ -1,5 +1,8 @@
 # Project FreeJarvis · © Max Kröner · Lizenz: PolyForm Noncommercial 1.0.0 (siehe LICENSE)
-"""Modul stimme: Vorlesen mit der Browser-Stimme oder mit ElevenLabs.
+"""Modul stimme: Vorlesen mit der Browser-Stimme, einer lokalen Stimme (Phonon, Piper) oder ElevenLabs.
+
+Lokale Stimme: Phonon (jarvis/kern/phonon.py) bzw. Piper. Fehlt Phonon oder scheitert es, spricht Piper. Text und Ton
+bleiben auf dem PC.
 
 Browser-Stimme: läuft im Browser. Achtung, manche Browser-Stimmen (z. B. „Google Deutsch“ in Chrome) sind Online-Stimmen
 und schicken den Text an den Hersteller. Bei „Strikt lokal“ nimmt Jarvis nur Stimmen, die der Browser als lokal meldet,
@@ -12,6 +15,7 @@ ElevenLabs: Der Text geht an ElevenLabs (Cloud). Deshalb:
 - Zwischenspeicher (optional, Standard aus): gleiche Sätze kosten nur einmal. Die Audiodateien enthalten den
   gesprochenen Text und liegen in daten/stimme_cache/.
 """
+import atexit
 import hashlib
 import os
 import re
@@ -21,14 +25,15 @@ import urllib.error
 import urllib.parse
 
 from jarvis.ki import anbieter
-from jarvis.kern import netz, sprechtext
+from jarvis.kern import netz, phonon, protokoll, sprechtext
 from jarvis.kern.einstellungen import Option
 from jarvis.kern.http import JarvisFehler
 
 NAME = "stimme"
 TITEL = "Stimme"
 G = "stimme"
-# Local speech programs and models (Whisper, Piper). Used to prefill the paths if the files exist.
+# Local speech programs and models (Whisper, Piper, Phonon). Used to prefill the paths if the files exist;
+# Phonon is always looked for in its subfolder "phonon".
 STIMME_ORDNER = os.environ.get("JARVIS_STIMME_ORDNER", r"E:\KI-Modelle\stimme")
 
 
@@ -73,8 +78,15 @@ def fuellsaetze_lesen(text):
 
 OPTIONEN = [
     Option("stimme", "wahl", "browser", G, "Stimme",
-           "Browser: sofort da, liest satzweise. Piper: lokale Stimme in guter Qualität (Zusatzprogramm, "
-           "siehe Anleitung). ElevenLabs: Cloud-Stimme.", wahl=["browser", "piper", "elevenlabs", "aus"], namen={"browser": "Browser", "piper": "Piper (lokal)", "elevenlabs": "ElevenLabs (Cloud)", "aus": "aus"}),
+           "Wer vorliest. Phonon: die neue Stimme auf diesem PC (Anton oder Jette). Piper: die ältere Stimme auf diesem "
+           "PC; sie springt auch ein, wenn Phonon fehlt. Browser: Stimme des Browsers (ist die Ersatz-Stimme an, liest "
+           "stattdessen Phonon bzw. Piper vor). ElevenLabs: Stimme aus dem Internet.",
+           wahl=["browser", "phonon", "piper", "elevenlabs", "aus"],
+           namen={"browser": "Browser", "phonon": "Phonon (lokal)", "piper": "Piper (lokal)",
+                  "elevenlabs": "ElevenLabs (Cloud)", "aus": "aus"}),
+    Option("phonon_stimme", "wahl", "anton", G, "Lokale Stimme (Phonon)",
+           "Wer spricht, wenn Phonon vorliest. Wirkt ab dem nächsten Satz.",
+           wahl=list(phonon.STIMMEN), namen={"anton": "Anton (männlich)", "jette": "Jette (weiblich)"}),
     Option("satzweise", "bool", True, G, "Satzweise vorlesen",
            "Die Stimme beginnt nach dem ersten Satz, nicht erst nach der ganzen Antwort."),
     Option("piper_pfad", "text", standard_pfad("piper", "piper.exe"), G, "Piper-Programm",
@@ -99,7 +111,8 @@ OPTIONEN = [
            "Aus: Antworten aus lokalen oder privaten Gesprächen liest die Browser-Stimme vor."),
     Option("fuellsaetze_an", "bool", False, G, "Füllsätze",
            "Während Jarvis arbeitet, sagt er kurz, was gerade wirklich passiert (Suche, Werkzeug, Bot …). Mit derselben "
-           "Stimme wie die Antworten, auch mit ElevenLabs oder Piper (jeder Satz wird einmal erzeugt und gespeichert)."),
+           "Stimme wie die Antworten, auch mit ElevenLabs (jeder Satz wird einmal erzeugt und gespeichert) oder einer "
+           "lokalen Stimme."),
     Option("fuellsaetze", "text", FUELL_STANDARD, G, "Füllsätze je Arbeitsschritt",
            "Abschnitte [start], [suche], [treffer], [werkzeug], [bot], [warten]. Eine Zeile je Satz.", max_laenge=4000),
     Option("stimme_cache", "bool", False, G, "Stimmen-Zwischenspeicher",
@@ -158,6 +171,7 @@ class Stimme(object):
         self.app = app
         self.ordner = os.path.join(app.daten, "stimme_cache")
         self.ordner_tmp = os.path.join(app.daten, "stimme_tmp")
+        self.phonon = phonon.Phonon(lambda: STIMME_ORDNER)
 
     def _cache_pfad(self, s, text):
         h = hashlib.sha256(("%s|%s|%s" % (s.get("eleven_voice"), s.get("eleven_modell"), text)).encode("utf-8")).hexdigest()[:40]
@@ -181,6 +195,40 @@ class Stimme(object):
             return "Piper: Stimme nicht gefunden (*.onnx mit *.onnx.json daneben)."
         return ""
 
+    def lokal_name(self, s):
+        """Which local voice speaks: "phonon", or "piper" if it is chosen or Phonon cannot."""
+        return "piper" if s.get("stimme") == "piper" or self.phonon.grund(s) else "phonon"
+
+    def lokal_grund(self, s):
+        """Why no local voice can speak, or "" if one can."""
+        if self.lokal_name(s) == "phonon" or not self.piper_grund(s):
+            return ""
+        return " ".join(([] if s.get("stimme") == "piper" else [self.phonon.grund(s)]) + [self.piper_grund(s)])
+
+    def lokal(self, s, text, art="phonon"):
+        """WAV data from a local voice. art "piper": Piper. art "phonon": Phonon, Piper if Phonon is missing or fails."""
+        if art == "phonon":
+            grund = self.phonon.grund(s)
+            if not grund:
+                try:
+                    return self.phonon.sprechen(s, self._sprechbar(s, text))
+                except JarvisFehler as e:
+                    if e.code == 400 or self.piper_grund(s):
+                        raise
+                    protokoll.fehler("%s Piper springt ein." % e.text)
+            elif self.piper_grund(s):
+                raise JarvisFehler(409, "%s %s" % (grund, self.piper_grund(s)))
+        return self.piper(s, text)
+
+    @staticmethod
+    def _sprechbar(s, text):
+        text = text.strip()[:MAX_TEXT]
+        if (s.get("sprache") or "de-DE").startswith("de"):
+            text = sprechtext.sprechtext(text)
+        if not text:
+            raise JarvisFehler(400, "Nichts zum Vorlesen.")
+        return text
+
     def piper(self, s, text):
         """Lokale Stimme: startet das eingestellte Piper-Programm (keine Shell, feste Argumente, Zeitlimit).
         Gibt WAV-Daten zurück. Nur Programme mit dem Namen piper/piper.exe und Stimmen *.onnx."""
@@ -188,11 +236,7 @@ class Stimme(object):
         if grund:
             raise JarvisFehler(409, grund)
         prog, modell = s["piper_pfad"].strip(), s["piper_stimme"].strip()
-        text = text.strip()[:MAX_TEXT]
-        if (s.get("sprache") or "de-DE").startswith("de"):
-            text = sprechtext.sprechtext(text)
-        if not text:
-            raise JarvisFehler(400, "Nichts zum Vorlesen.")
+        text = self._sprechbar(s, text)
         os.makedirs(self.ordner_tmp, exist_ok=True)
         ziel = os.path.join(self.ordner_tmp, "teil-%s.wav" % uuid.uuid4().hex)
         tempo = float(s.get("tempo") or 1.0)
@@ -247,15 +291,16 @@ class Stimme(object):
 def einrichten(app):
     st = Stimme(app)
     app.dienste["stimme"] = st
+    atexit.register(st.phonon.stoppen)
 
     def sprechen(a):
         s = app.einstellungen.alle()
         art = s.get("stimme")
-        # The offline fallback voice speaks with Piper, whatever the usual voice is (unless voice output is off)
-        if a.daten.get("ersatz") is True and s.get("ersatz_an") and art != "aus":
-            art = "piper"
-        if art not in ("elevenlabs", "piper"):
-            raise JarvisFehler(409, "Weder ElevenLabs noch Piper ist als Stimme gewählt.")
+        # The offline fallback voice speaks locally, whatever the usual voice is (unless voice output is off)
+        if a.daten.get("ersatz") is True and s.get("ersatz_an") and art not in ("aus", "piper"):
+            art = "phonon"
+        if art not in ("elevenlabs", "phonon", "piper"):
+            raise JarvisFehler(409, "Weder ElevenLabs noch eine lokale Stimme ist gewählt.")
         gid, idx, teil = a.daten.get("gespraech"), a.daten.get("nachricht"), a.daten.get("teil")
         fuell = a.daten.get("fuellsatz")
         if fuell is not None:
@@ -266,8 +311,8 @@ def einrichten(app):
             liste = fuellsaetze_lesen(s.get("fuellsaetze")).get(fuell) if isinstance(fuell, str) else None
             if not s.get("fuellsaetze_an") or not liste or isinstance(nr, bool) or not isinstance(nr, int) or not 0 <= nr < len(liste):
                 raise JarvisFehler(404, "Füllsatz nicht gefunden.")
-            if art == "piper":
-                a.binaer(st.piper(s, liste[nr]), "audio/wav")
+            if art != "elevenlabs":
+                a.binaer(st.lokal(s, liste[nr], art), "audio/wav")
             else:
                 a.binaer(st.erzeugen(s, liste[nr], immer_cache=True), "audio/mpeg")
             return None
@@ -284,7 +329,7 @@ def einrichten(app):
             if art == "elevenlabs" and lokal and not s.get("stimme_lokal_cloud"):
                 raise JarvisFehler(403, "Lokale Antwort: bleibt auf dem PC, die Browser-Stimme liest vor.")
             text = m.get("text") or ""
-        elif art == "piper":
+        elif art != "elevenlabs":
             text = a.daten.get("text")              # lokal: freier Text verlässt den PC nicht
             if not isinstance(text, str):
                 raise JarvisFehler(400, "Text fehlt.")
@@ -305,8 +350,8 @@ def einrichten(app):
                 raise JarvisFehler(404, "Kein weiterer Teil.")
             text = teile[teil]
             extra = [("X-Jarvis-Teile", str(len(teile)))]
-        if art == "piper":
-            a.binaer(st.piper(s, text), "audio/wav", extra)
+        if art != "elevenlabs":
+            a.binaer(st.lokal(s, text, art), "audio/wav", extra)
         else:
             a.binaer(st.erzeugen(s, text), "audio/mpeg", extra)
         return None

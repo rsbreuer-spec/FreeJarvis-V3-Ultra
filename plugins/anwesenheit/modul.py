@@ -3,7 +3,8 @@
 (module gesicht). It only reports names here. This module decides whether to greet, builds the greeting and, if
 enabled, loads the local AI when someone arrives and frees GPU/RAM after a long absence (plugin lokalki).
 
-No images reach the server. Recognition is comfort only and never unlocks anything.
+No images reach this module. (When the user asks the chat what the camera sees, the page sends one still from the
+watcher to module sehen.) Recognition is comfort only and never unlocks anything.
 """
 import datetime
 import os
@@ -23,15 +24,15 @@ OPTIONEN = [
     Option("anwesenheit_pause_stunden", "float", 3.0, G, "Erneut begrüßen nach (Stunden)", minimum=0.1, maximum=48.0),
     Option("anwesenheit_weg_minuten", "int", 30, G, "Als abwesend gelten nach (Minuten)", minimum=2, maximum=600),
     Option("anwesenheit_briefing", "bool", True, G, "Kurzes Briefing in der Begrüßung", "Wetter und Kosten von heute."),
-    Option("anwesenheit_unbekannte", "wahl", "still", G, "Unbekannte Gesichter",
-           "still: nichts sagen. hallo: ein neutrales Hallo (höchstens alle 10 Minuten). Gespeichert wird nie etwas.",
-           wahl=["still", "hallo"]),
     Option("anwesenheit_ki_schalter", "bool", False, G, "Lokale KI automatisch laden/freigeben",
            "Beim Kommen lokale KI laden, nach der Abwesenheitszeit Grafikkarte freigeben (Plugin KI-Schalter)."),
     Option("anwesenheit_sekunden", "float", 1.0, G, "Prüfabstand (Sekunden)",
            "Wie oft die Kamera auf Bewegung geprüft wird. Höher = weniger Rechenlast.", minimum=0.5, maximum=10.0),
 ]
 UNBEKANNT_PAUSE = 600
+# The only thing Jarvis says to a face it does not know. Whatever is answered, nothing is stored: faces are only
+# taught in the setup assistant, with the consent box.
+FRAGE = "Hallo! Ich bin %s. Kennen wir uns schon?"
 
 
 def tageszeit(stunde):
@@ -79,8 +80,9 @@ class Anwesenheit(object):
                 pass
         return " ".join(teile)
 
-    def gesehen_melden(self, name, jetzt=None):
-        """Called by the browser when a face was checked. Returns {"sagen": text or ""}."""
+    def gesehen_melden(self, name, jetzt=None, unbekannt=False):
+        """Called by the browser when a face was checked. Returns {"sagen": text or ""}. unbekannt: the browser searched
+        for a while and only found a face that is clearly nobody known."""
         s = self.app.einstellungen.alle()
         jetzt = time.time() if jetzt is None else jetzt
         ankunft = False
@@ -89,10 +91,12 @@ class Anwesenheit(object):
                 ankunft, self.da = True, True
             self.letzte_aktivitaet = jetzt
             if not name:
-                if s.get("anwesenheit_unbekannte") == "hallo" and jetzt - self.unbekannt_zuletzt > UNBEKANNT_PAUSE:
-                    self.unbekannt_zuletzt = jetzt
-                    return {"sagen": "Hallo.", "ankunft": ankunft}
-                return {"sagen": "", "ankunft": ankunft}
+                # Not while someone known was just there: a known face seen from the side is easily taken for a stranger
+                bekannt = max((float(t or 0) for t in self.gesehen.values()), default=0.0)
+                if not unbekannt or jetzt - max(self.unbekannt_zuletzt, bekannt) < UNBEKANNT_PAUSE:
+                    return {"sagen": "", "ankunft": ankunft}
+                self.unbekannt_zuletzt = jetzt
+                return {"sagen": FRAGE % (s.get("name") or "Jarvis"), "ankunft": ankunft}
             zuletzt = float(self.gesehen.get(name) or 0)
             self.gesehen[name] = jetzt
             self._speichern()
@@ -152,7 +156,7 @@ def einrichten(app):
             return 409, {"ok": False, "fehler": "Raumwächter ist aus."}
         name = a.daten.get("name")
         name = name if isinstance(name, str) and name.strip() else None
-        return dict(an.gesehen_melden(name), ok=True)
+        return dict(an.gesehen_melden(name, unbekannt=a.daten.get("unbekannt") is True), ok=True)
 
     def bewegung(a):
         if app.einstellungen.wert("anwesenheit_an"):

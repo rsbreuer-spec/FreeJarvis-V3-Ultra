@@ -40,7 +40,8 @@ Das ältere `windows-autostart.ps1` (nur Jarvis, ohne Bonsai) nicht zusätzlich 
 ## Live sprechen und Jarvis-Monitor
 
 Das Monitor-Fenster (`-Monitor 3` oder `dienst\jarvis-monitor.ps1 -Monitor 3`) zeigt die **Zentrale**. Mit dem
-Plugin „Gemini Live“ gibt es dort oben den Knopf **Live starten** (daneben **Stumm**); noch einmal drücken legt auf.
+Plugin „Gemini Live“ startet ein **Klick auf den Orb** das Gespräch, ein zweiter legt auf (die Orb-Farbe zeigt den
+Zustand). **Stumm** erscheint während des Gesprächs über dem Dock.
 
 - Der Mikrofon-Knopf unter dem Chat macht dasselbe, solange unter Einstellungen → Stimme & Mikrofon
   „Gemini Live“ gewählt ist. „Klassisch“ nutzt die Ersatz-Stimme (Whisper und Piper auf diesem PC, siehe
@@ -48,18 +49,18 @@ Plugin „Gemini Live“ gibt es dort oben den Knopf **Live starten** (daneben *
   Gemini-Schlüssel oder mit „Strikt lokal“ gilt immer „Klassisch“.
 - Im Modus „Gemini Live“ hört die klassische Spracheingabe nicht mit (auch nicht „immer zuhören“ und ihr Weckwort):
   ein Gespräch beginnt mit **„Hey Jarvis“** oder einem Klick.
-- **Weckwort „Hey Jarvis“** (Anzeige neben dem Knopf): Solange kein Gespräch läuft, prüft der Browser den Ton lokal
+- **Weckwort „Hey Jarvis“** (Hinweis über dem Dock nur bei einer Störung): Solange kein Gespräch läuft, prüft der Browser den Ton lokal
   (openWakeWord, nur Prozessor, nichts verlässt den PC). Beim Aufwachen leuchtet der Rand kurz auf; zwei leise Töne
   heißen „jetzt reden“. Nur am PC, nicht auf gekoppelten Geräten. Im Klassisch-Modus ist es aus.
 - Aufgelegt wird von selbst: nach 30 Sekunden Stille auf beiden Seiten oder wenn dein Satz mit einem Abschiedssatz
   endet („Danke, das war's“, „Tschüss Jarvis“). Das gilt auch für per Knopf gestartete Gespräche. Danach hört das
   Weckwort wieder.
 - Einstellen unter Einstellungen → Gemini Live: Weckwort an/aus, Empfindlichkeit (reagiert nicht: höher; wacht
-  allein auf: niedriger; der Mauszeiger auf der Anzeige zeigt den Wert des letzten ähnlichen Klangs), nur wenn jemand
+  allein auf: niedriger; die Browser-Konsole zeigt den Wert des letzten ähnlichen Klangs), nur wenn jemand
   im Raum ist (Raumwächter), Sekunden Stille, Abschiedssätze (mit Semikolon getrennt).
 - Live ist die Hauptstimme, Klassisch der Ersatz: Meldet Google ein erschöpftes Kontingent (Tempolimit) oder
   einen ungültigen Schlüssel, sagt Jarvis das in einer Zeile im Chat, der Mikrofon-Knopf arbeitet für den Rest der
-  Browser-Sitzung klassisch, und **Live erneut versuchen** (oder **Live starten**) probiert es wieder. Der bezahlte
+  Browser-Sitzung klassisch, und **Live erneut versuchen** (oder ein Klick auf den Orb) probiert es wieder. Der bezahlte
   Tarif von Gemini hebt das Limit an. Bei Netz- oder Google-Fehlern bleibt der Knopf mit der Ersatz-Stimme 5 Minuten
   lokal; ein blockiertes Mikrofon schaltet nicht um.
 - Während eines Gesprächs: Mitschrift und Freigaben stehen im Chat, die Leinwand liegt über der Mitte, die Kamera-
@@ -106,7 +107,7 @@ oder in den Arbeitsordner unter `.claude\skills`.
 - Geht (getestet): Antworten, Dateien anlegen und lesen, Shell-Befehle, Skills, Webseiten abrufen (WebFetch).
 - Geht nicht: Websuche (läuft sonst auf den Servern von Anthropic), MCP-Server, Unteragenten, Zeitpläne. Diese
   Werkzeuge sind abgeschaltet, auch damit die Anweisungen kurz bleiben (`Get-ClaudeArgumente` im Skript).
-- Bilder versteht der Server so nicht.
+- Bilder: Mit Bild-Modul (siehe „Bonsai sieht“) versteht der Server sie; im Harness nicht eigens getestet.
 - Die angezeigten Kosten sind erfunden: Claude Code rechnet mit Anthropic-Preisen, lokal kostet nichts.
 - Bonsai ist ein deutlich kleineres Modell als die Claude-Modelle: Ergebnisse prüfen.
 - Kontext 98304 Token. Davon belegen die Anweisungen schon beim ersten Satz rund 7600.
@@ -116,6 +117,22 @@ Aufgabe mit mehreren Werkzeug-Schritten rund 40 Sekunden.
 
 Kommt nach einem Claude-Code-Update der Fehler „System message must be at the beginning“, hat sich die nicht
 dokumentierte Variable `CLAUDE_CODE_MODEL_CAPABILITIES` geändert (siehe `Set-BonsaiUmgebung` im Skript).
+
+## Bonsai sieht (Bild-Modul)
+
+Bonsai ist von sich aus ein Textmodell. Mit der passenden mmproj-Datei von PrismML
+(`Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf`, Repo `prism-ml/Ternary-Bonsai-2.5-27B-GGUF`, 629 MB) versteht es Bilder.
+Nichts verlässt den PC.
+
+- Start über `jarvis-start.ps1`: Pfad in `dienst\jarvis-config.ps1` (`BonsaiBildModul`).
+- Start über den KI-Schalter: Einstellungen → KI-Schalter → „Bild-Modul (mmproj)“.
+- Angehängt wird `--mmproj <Datei> --no-mmproj-offload --image-max-tokens 1024`: Das Modul läuft auf dem Prozessor und
+  braucht keinen Grafikspeicher. Für die Grafikkarte `--mmproj-offload` in die übrigen Startoptionen schreiben.
+- Prüfen: `http://127.0.0.1:8080/props` muss unter `modalities` `"vision": true` zeigen.
+
+Fragst du dann im Chat am PC „Siehst du mich?“, holt die lokale KI ein einzelnes Bild aus der laufenden
+Raumwächter-Kamera. Voraussetzungen: „Fotos ansehen“ und Raumwächter an, Chat-KI und Bild-KI lokal. Gespeichert wird
+nur die Antwort, nicht das Bild.
 
 ## Kontext und Grafikspeicher
 

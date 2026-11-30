@@ -6,6 +6,8 @@ out a short-lived ephemeral token (one session start, 30 minutes). Tool calls fr
 through the normal mission tool path (risk levels, approvals by click, foreign-text protection).
 """
 import datetime
+import json
+import math
 import os
 import re
 import threading
@@ -15,7 +17,7 @@ import uuid
 from jarvis.agenten import schleife
 from jarvis.ki import privat, werkzeugruf
 from jarvis.ki.prompt import aktives_profil
-from jarvis.kern import netz, sicherheit
+from jarvis.kern import netz, protokoll, sicherheit
 from jarvis.kern.einstellungen import Option
 from jarvis.module.gedaechtnis import VERBOTEN_RE
 
@@ -42,6 +44,10 @@ OPTIONEN = [
     Option("geminilive_nur_anwesend", "bool", False, G, "Weckwort nur, wenn jemand im Raum ist",
            "Nutzt das Plugin „Anwesenheit“ (Raumwächter mit Gesichtserkennung). Ist niemand da, ist das Mikrofon zu. "
            "Ist der Raumwächter aus, läuft das Weckwort trotzdem immer."),
+    Option("geminilive_weckwort_log", "bool", True, G, "Weckwort: Diagnose-Log",
+           "Zur Fehlersuche: Die Zentrale am PC hält mit Zeitstempeln fest, was vom Laden der Seite über „Hey Jarvis“ "
+           "bis zu Geminis Antwort passiert, in daten/logs/weckwort.log (höchstens 1 MB, eine ältere Datei bleibt "
+           "daneben). Ohne Ton, ohne gesprochene Worte und ohne Schlüssel."),
     Option("geminilive_stille_sekunden", "int", 30, G, "Auflegen nach Stille (Sekunden)",
            "So lange sagen weder du noch Jarvis etwas, dann legt die Zentrale selbst auf. Bei stummem Mikrofon und "
            "laufenden Werkzeugen oder Freigaben wird nicht aufgelegt. 0 = nie.", minimum=0, maximum=600),
@@ -81,6 +87,10 @@ USD_MIN = {"ein": 0.005, "aus": 0.018, "bild": 0.002}
 MAX_SITZUNGEN = 8
 KONTINGENT_RE = re.compile(r"quota|exhausted|rate.?limit|too many requests", re.I)
 SCHLUESSEL_RE = re.compile(r"api.?key|permission|unauthori|unauthenticated", re.I)
+LOG_GRENZE = 1_000_000                  # daten/logs/weckwort.log, then it becomes weckwort.log.1
+LOG_PAKET = 100                         # entries per request (weckwort-log.js sends no more)
+LOG_FELDER = 12
+LOG_GEHEIM_RE = re.compile(r"auth_tokens/[^\s\"'&]+|access_token=[^\s\"'&]+")
 TAGE = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
 
 GRUND = (
@@ -143,10 +153,14 @@ DATEN = (
 
 LEINWAND = [
     {"name": "leinwand_zeigen",
-     "description": "Zeigt etwas auf der Leinwand neben dem Gespräch an: Text, Liste, Plan in Schritten, Tabelle "
-                    "oder Diagramm. Ersetzt den bisherigen Inhalt.",
+     "description": "Öffnet auf dem Bildschirm ein Fenster mit Text, Liste, Plan in Schritten, Tabelle oder "
+                    "Diagramm. Jedes Thema bekommt ein eigenes Fenster, mehrere können gleichzeitig offen sein (z. B. "
+                    "zum Vergleichen). Um ein offenes Fenster zu ändern, rufe es mit derselben Kennung in fenster "
+                    "erneut auf und gib den ganzen neuen Inhalt mit.",
      "parameters": {"type": "OBJECT", "properties": {
-         "titel": {"type": "STRING", "description": "Überschrift"},
+         "titel": {"type": "STRING", "description": "Überschrift des Fensters"},
+         "fenster": {"type": "STRING", "description": "kurze Kennung des Fensters, z. B. plan oder preise; gleiche "
+                                                      "Kennung = dasselbe Fenster aktualisieren"},
          "art": {"type": "STRING", "enum": ["text", "liste", "plan", "tabelle", "diagramm"]},
          "text": {"type": "STRING", "description": "für art=text: Fließtext, Zeilen mit # für Überschriften, - für Punkte, **fett**"},
          "punkte": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "für liste und plan: die Punkte bzw. Schritte"},
@@ -158,8 +172,13 @@ LEINWAND = [
          "werte": {"type": "ARRAY", "items": {"type": "NUMBER"}, "description": "für diagramm: Zahlen"},
          "einheit": {"type": "STRING", "description": "für diagramm: Einheit, z. B. Euro"}},
          "required": ["titel", "art"]}},
-    {"name": "leinwand_leeren", "description": "Leert die Leinwand.",
-     "parameters": {"type": "OBJECT", "properties": {}}},
+    {"name": "leinwand_schliessen",
+     "description": "Schließt Fenster, die du mit leinwand_zeigen geöffnet hast. Sagt der Nutzer „mach das Fenster "
+                    "zu“, rufe es ohne Angaben auf: dann schließt das vorderste. Mit fenster ein bestimmtes, mit "
+                    "alle=true alle.",
+     "parameters": {"type": "OBJECT", "properties": {
+         "fenster": {"type": "STRING", "description": "Kennung oder Titel des Fensters"},
+         "alle": {"type": "BOOLEAN", "description": "true = alle Fenster schließen"}}}},
 ]
 
 
@@ -316,6 +335,68 @@ def auflegen(s):
             "saetze": abschiedssaetze(s.get("geminilive_abschied"))}
 
 
+def _log_text(wert, grenze):
+    """One line without tokens or keys. Redacted before it is cut, so that no half of a secret survives."""
+    text = protokoll.schwaerzen(LOG_GEHEIM_RE.sub("[GESCHWÄRZT]", str(wert)))
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())[:grenze]
+
+
+def _zahl(wert):
+    return isinstance(wert, (int, float)) and not isinstance(wert, bool) and -1e14 < wert < 1e14
+
+
+def log_zeile(seite, eintrag):
+    """One line of weckwort.log from an entry of the browser, or None. Only short texts, numbers and yes/no get through,
+    so neither audio nor larger blobs can end up in the file. t (ms since the page started) is optional."""
+    if not isinstance(eintrag, dict):
+        return None
+    ereignis, uhr, t, d = (eintrag.get(k) for k in ("e", "u", "t", "d"))
+    if not isinstance(ereignis, str) or not ereignis or not _zahl(uhr) or not 0 <= uhr < 4e12:
+        return None
+    teile = ["%s.%03d" % (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(uhr // 1000)), int(uhr % 1000)),
+             "+%8d ms" % t if _zahl(t) else "+%8s ms" % "-", "[%s]" % _log_text(seite, 8), _log_text(ereignis, 60)]
+    for name, wert in list(d.items())[:LOG_FELDER] if isinstance(d, dict) else ():
+        if isinstance(wert, str):
+            wert = json.dumps(_log_text(wert, 200), ensure_ascii=False)
+        elif isinstance(wert, bool):
+            wert = "ja" if wert else "nein"
+        elif _zahl(wert):
+            wert = "%.10g" % wert
+        else:
+            continue
+        teile.append("%s=%s" % (_log_text(name, 30), wert))
+    return "  ".join(teile)
+
+
+class Diagnose(object):
+    """daten/logs/weckwort.log: the diagnostic log of the wake word path. Appends, and keeps one older file."""
+
+    def __init__(self, app):
+        self.app, self.sperre = app, threading.Lock()
+        self.pfad = os.path.join(app.daten, "logs", "weckwort.log")
+
+    def an(self):
+        return bool(self.app.einstellungen.alle().get("geminilive_weckwort_log"))
+
+    def schreiben(self, zeilen):
+        neu = "".join(z + "\n" for z in zeilen).encode("utf-8", "replace")
+        with self.sperre:
+            os.makedirs(os.path.dirname(self.pfad), exist_ok=True)
+            if os.path.exists(self.pfad) and os.path.getsize(self.pfad) + len(neu) > LOG_GRENZE:
+                os.replace(self.pfad, self.pfad + ".1")
+            with open(self.pfad, "ab") as f:
+                f.write(neu)
+
+    def server(self, ereignis, **d):
+        """An entry of the server itself. A log that cannot be written must never break a call."""
+        if not self.an():
+            return
+        try:
+            self.schreiben([log_zeile("srv", {"u": time.time() * 1000, "e": ereignis, "d": d})])
+        except OSError as e:
+            protokoll.fehler("Weckwort-Log: %s" % e)
+
+
 def einrichten(app):
     sicherheit.CONNECT_ERLAUBT["/plugins/geminilive/"] = (WS_ZIEL,)
 
@@ -324,6 +405,7 @@ def einrichten(app):
     for seite in ("/", "/index.html"):                  # exactly the Zentrale, which has the Live button
         sicherheit.CONNECT_SEITEN[seite] = zentrale_ziele
     sitzungen = Sitzungen(app)
+    diagnose = Diagnose(app)
 
     def pruefen(s):
         if s.get("strikt_lokal"):
@@ -340,13 +422,17 @@ def einrichten(app):
         s = app.einstellungen.alle()
         grund = pruefen(s)
         return {"ok": True, "modus": sprachmodus(s), "bereit": not grund, "grund": grund,
-                "weckwort": weckwort(s), "auflegen": auflegen(s)}
+                "weckwort": weckwort(s), "auflegen": auflegen(s),
+                "diagnose": bool(s.get("geminilive_weckwort_log")) and not a.geraet}       # the PC only
 
     def start(a):
         s = app.einstellungen.alle()
         fehler = pruefen(s)
         if fehler:
+            diagnose.server("server.start-abgelehnt", grund=fehler)
             return 409, {"ok": False, "fehler": fehler}
+        beginn = time.monotonic()
+        dauer = lambda: round((time.monotonic() - beginn) * 1000)
         try:
             j = netz.json_anfrage(TOKEN_URL, erlaubt=(netz.INTERNET,), methode="POST", zeit=15,
                                   kopf={"x-goog-api-key": s["gemini_key"]},
@@ -354,9 +440,11 @@ def einrichten(app):
         except Exception as e:
             from jarvis.ki import anbieter
             text = anbieter.fehler_text(e) or type(e).__name__
+            diagnose.server("server.token-fehler", google_ms=dauer(), text=text)
             return 502, {"ok": False, "fehler": "Token von Google nicht erhalten: " + text,
                          "art": fehler_art(getattr(e, "code", 0), text)}
         token = j.get("name") or ""
+        diagnose.server("server.token-von-google", google_ms=dauer(), erhalten=bool(token))
         if not token:
             return 502, {"ok": False, "fehler": "Google hat kein Token geliefert."}
         sid = a.daten.get("sitzung")
@@ -376,6 +464,7 @@ def einrichten(app):
         name, anweisung = systemanweisung(s)
         suchen = SUCHEN if any(w["name"] == "websuche" for w in werkzeuge) else ""
         anweisung = "\n".join(filter(None, (anweisung, suchen, notizen_block(app, s), projekte_block(app, s))))
+        diagnose.server("server.start-antwort", gesamt_ms=dauer())
         return {"ok": True, "token": token, "sitzung": sid, "modell": s.get("geminilive_modell"),
                 "stimme": s.get("geminilive_stimme"), "anweisung": anweisung,
                 "werkzeuge": LEINWAND + werkzeuge, "name": name}
@@ -406,7 +495,19 @@ def einrichten(app):
             k.buchen_fest("gemini", s.get("geminilive_modell"), round(usd, 6), True)
         return {"ok": True, "usd": round(usd, 6)}
 
+    def diagnose_log(a):
+        if a.geraet or not diagnose.an():                       # the PC only
+            return {"ok": True, "an": False}
+        eintraege = a.daten.get("eintraege")
+        if not isinstance(eintraege, list) or len(eintraege) > LOG_PAKET:
+            return 400, {"ok": False, "fehler": "Erwartet werden höchstens %d Einträge." % LOG_PAKET}
+        zeilen = [z for z in (log_zeile(a.daten.get("seite"), x) for x in eintraege) if z]
+        if zeilen:
+            diagnose.schreiben(zeilen)
+        return {"ok": True, "an": True, "geschrieben": len(zeilen)}
+
     app.route("GET", "/api/plugin/geminilive/status", status)
+    app.route("POST", "/api/plugin/geminilive/diagnose", diagnose_log, max_koerper=400_000)
     app.route("POST", "/api/plugin/geminilive/start", start)
     app.route("POST", "/api/plugin/geminilive/werkzeug", werkzeug)
     app.route("POST", "/api/plugin/geminilive/kosten", kosten)

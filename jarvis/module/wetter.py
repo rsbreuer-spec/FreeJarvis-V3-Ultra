@@ -1,6 +1,9 @@
 # Project FreeJarvis · © Max Kröner · Lizenz: PolyForm Noncommercial 1.0.0 (siehe LICENSE)
 """Modul wetter: aktuelles Wetter und Vorhersage (bis 7 Tage) für jeden Ort über Open-Meteo (ohne Schlüssel).
 
+/api/wetter liefert dazu den WMO-Wettercode, Tag oder Nacht, die nächsten Stunden und die nächsten drei Tage (für das
+Wetter-Widget der Zentrale).
+
 Gesendet wird nur der Ortsname (zur Ortssuche) bzw. die Koordinaten. Bei „Strikt lokal“ wird nichts abgerufen.
 """
 import datetime
@@ -30,6 +33,53 @@ WMO = {0: ("klar", "sonne"), 1: ("überwiegend klar", "sonne"), 2: ("teils bewö
        80: ("Regenschauer", "regen"), 81: ("Regenschauer", "regen"), 82: ("heftige Regenschauer", "regen"),
        85: ("Schneeschauer", "schnee"), 86: ("Schneeschauer", "schnee"), 95: ("Gewitter", "gewitter"),
        96: ("Gewitter mit Hagel", "gewitter"), 99: ("Gewitter mit Hagel", "gewitter")}
+
+
+STUNDEN = 8             # how many coming hours /api/wetter reports
+TAGE_VORAUS = 3         # and how many coming days
+
+
+def symbol_fuer(code, tag=True):
+    """(German words, picture name) for a WMO weather code; a clear sky at night is the moon."""
+    text, symbol = WMO.get(code, ("wechselhaft", "wolkig"))
+    return text, "mond" if symbol == "sonne" and not tag else symbol
+
+
+def zahl(reihen, k, i):
+    """Value i of the series k of an Open-Meteo block, rounded; None if it is missing."""
+    reihe = reihen.get(k) or []
+    v = reihe[i] if i < len(reihe) else None
+    return None if v is None else round(float(v))
+
+
+def stunden_vorschau(stuendlich, ab, anzahl=STUNDEN):
+    """The coming hours after `ab` (local time "YYYY-MM-DDTHH:MM" of the current weather)."""
+    out = []
+    for i, zeit in enumerate(stuendlich.get("time") or []):
+        zeit = str(zeit)
+        temp = zahl(stuendlich, "temperature_2m", i)
+        if zeit <= ab or temp is None:                  # ISO times sort as text
+            continue
+        code, hell = zahl(stuendlich, "weather_code", i), zahl(stuendlich, "is_day", i) != 0
+        text, symbol = symbol_fuer(code, hell)
+        out.append({"zeit": zeit[11:16], "temp": temp, "code": code, "hell": hell, "text": text, "symbol": symbol,
+                    "regen": zahl(stuendlich, "precipitation_probability", i)})
+        if len(out) >= anzahl:
+            break
+    return out
+
+
+def tage_vorschau(taeglich):
+    """One entry per day of the "daily" block, today first."""
+    out = []
+    for i, datum in enumerate(taeglich.get("time") or []):
+        code = zahl(taeglich, "weather_code", i)
+        text, symbol = symbol_fuer(code)
+        out.append({"datum": str(datum), "code": code, "text": text, "symbol": symbol,
+                    "tmax": zahl(taeglich, "temperature_2m_max", i), "tmin": zahl(taeglich, "temperature_2m_min", i),
+                    "regen": zahl(taeglich, "precipitation_probability_max", i),
+                    "wind": zahl(taeglich, "wind_speed_10m_max", i)})
+    return out
 
 
 # ------------------------------------------------------------------ what a German sentence asks for
@@ -188,27 +238,20 @@ class Wetter(object):
                                         "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day",
                                         "daily": "weather_code,temperature_2m_max,temperature_2m_min,"
                                                  "precipitation_probability_max,wind_speed_10m_max",
+                                        "hourly": "temperature_2m,weather_code,precipitation_probability,is_day",
                                         "timezone": "auto", "forecast_days": 8})
             j = netz.json_anfrage(WETTER_URL + "?" + q, erlaubt=ERLAUBT, zeit=8, grenze=200_000)
             c, d = j["current"], j.get("daily") or {}
-            text, symbol = WMO.get(int(c["weather_code"]), ("wechselhaft", "wolkig"))
-            if symbol == "sonne" and not c.get("is_day", 1):
-                symbol = "mond"
-
-            def wert(k, i):
-                reihe = d.get(k) or []
-                v = reihe[i] if i < len(reihe) else None
-                return None if v is None else round(float(v))
-            tage = []
-            for i, datum in enumerate(d.get("time") or []):
-                t_text, t_symbol = WMO.get(wert("weather_code", i), ("wechselhaft", "wolkig"))
-                tage.append({"datum": str(datum), "text": t_text, "symbol": t_symbol,
-                             "tmax": wert("temperature_2m_max", i), "tmin": wert("temperature_2m_min", i),
-                             "regen": wert("precipitation_probability_max", i), "wind": wert("wind_speed_10m_max", i)})
+            code, hell = int(c["weather_code"]), bool(c.get("is_day", 1))
+            text, symbol = symbol_fuer(code, hell)
+            tage = tage_vorschau(d)
             return {"ort": name, "temp": round(float(c["temperature_2m"])), "gefuehlt": round(float(c["apparent_temperature"])),
-                    "text": text, "symbol": symbol, "wind": round(float(c.get("wind_speed_10m") or 0)),
-                    "tmax": wert("temperature_2m_max", 0), "tmin": wert("temperature_2m_min", 0),
-                    "regen": wert("precipitation_probability_max", 0), "quelle": "Open-Meteo", "tage": tage}
+                    "code": code, "hell": hell, "text": text, "symbol": symbol,
+                    "wind": round(float(c.get("wind_speed_10m") or 0)),
+                    "tmax": zahl(d, "temperature_2m_max", 0), "tmin": zahl(d, "temperature_2m_min", 0),
+                    "regen": zahl(d, "precipitation_probability_max", 0), "quelle": "Open-Meteo",
+                    "stunden": stunden_vorschau(j.get("hourly") or {}, str(c.get("time") or "")),
+                    "vorschau": tage[1:1 + TAGE_VORAUS], "tage": tage}
         try:
             versatz, wann = tag_versatz(tag)
             alles = self._gemerkt("wetter:" + ort.lower(), 600, holen)

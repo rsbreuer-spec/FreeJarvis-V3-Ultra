@@ -36,6 +36,16 @@ class DienstTest(unittest.TestCase):
         self.assertEqual(plugin[plugin.index("-c") + 1], "98304")
         self.assertIn("--metrics", plugin)
 
+    def test_bild_modul_ueberall_gleich(self):
+        text = lesen("dienst", "jarvis-config.ps1")
+        konfig = re.search(r"BonsaiBildArgumente\s*=\s*'([^']+)'", text).group(1)
+        datei = re.search(r"BonsaiBildModul\s*=\s*'([^']*)'", text).group(1)
+        plugin = re.search(r'BILD_ARGS = "([^"]+)"', lesen("plugins", "lokalki", "modul.py")).group(1)
+        self.assertEqual(konfig, plugin)
+        bonsai = [c for c in json.loads(lesen(".claude", "launch.json"))["configurations"] if c["name"] == "bonsai"][0]
+        args = bonsai["runtimeArgs"]
+        self.assertEqual(args[args.index("--mmproj"):args.index("-ngl")], ["--mmproj", datei] + plugin.split())
+
     def test_skripte_nur_ascii(self):
         for name in SKRIPTE:
             with open(os.path.join(WURZEL, "dienst", name), "rb") as f:

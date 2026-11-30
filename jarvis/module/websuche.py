@@ -2,8 +2,13 @@
 """Modul websuche: Websuche und „Seite lesen“. Standardmäßig aus.
 
 Suchdienste (Einstellung suche_dienst):
-  duckduckgo  die HTML-Seite von DuckDuckGo, ohne Schlüssel, für alle KIs. Zeigt DuckDuckGo eine Bot-Abfrage, wird
-              sie NICHT umgangen: Jarvis lässt DuckDuckGo eine Weile in Ruhe und nimmt OpenRouter (mit Schlüssel).
+  duckduckgo  (Standard) die HTML-Seite von DuckDuckGo, ohne Schlüssel, für alle KIs. Zeigt DuckDuckGo eine
+              Bot-Abfrage, wird sie NICHT umgangen: Jarvis lässt DuckDuckGo eine Weile in Ruhe und sucht mit Tavily
+              weiter (mit Schlüssel). OpenRouter (kostet Geld) nur, wenn auch das nicht geht UND die bezahlte
+              Ersatzsuche an ist (suche_openrouter_ersatz, Standard aus).
+  tavily      immer der Suchdienst tavily.com mit eigenem Schlüssel, für alle KIs. Das freie Kontingent (1000 Suchen
+              im Monat, ohne Kreditkarte) kostet nichts; jede Suche steht mit 0 Euro unter Kosten. Ist es verbraucht,
+              meldet Jarvis das und weicht NICHT auf einen bezahlten Dienst aus.
   openrouter  die Websuche von OpenRouter, kostet je Suche Geld (wird unter Kosten gebucht)
   searxng     eigene SearXNG-Instanz, für alle KIs
   claude      eingebaute Suche von Claude (nur mit Claude)
@@ -34,13 +39,20 @@ OPTIONEN = [
     Option("websuche", "bool", False, G, "Websuche",
            "An: Jarvis darf im Internet suchen und Seiten lesen. Suchbegriffe verlassen dabei den PC."),
     Option("suche_dienst", "wahl", "duckduckgo", G, "Suchdienst",
-           "duckduckgo: kostenlos, ohne Schlüssel. Antwortet es nicht (z. B. Bot-Abfrage) und ist ein "
-           "OpenRouter-Schlüssel eingetragen, sucht Jarvis automatisch dort weiter, das kostet rund 0,7 US-Cent je "
-           "Suche. openrouter: immer dort. claude: eingebaute Suche von Claude (nur mit Claude). searxng: eigene "
-           "Instanz.",
-           wahl=["duckduckgo", "openrouter", "claude", "searxng"],
-           namen={"duckduckgo": "DuckDuckGo (Ersatz: OpenRouter)", "openrouter": "OpenRouter-Websuche",
+           "DuckDuckGo: ohne Schlüssel; blockiert es Jarvis (Bot-Abfrage), sucht er mit Tavily weiter, wenn dort ein "
+           "Schlüssel eingetragen ist. Tavily: immer dort, 1000 Suchen im Monat kostenlos. OpenRouter: immer bezahlt. "
+           "Claude: eingebaute Suche von Claude (nur mit Claude). SearXNG: eigene Instanz.",
+           wahl=["duckduckgo", "tavily", "openrouter", "claude", "searxng"],
+           namen={"duckduckgo": "DuckDuckGo", "tavily": "Tavily (kostenlos)", "openrouter": "OpenRouter-Websuche",
                   "claude": "Claude-Websuche", "searxng": "eigene SearXNG"}),
+    Option("tavily_key", "text", "", G, "Tavily: Zugangsschlüssel",
+           "Die kostenlose Ersatzsuche, wenn DuckDuckGo blockiert. Konto ohne Kreditkarte auf app.tavily.com, der "
+           "Schlüssel beginnt mit tvly-. Kostenlos bleibt es, solange du dort keine Bezahlung einschaltest. Bleibt auf "
+           "diesem PC.",
+           geheim=True, max_laenge=300),
+    Option("suche_openrouter_ersatz", "bool", False, G, "Bezahlte Ersatzsuche (OpenRouter)",
+           "Nur bei DuckDuckGo. An: Blockiert DuckDuckGo und geht auch Tavily nicht (kein Schlüssel oder Kontingent "
+           "leer), sucht Jarvis über OpenRouter, das kostet Geld. Aus: Dann findet die Suche in diesem Fall nichts."),
     Option("suche_openrouter_modell", "text", "anthropic/claude-haiku-5.5", G, "OpenRouter: Modell für die Suche",
            "Günstiges Modell, das bei der OpenRouter-Suche die Treffer zusammenfasst.", max_laenge=120),
     Option("suche_url", "url", "", G, "SearXNG-Adresse", "Zum Beispiel http://192.168.1.20:8080"),
@@ -54,6 +66,7 @@ ERLAUBT = (netz.INTERNET,)       # DuckDuckGo and pages: never this PC or the ho
 DDG_URL = "https://html.duckduckgo.com/html/"      # overridden in tests
 DDG_ABSTAND = 5.0                # seconds between two requests to DuckDuckGo
 DDG_PAUSE = 1800                 # seconds without DuckDuckGo after it showed a bot check
+TAVILY_URL = "https://api.tavily.com/search"       # overridden in tests
 OR_USD = 0.0075                  # booked if OpenRouter reports no cost (parallel search $0.005 plus a cheap model)
 OR_AUFTRAG = ("Heute ist der %s. Suche im Web und beantworte die Anfrage knapp auf Deutsch, höchstens fünf Sätze. "
               "Nimm die neuesten Angaben und nenne Zahlen, Preise, Quelle und Stand-Datum, wenn die Quellen sie zeigen. "
@@ -264,6 +277,8 @@ class Websuche(object):
             return bool(s.get("suche_url"))
         if dienst == "openrouter":
             return bool(s.get("openrouter_key"))
+        if dienst == "tavily":
+            return bool(s.get("tavily_key"))
         return dienst == "duckduckgo"
 
     searx_an = an                       # the older name, used by chat.py and bots.py
@@ -287,15 +302,30 @@ class Websuche(object):
             return {"treffer": self._searxng(s, begriff, n), "kurz": "", "hinweis": ""}
         if dienst == "openrouter":
             return self._openrouter(s, begriff, n)
+        if dienst == "tavily":
+            return {"treffer": self._tavily(s, begriff, n), "kurz": "", "hinweis": ""}
         try:
             return {"treffer": self._duckduckgo(begriff, n), "kurz": "", "hinweis": ""}
         except SuchFehler as e:
-            if not s.get("openrouter_key"):
-                raise SuchFehler("%s Eine Ersatzsuche geht nicht, es ist kein OpenRouter-Schlüssel eingetragen." % e)
+            return self._ersatz(s, begriff, n, e)
+
+    def _ersatz(self, s, begriff, n, grund):
+        """DuckDuckGo did not answer: Tavily (free) if its key is entered, then OpenRouter (paid) only if switched on."""
+        if s.get("tavily_key"):
             try:
-                return dict(self._openrouter(s, begriff, n), hinweis=str(e))
-            except SuchFehler as e2:
-                raise SuchFehler("%s Auch die Ersatzsuche ging nicht: %s" % (e, e2))
+                return {"treffer": self._tavily(s, begriff, n), "kurz": "", "hinweis": "über Tavily: %s" % grund}
+            except SuchFehler as e:
+                grund = SuchFehler("%s Auch die Ersatzsuche ging nicht: %s" % (grund, e))
+        else:
+            grund = SuchFehler("%s Für die kostenlose Ersatzsuche ist kein Tavily-Schlüssel eingetragen." % grund)
+        if not s.get("suche_openrouter_ersatz"):
+            raise SuchFehler("%s Die bezahlte Ersatzsuche über OpenRouter ist ausgeschaltet." % grund)
+        if not s.get("openrouter_key"):
+            raise SuchFehler("%s Für OpenRouter ist kein Schlüssel eingetragen." % grund)
+        try:
+            return dict(self._openrouter(s, begriff, n), hinweis="über OpenRouter, kostenpflichtig: %s" % grund)
+        except SuchFehler as e:
+            raise SuchFehler("%s Auch OpenRouter ging nicht: %s" % (grund, e))
 
     def _duckduckgo(self, begriff, n):
         with self.ddg_sperre:
@@ -330,6 +360,39 @@ class Websuche(object):
         """DuckDuckGo refused: no further requests for a while, and no attempt to get around it."""
         self.ddg_pause_bis = time.time() + DDG_PAUSE
         raise SuchFehler("DuckDuckGo lässt Jarvis gerade nicht suchen (%s)." % grund)
+
+    def _tavily(self, s, begriff, n):
+        key = (s.get("tavily_key") or "").strip()
+        if not key:
+            raise SuchFehler("Kein Tavily-Schlüssel eingetragen (Einstellungen, Websuche).")
+        # "basic" costs one free credit; "advanced", which auto_parameters may pick on its own, costs two
+        body = {"query": begriff, "max_results": n, "search_depth": "basic", "auto_parameters": False,
+                "include_answer": False, "include_raw_content": False}
+        try:
+            j = netz.json_anfrage(TAVILY_URL, erlaubt=anbieter.erlaubt(s), daten=body,
+                                  kopf={"Authorization": "Bearer " + key}, zeit=20, grenze=2_000_000)
+        except urllib.error.HTTPError as e:
+            msg = {401: "Schlüssel ungültig.", 429: "Zu viele Anfragen, gleich noch einmal versuchen.",
+                   432: "Das Kontingent ist aufgebraucht (kostenlos sind 1000 Suchen im Monat).",
+                   433: "Das Bezahl-Limit bei Tavily ist erreicht."}.get(e.code) or "HTTP %s." % e.code
+            raise SuchFehler("Tavily: " + msg)
+        except netz.NetzFehler as e:
+            raise SuchFehler("Tavily: %s" % e)
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
+            raise SuchFehler("Tavily ist nicht erreichbar.")
+        if not isinstance(j, dict) or not isinstance(j.get("results"), list):
+            raise SuchFehler("Tavily: Die Antwort wurde nicht erkannt.")
+        kosten = self.app.dienste.get("kosten")
+        if kosten:
+            try:
+                kosten.buchen_fest("tavily", "Tavily (Websuche, kostenlos)", 0.0, True)     # counted, so it is visible
+            except OSError:
+                pass
+        out = []
+        for r in j["results"]:
+            if isinstance(r, dict) and re.match(r"^https?://", str(r.get("url", ""))) and len(out) < n:
+                out.append(_treffer(r.get("title") or r["url"], r["url"], r.get("content")))
+        return out
 
     def _openrouter(self, s, begriff, n):
         key = s.get("openrouter_key") or ""
@@ -432,7 +495,7 @@ class Websuche(object):
                     pass
         info = "%d Treffer" % len(treffer)
         if erg["hinweis"]:
-            info += " (über OpenRouter, kostenpflichtig: %s)" % erg["hinweis"]
+            info += " (%s)" % erg["hinweis"]
         senden({"t": "aktion", "typ": "suche", "text": info,
                 "treffer": [{"titel": t["titel"], "url": t["url"]} for t in treffer]})
         zeilen = ["Zusammenfassung der Suche: " + erg["kurz"]] if erg["kurz"] else []

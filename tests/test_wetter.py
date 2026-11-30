@@ -64,6 +64,41 @@ class Saetze(unittest.TestCase):
             self.assertIsNone(wetter.ort_befehl(satz), satz)
 
 
+class Vorschau(unittest.TestCase):
+    """Weather codes (WMO) and the short forecast for the widget."""
+
+    def test_codes(self):
+        for code, symbol in ((0, "sonne"), (1, "sonne"), (2, "wolkig"), (3, "bedeckt"), (45, "nebel"), (48, "nebel"),
+                             (51, "regen"), (57, "regen"), (61, "regen"), (67, "regen"), (71, "schnee"), (77, "schnee"),
+                             (80, "regen"), (82, "regen"), (85, "schnee"), (86, "schnee"), (95, "gewitter"),
+                             (96, "gewitter"), (99, "gewitter"), (4, "wolkig"), (None, "wolkig")):
+            self.assertEqual(wetter.symbol_fuer(code)[1], symbol, code)
+
+    def test_nacht(self):
+        self.assertEqual(wetter.symbol_fuer(0, False), ("klar", "mond"))
+        self.assertEqual(wetter.symbol_fuer(1, False)[1], "mond")
+        self.assertEqual(wetter.symbol_fuer(61, False)[1], "regen")
+
+    def test_stunden(self):
+        zeiten = ["2026-11-30T%02d:00" % h for h in range(12, 24)]
+        stunden = {"time": zeiten, "temperature_2m": [4.6] * 3 + [None] + [2.2] * 8, "weather_code": [0] * 12,
+                   "precipitation_probability": [10] * 5, "is_day": [1] * 4 + [0] * 8}
+        out = wetter.stunden_vorschau(stunden, "2026-11-30T13:15", 4)
+        self.assertEqual([s["zeit"] for s in out], ["14:00", "16:00", "17:00", "18:00"], "only coming hours with a value")
+        self.assertEqual((out[0]["temp"], out[0]["hell"], out[0]["symbol"], out[0]["regen"]), (5, True, "sonne", 10))
+        self.assertEqual((out[1]["temp"], out[1]["hell"], out[1]["symbol"]), (2, False, "mond"))
+        self.assertIsNone(out[3]["regen"], "a short series is no error")
+        self.assertEqual(len(wetter.stunden_vorschau(stunden, "")), wetter.STUNDEN)
+        self.assertEqual(wetter.stunden_vorschau({}, "2026-11-30T13:15"), [])
+
+    def test_tage(self):
+        out = wetter.tage_vorschau({"time": ["2026-11-30", "2026-12-01"], "weather_code": [3, 95],
+                                    "temperature_2m_max": [8.4, None], "temperature_2m_min": [1.6]})
+        self.assertEqual((out[0]["code"], out[0]["symbol"], out[0]["tmax"], out[0]["tmin"]), (3, "bedeckt", 8, 2))
+        self.assertEqual((out[1]["symbol"], out[1]["tmax"], out[1]["tmin"], out[1]["regen"]), ("gewitter", None, None, None))
+        self.assertEqual(wetter.tage_vorschau({}), [])
+
+
 class Abruf(ChatBasis):
     def setUp(self):
         ChatBasis.setUp(self)
@@ -86,8 +121,11 @@ class Abruf(ChatBasis):
                 return {"results": [{"latitude": 48.1, "longitude": 11.5, "name": fund}]} if fund else {}
             self.abrufe.append(q)
             tage = [(self.heute + datetime.timedelta(days=i)).isoformat() for i in range(8)]
-            return {"current": {"temperature_2m": 7.4, "apparent_temperature": 4.1, "weather_code": 3,
-                                "wind_speed_10m": 12, "is_day": 1},
+            stunden = ["%sT%02d:00" % (tage[0], h) for h in range(24)]
+            return {"current": {"time": tage[0] + "T14:30", "temperature_2m": 7.4, "apparent_temperature": 4.1,
+                                "weather_code": 3, "wind_speed_10m": 12, "is_day": 1},
+                    "hourly": {"time": stunden, "temperature_2m": [6.0] * 24, "weather_code": [71] * 24,
+                               "precipitation_probability": [30] * 24, "is_day": [1] * 17 + [0] * 7},
                     "daily": {"time": tage, "weather_code": [3] + [61] * 7, "temperature_2m_max": list(range(9, 17)),
                               "temperature_2m_min": list(range(8)), "precipitation_probability_max": [40] + [80] * 7,
                               "wind_speed_10m_max": [20] * 8}}
@@ -98,6 +136,18 @@ class Abruf(ChatBasis):
         self.assertEqual((r["ort"], r["temp"], r["tmax"], r["tmin"], r["regen"]), ("Vaihingen an der Enz", 7, 9, 0, 40))
         self.assertNotIn("tage", r)
         self.assertEqual(self.abrufe[0]["forecast_days"], ["8"])
+
+    def test_schnittstelle_mit_code_tag_und_vorschau(self):
+        s, _, r = self.get("/api/wetter")
+        self.assertEqual(s, 200)
+        self.assertEqual((r["ok"], r["code"], r["hell"], r["symbol"]), (True, 3, True, "bedeckt"))
+        self.assertNotIn("tag", r, "\"tag\" names the day of a forecast, not day or night")
+        self.assertEqual([x["zeit"] for x in r["stunden"]][:3], ["15:00", "16:00", "17:00"])
+        self.assertEqual((len(r["stunden"]), r["stunden"][2]["hell"], r["stunden"][2]["symbol"]), (8, False, "schnee"))
+        self.assertEqual([t["datum"] for t in r["vorschau"]],
+                         [(self.heute + datetime.timedelta(days=i)).isoformat() for i in (1, 2, 3)])
+        self.assertEqual((r["vorschau"][0]["code"], r["vorschau"][0]["symbol"]), (61, "regen"))
+        self.assertIn("is_day", self.abrufe[0]["hourly"][0])
 
     def test_anderer_ort_und_vorhersage(self):
         r = self.w.jetzt("München", "morgen")

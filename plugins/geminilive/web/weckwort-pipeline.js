@@ -63,6 +63,55 @@ const LEISE = 60;       // about -55 dBFS: a quiet room
 const NACHLAUF = 25;    // keep computing for 2 s after the last sound
 const VORLAUF = 26;     // blocks that fill both windows of erkenner() completely (about 2 s)
 
+const MERKEN = 0.3;     // diagnostic log: every score from here on is written down
+const PHASE_ENDE = 10;  // quiet blocks (0.8 s) that end a stretch of sound
+const PHASE_MAX = 62;   // a noisy room: report at least every 5 s
+const PULS = 125;       // blocks (10 s)
+
+/* Diagnostic log of the listener (see weckwort-log.js): what arrived and how close it came to the wake word. Gets only
+   numbers per block (loudness, score or null), never audio.
+     ton.phase  one stretch of sound: length, loudest block, best score
+     score      every block that scored at least MERKEN
+     ton.puls   every 10 s: are blocks arriving, and how fast is this PC */
+export function messung(melden, leise = LEISE) {
+  let phase = null, puls;
+  const rund = (x) => Math.round(x * 1000) / 1000;
+  const leer = () => ({ bloecke: 0, pegel_max: 0, score_max: 0, ms: 0, gerechnet: 0, verworfen: 0 });
+  function phaseEnde() {
+    if (!phase) return;
+    melden("ton.phase", { dauer_ms: (phase.n - phase.still) * 80, pegel_max: Math.round(phase.pegel),
+      score_max: rund(phase.score), schwelle: phase.schwelle });
+    phase = null;
+  }
+  /* b: {pegel, wert, ms, ruht, verworfen, schwelle} */
+  function block(b) {
+    puls.bloecke++; puls.ms += b.ms; puls.verworfen += b.verworfen;
+    if (!b.ruht) puls.gerechnet++;
+    puls.pegel_max = Math.max(puls.pegel_max, b.pegel);
+    puls.score_max = Math.max(puls.score_max, b.wert || 0);
+    if (!phase && b.pegel >= leise) phase = { n: 0, still: 0, pegel: 0, score: 0, schwelle: b.schwelle };
+    if (b.wert !== null && b.wert >= MERKEN) {
+      melden("score", { score: rund(b.wert), schwelle: b.schwelle, pegel: Math.round(b.pegel) });
+    }
+    if (phase) {
+      phase.n++;
+      phase.still = b.pegel < leise ? phase.still + 1 : 0;
+      phase.pegel = Math.max(phase.pegel, b.pegel);
+      phase.score = Math.max(phase.score, b.wert || 0);
+      if (phase.still >= PHASE_ENDE || phase.n >= PHASE_MAX) phaseEnde();
+    }
+    if (puls.bloecke >= PULS) {
+      melden("ton.puls", { bloecke: puls.bloecke, pegel_max: Math.round(puls.pegel_max), score_max: rund(puls.score_max),
+        ms_pro_block: rund(puls.ms / puls.bloecke), gerechnet: puls.gerechnet, verworfen: puls.verworfen });
+      puls = leer();
+    }
+  }
+  // end of a listening phase (hit or stop): report the sound that is still open
+  function ende() { phaseEnde(); puls = leer(); }
+  puls = leer();
+  return { block, ende };
+}
+
 /* Saves the CPU while the room is quiet: the models are skipped, the last blocks are kept and replayed as soon as there
    is sound again, so the recogniser sees the same history as without the pause. */
 export function sparsam(e, leise = LEISE) {

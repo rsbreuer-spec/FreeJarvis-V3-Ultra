@@ -9,6 +9,15 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "web", "app", "wid
 // values come from another realm: compare plain copies
 const plaetze = (liste, fl) => JSON.parse(JSON.stringify(w.Jarvis.fensterPlaetze(liste, fl)));
 
+// KI-Schalter: the cloud target is named like the favourite, otherwise by its model id
+const favoriten = [{ namen: " , Gemini Hydrogen, Hydrogen", anbieter: "gemini", modell: "gemini-4-hydrogen" }];
+const ziel = (anbieter, modell) => w.Jarvis.cloudZiel({ anbieter, modell }, favoriten);
+assert.strictEqual(ziel("gemini", "gemini-4-hydrogen"), "Gemini Hydrogen");
+assert.strictEqual(ziel("openrouter", "gemini-4-hydrogen"), "gemini-4-hydrogen");
+assert.strictEqual(ziel("gemini", ""), "Cloud");
+assert.strictEqual(w.Jarvis.cloudZiel({ anbieter: "claude", modell: "claude-x" }, undefined), "claude-x");
+console.log("ok: cloud target by favourite name");
+
 const HOEHEN = { uhr: 100, ki: 230, kosten: 230, system: 320, wetter: 110, gedaechtnis: 140 };
 const alle = (orte) => Object.keys(HOEHEN).map((id) => ({ id, voll: HOEHEN[id], kurz: 40, ort: (orte || {})[id] }));
 const flaeche = (breite, hoehe, spalten) => ({ breite, hoehe, oben: 80, fenster: 232, spalten });
@@ -53,3 +62,19 @@ console.log("ok: saved positions are kept and clamped to the window");
 r = plaetze(alle({ uhr: { x: 12, y: 80, zu: false } }), flaeche(1920, 1080, 2));
 pruefen(r, flaeche(1920, 1080, 2));
 console.log("ok: new windows avoid the saved ones");
+
+// sizes chosen by the user are kept, clamped to the screen, and respected by the free windows; automatic ones stay free
+const gross = { system: { x: 12, y: 80, zu: false, b: 480, h: 600 }, wetter: { x: 900, y: 80, zu: true, b: 400, h: 300 } };
+r = plaetze(alle(gross), flaeche(1920, 1080, 2));
+assert.deepStrictEqual(r.system, { x: 12, y: 80, zu: false, b: 480, h: 600 });
+assert.deepStrictEqual(r.wetter, { x: 900, y: 80, zu: true, b: 400, h: 300 }, "a collapsed window remembers its height");
+assert.deepStrictEqual(Object.keys(r.uhr).sort(), ["x", "y", "zu"], "no size for windows the user never resized");
+for (const id of ["uhr", "ki", "kosten", "gedaechtnis"]) {
+  const p = r[id], h = p.zu ? 40 : HOEHEN[id];
+  assert.ok(p.x >= 12 + 480 || p.x + 232 <= 12 || p.y >= 80 + 600 || p.y + h <= 80, id + " lies over the wide window");
+}
+r = plaetze(alle({ system: { x: 700, y: 400, zu: false, b: 5000, h: 5000 }, uhr: { x: 12, y: 80, zu: false, b: 10, h: 10 } }), flaeche(1000, 700, 1));
+assert.deepStrictEqual(r.system, { x: 8, y: 80, zu: false, b: 984, h: 612 });
+assert.deepStrictEqual([r.uhr.b, r.uhr.h], [190, 96]);
+assert.deepStrictEqual(gross.system.b, 480, "saved values are not changed");
+console.log("ok: user sizes are kept within limits");

@@ -66,6 +66,24 @@
 .haken { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; }
 .haken input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--akzent); }
 
+/* guided face teaching: large enough to read from a step away, also with the head turned */
+.winkel { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0 !important; margin: 12px 0 !important; }
+.winkel li { margin: 0 !important; padding: 4px 14px; border: 1px solid var(--rand); border-radius: 99px; color: var(--leise); }
+.winkel li.jetzt { border-color: var(--akzent); color: var(--text); font-weight: 600; }
+.winkel li.fertig { border-color: var(--gut); color: var(--gut); }
+.winkel li .ic { width: 16px; height: 16px; margin-right: 6px; vertical-align: -3px; }
+.lernkarte { margin: 12px 0; padding: 18px 16px; text-align: center; border: 2px solid var(--akzent-mittel); border-radius: var(--radius-klein); background: var(--akzent-weich); overflow-wrap: anywhere; }
+.lernkarte.gut { border-color: var(--gut); background: color-mix(in srgb, var(--gut) 10%, transparent); }
+.lernkarte.fehler { border-color: var(--gefahr); background: color-mix(in srgb, var(--gefahr) 12%, transparent); }
+.lernkarte p { margin: 4px 0 !important; }
+.lernkarte p:empty { display: none; }
+.lernkarte .lern-kopf { font-size: 16px; color: var(--leise); }
+.lernkarte .anweisung { font-size: clamp(24px, 5vw, 34px); font-weight: 700; line-height: 1.25; }
+.lernkarte .countdown { font-size: 72px; font-weight: 800; line-height: 1.1; color: var(--akzent); }
+.lernkarte .countdown .ic { width: 64px; height: 64px; color: var(--gut); }
+.lernkarte .lern-klein { font-size: 17px; }
+.knopf.gross { font-size: 18px; padding: 12px 28px; }
+
 .uebersicht { list-style: none; padding: 0 !important; }
 .uebersicht li { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--rand); margin: 0 !important; }
 .uebersicht .name { flex: 1; }

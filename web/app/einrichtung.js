@@ -296,7 +296,7 @@
   async function testsatz(ergebnis) {
     const satz = "Hallo, ich bin " + (werte.name || "Jarvis") + ". Wenn du das hörst, funktioniert die Sprachausgabe.";
     const melden = (t) => { ergebnis.textContent = t; };
-    if (werte.stimme === "piper" || werte.stimme === "elevenlabs") {
+    if (werte.stimme === "phonon" || werte.stimme === "piper" || werte.stimme === "elevenlabs") {
       melden("Erzeuge die Stimme …");
       try {
         const r = await fetch("/api/stimme", { method: "POST", cache: "no-store", credentials: "same-origin",
@@ -332,14 +332,69 @@
     await faceapi.nets.faceLandmark68Net.loadFromUri("/vendor/faceapi");
     await faceapi.nets.faceRecognitionNet.loadFromUri("/vendor/faceapi");
   }
-  const gemerkteKamera = () => { try { return localStorage.getItem("anwesenheit-kamera") || ""; } catch (e) { return ""; } };
+  const lesen = (k) => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } };
+  const gemerkteKamera = () => lesen("anwesenheit-kamera");
+  const virtuell = (g) => /virtual/i.test(g.label || "");          // virtual cameras come last: often without a picture
+  // Taught one after the other; "links" and "rechts" are the person's own left and right
+  const WINKEL = [
+    { id: "frontal", titel: "Frontal", bitte: "Bitte schau jetzt direkt in die Kamera", hinweis: "Halte den Kopf gerade und ruhig." },
+    { id: "links", titel: "Halb links", bitte: "Bitte dreh den Kopf jetzt etwas nach links", hinweis: "Zu deiner linken Schulter, etwa halb. Die Kamera sieht noch beide Augen." },
+    { id: "rechts", titel: "Halb rechts", bitte: "Bitte dreh den Kopf jetzt etwas nach rechts", hinweis: "Zu deiner rechten Schulter, etwa halb. Die Kamera sieht noch beide Augen." },
+  ];
+  const JE_WINKEL = 3;             // captures per angle
+  const VERSUCHE = 20;             // searches for a face before a step gives up
+  const ANSAGE_MAX = 9000;         // ms the teaching waits for a spoken instruction at most
+  const NICHT_DA = "Jarvis ist nicht erreichbar. Starte Jarvis (Doppelklick auf dienst\\jarvis-start.vbs im Jarvis-Ordner) und versuch es dann noch einmal.";
+
+  // The instructions are also read out, through the existing voice output: the server voice, else the browser's.
+  // Resolves when the sentence is over; a voice that fails or hangs never stops the teaching.
+  let ansageNr = 0, ansageTon = null;
+  function verstummen() {
+    ansageNr++;
+    if (ansageTon) ansageTon.pause();
+    ansageTon = null;
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
+  }
+  async function vomServer(text, nr) {
+    try {
+      const r = await fetch("/api/stimme", { method: "POST", cache: "no-store", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-Jarvis": "1" }, body: JSON.stringify({ text }) });
+      if (!r.ok) return false;
+      const ton = await r.blob();
+      if (nr !== ansageNr) return true;                  // meanwhile something else is to be said
+      const audio = ansageTon = new Audio(URL.createObjectURL(ton));
+      audio.volume = werte.lautstaerke ?? 1;
+      await new Promise((fertig, nein) => { audio.onended = audio.onpause = fertig; audio.onerror = nein; audio.play().catch(nein); });
+      return true;
+    } catch (e) { return false; }
+  }
+  function vomBrowser(text, nr) {
+    if (nr !== ansageNr || !("speechSynthesis" in window)) return;
+    const stimmen = speechSynthesis.getVoices(), sprache = werte.sprache || "de-DE";
+    const v = stimmen.find((x) => x.name === werte.browser_stimme) || stimmen.find((x) => x.lang === sprache && x.localService);
+    if (werte.strikt_lokal && (!v || !v.localService)) return;
+    return new Promise((fertig) => {
+      const u = new SpeechSynthesisUtterance(text);
+      if (v) u.voice = v;
+      u.lang = sprache; u.rate = werte.tempo || 1; u.pitch = werte.tonhoehe || 1; u.volume = werte.lautstaerke ?? 1;
+      u.onend = u.onerror = fertig;
+      speechSynthesis.speak(u);
+    });
+  }
+  function ansagen(text) {
+    verstummen();
+    if (werte.stimme === "aus") return Promise.resolve();
+    const nr = ansageNr;
+    const gesagt = (async () => { if (werte.stimme === "browser" || !(await vomServer(text, nr))) await vomBrowser(text, nr); })();
+    return Promise.race([gesagt.catch(() => { /* the text is on the screen anyway */ }), warte(ANSAGE_MAX)]);
+  }
 
   function kameraBereich(ziel, d) {
     const meine = seite;
-    let strom = null;
+    let strom = null, lernt = false, nochmal = false, schritt = 0;      // schritt: next angle in WINKEL
     h3(ziel, "Kamera wählen");
     const wahl = J.el("select", { "aria-label": "Kamera" });
-    wahl.appendChild(J.el("option", { value: "" }, "Standard-Kamera"));
+    wahl.appendChild(J.el("option", { value: "" }, "Kamera noch nicht freigegeben"));
     const video = J.el("video", { class: "vorschau", muted: true, playsinline: true, hidden: true });
     video.muted = true;
     const meldung = J.el("p", { class: "leise", role: "status" });
@@ -354,19 +409,45 @@
       if (strom) strom.getTracks().forEach((t) => t.stop());
       strom = null; meine.offen = false; video.hidden = true; stopp.hidden = true; pruefen();
     }
+    async function kameras() {
+      return (await navigator.mediaDevices.enumerateDevices()).filter((x) => x.kind === "videoinput" && x.deviceId)
+        .sort((a, b) => virtuell(a) - virtuell(b));
+    }
+    // Selected: the running camera, else the saved choice, else the one the room watcher runs with, else the first
+    async function fuellen(laeuft) {
+      const geraete = await kameras();
+      if (!geraete.length || seite !== meine) return;     // not allowed yet: the browser names no camera
+      wahl.replaceChildren(...geraete.map((g, i) => J.el("option", { value: g.deviceId }, g.label || "Kamera " + (i + 1))));
+      const waechter = geraete.find((g) => g.deviceId === lesen("anwesenheit-kamera-laeuft") && !virtuell(g));
+      wahl.value = [laeuft, gemerkteKamera(), waechter && waechter.deviceId]
+        .find((id) => id && geraete.some((g) => g.deviceId === id)) || geraete[0].deviceId;
+    }
+    // 1280×720 like the room watcher: the camera's own person tracking needs it
+    const oeffnen = (id) => navigator.mediaDevices.getUserMedia({ audio: false,
+      video: Object.assign({ width: { ideal: 1280 }, height: { ideal: 720 } }, id ? { deviceId: { exact: id } } : {}) });
     async function an() {
       aus();
-      const id = wahl.value || gemerkteKamera();
+      const id = wahl.value || gemerkteKamera() || lesen("anwesenheit-kamera-laeuft");
       try {
-        const neu = await navigator.mediaDevices.getUserMedia({ video: id ? { deviceId: { ideal: id }, width: { ideal: 640 } } : { width: { ideal: 640 } }, audio: false });
+        let neu = null;
+        if (id) { try { neu = await oeffnen(id); } catch (e) { if (e.name === "NotAllowedError") throw e; } }
+        const ersatz = !!id && !neu;                      // the wanted camera is gone or taken
+        if (!neu) neu = await oeffnen("");
+        // The browser's own default can be a virtual camera: then take a real one, if there is one
+        if ((!id || ersatz) && virtuell(neu.getVideoTracks()[0])) {
+          const echt = (await kameras()).find((g) => !virtuell(g));
+          if (echt) {
+            try { const besser = await oeffnen(echt.deviceId); neu.getTracks().forEach((t) => t.stop()); neu = besser; }
+            catch (e) { /* stay with the running one */ }
+          }
+        }
         if (seite !== meine) return neu.getTracks().forEach((t) => t.stop());     // step already left
         strom = neu; meine.offen = true; video.srcObject = strom; video.hidden = false; stopp.hidden = false;
         await video.play();
-        const geraete = (await navigator.mediaDevices.enumerateDevices()).filter((x) => x.kind === "videoinput");
-        wahl.replaceChildren(J.el("option", { value: "" }, "Standard-Kamera"));
-        geraete.forEach((g, i) => wahl.appendChild(J.el("option", { value: g.deviceId }, g.label || "Kamera " + (i + 1))));
-        wahl.value = geraete.some((g) => g.deviceId === id) ? id : "";
-        meldung.textContent = "Die Kamera läuft. Es wird nichts gespeichert.";
+        const spur = strom.getVideoTracks()[0];
+        await fuellen(spur.getSettings ? spur.getSettings().deviceId : id);
+        meldung.textContent = (ersatz ? "Die gewählte Kamera ließ sich nicht öffnen. " : "") + "Die Kamera „" + (spur.label || "ohne Namen")
+          + "“ läuft. Es wird nichts gespeichert.";
       } catch (e) {
         meldung.textContent = e.name === "NotFoundError" ? "Keine Kamera gefunden." : e.name === "NotAllowedError" ? "Kamera blockiert: links in der Adresszeile erlauben." : "Kamera: " + (e.message || e.name);
       }
@@ -376,11 +457,14 @@
       try { localStorage.setItem("anwesenheit-kamera", wahl.value); } catch (e) { /* only a convenience */ }
       if (strom) an();
     });
-    meine.ende.push(aus);
+    meine.ende.push(aus, verstummen);
+    if (navigator.mediaDevices) fuellen().catch(() => { /* the list fills when the camera starts */ });
 
     h3(ziel, "Gesicht anlernen");
     const personen = J.el("p", { class: "leise" });
-    const personenZeigen = (l) => { personen.textContent = l.length ? "Angelernt: " + l.map((x) => x.name + " (" + x.aufnahmen + ")").join(", ") : "Noch niemand angelernt."; };
+    const beschreiben = (x) => x.name + " (" + x.aufnahmen + (x.winkel
+      ? ": " + WINKEL.map((w) => w.titel.toLowerCase() + " " + (x.winkel[w.id] || 0)).join(", ") : "") + ")";
+    const personenZeigen = (l) => { personen.textContent = l.length ? "Angelernt: " + l.map(beschreiben).join(", ") : "Noch niemand angelernt."; };
     personenZeigen(d.personen || []);
     ziel.appendChild(personen);
     box(ziel, "Gesichtsmerkmale sind biometrische Daten. Lerne nur Personen an, die zugestimmt haben, und sag allen, die vor die Kamera treten, dass der Raumwächter läuft. Gespeichert werden nur Zahlen auf diesem PC, keine Fotos.", "warn");
@@ -390,37 +474,104 @@
     const haken = ziel.appendChild(J.el("label", { class: "haken" }));
     const einverstanden = haken.appendChild(J.el("input", { type: "checkbox" }));
     haken.appendChild(J.el("span", {}, "Diese Person ist einverstanden, dass ihre Gesichtsmerkmale gespeichert werden."));
-    const lernen = knopf(zeile(ziel), "Gesicht anlernen", async () => {
-      lernen.disabled = true;
-      meldung.textContent = "Schau in die Kamera …";
-      try {
-        await faceLaden();
-        const f = await faceapi.detectSingleFace(video, new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptor();
-        if (!f) meldung.textContent = "Kein Gesicht erkannt. Näher an die Kamera, mehr Licht, noch einmal.";
-        else {
-          const r = await J.api("/api/gesicht/anlernen", { name: name.value, deskriptor: Array.from(f.descriptor) });
-          if (!r.ok) meldung.textContent = r.fehler || "Fehler";
-          else {
-            meldung.textContent = "Angelernt: " + r.name + " (" + r.aufnahmen + " Aufnahme" + (r.aufnahmen === 1 ? "" : "n") + "). Drei Aufnahmen aus leicht anderem Blickwinkel erkennt Jarvis sicherer.";
-            const alle = await J.api("/api/gesicht");
-            if (alle.ok) personenZeigen(alle.personen);
-            await laden();                                   // tick the step without stopping the camera
-            if (seite === meine) { kopfZeichnen(); fussZeichnen(); }
-          }
-        }
-      } catch (e) { meldung.textContent = "Gesicht: " + (e.message || e.name); }
-      pruefen();
-    });
-    const grund = J.el("p", { class: "leise" });
-    ziel.appendChild(grund);
+    const ablauf = ziel.appendChild(J.el("ol", { class: "winkel" }));
+    const karte = ziel.appendChild(J.el("div", { class: "lernkarte", role: "status" }));
+    const [kopf, gross, zahl, klein] = ["lern-kopf", "anweisung", "countdown", "lern-klein"].map((k) => karte.appendChild(J.el("p", { class: k })));
+    const lernen = knopf(zeile(ziel), "", () => aufnehmen(), "gross");
+    const grund = ziel.appendChild(J.el("p", { class: "leise" }));
     link(p(ziel, "", "leise"), "Angelernte Personen löschen (Einstellungen)", "/einstellungen.html#_gesichter");
+    function anzeigen(art, oben, text, unten) {
+      karte.className = "lernkarte" + (art ? " " + art : "");
+      kopf.textContent = oben; gross.textContent = text; klein.textContent = unten; zahl.textContent = "";
+    }
+    const anfang = () => anzeigen("", "Drei Schritte: frontal, halb links, halb rechts",
+      "Klick auf „Anlernen starten“", "Danach sage ich dir jeden Schritt an. Es geht von selbst weiter.");
+    function zeichnen() {
+      ablauf.replaceChildren(...WINKEL.map((w, i) => {
+        const li = J.el("li", { class: i < schritt ? "fertig" : i === schritt ? "jetzt" : "" });
+        li.append(...(i < schritt ? [J.icon("check"), w.titel] : [w.titel]));
+        return li;
+      }));
+      lernen.textContent = lernt ? "Läuft …" : nochmal ? "Nochmal" : schritt < WINKEL.length ? "Anlernen starten" : "Noch eine Runde";
+    }
+    // All angles in a row. Captures are only taken while the camera runs, the step is open and the consent box is ticked.
+    // A step that fails stays: "Nochmal" starts there again.
+    async function aufnehmen() {
+      if (schritt >= WINKEL.length) schritt = 0;
+      const wer = name.value;
+      const weiter = () => seite === meine && !!strom && einverstanden.checked;
+      const scheitern = (oben, text, unten) => { nochmal = true; anzeigen("fehler", oben, text, unten); };
+      const abgebrochen = () => scheitern("Abgebrochen", "Kamera oder Einwilligung ist aus", "Beides wieder einschalten, dann „Nochmal“.");
+      const fehler = (r, n) => (r._status !== 0 ? scheitern("Fehler", r.fehler || "Fehler", "")
+        : scheitern("Keine Verbindung", NICHT_DA, n ? "Schon gespeichert: " + n + " Aufnahme(n)." : "Nichts wurde gespeichert."));
+      let gesamt = 0;
+      lernt = true; nochmal = false; zeichnen(); pruefen();
+      try {
+        anzeigen("", "Einen Moment", "Gesichtserkennung wird geladen …", "");
+        const vorher = await J.api("/api/gesicht");
+        if (!vorher.ok) return fehler(vorher, 0);
+        if (!vorher.winkel_moeglich) return scheitern("Noch nicht bereit", "Jarvis muss erst neu gestartet werden", "Sonst kann er die Winkel nicht speichern.");
+        await faceLaden();
+        while (schritt < WINKEL.length) {
+          const w = WINKEL[schritt], nummer = "Schritt " + (schritt + 1) + " von " + WINKEL.length;
+          if (!weiter()) return abgebrochen();
+          zeichnen();
+          anzeigen("", nummer, w.bitte, w.hinweis);
+          karte.scrollIntoView({ block: "center", behavior: "smooth" });
+          await ansagen(w.bitte + ".");
+          for (let s = 3; s > 0 && weiter(); s--) { zahl.textContent = String(s); await warte(1000); }
+          zahl.textContent = "";
+          let n = 0;
+          for (let i = 0; i < VERSUCHE && n < JE_WINKEL && weiter(); i++) {
+            klein.textContent = n ? "Aufnahme " + n + " von " + JE_WINKEL + " gespeichert. Bleib so." : "Ich suche dein Gesicht …";
+            const f = await faceapi.detectSingleFace(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 512, scoreThreshold: 0.4 })).withFaceLandmarks().withFaceDescriptor();
+            if (!weiter()) break;
+            if (f) {
+              const r = await J.api("/api/gesicht/anlernen", { name: wer, deskriptor: Array.from(f.descriptor), winkel: w.id });
+              if (!r.ok) return fehler(r, gesamt);
+              n++; gesamt++;
+            }
+            if (n < JE_WINKEL) await warte(700);
+          }
+          if (n < JE_WINKEL) {
+            if (!weiter()) return abgebrochen();
+            scheitern(nummer + " hat nicht geklappt", "Ich habe dein Gesicht nicht gut genug gesehen",
+              "Näher an die Kamera, mehr Licht, beim Drehen etwas weniger weit. Dann „Nochmal“.");
+            ansagen("Das hat noch nicht geklappt. Klick auf Nochmal.");
+            return;
+          }
+          schritt++;
+          zeichnen();
+          anzeigen("gut", nummer, w.titel + " ist angelernt", "");
+          zahl.replaceChildren(J.icon("check"));
+          if (schritt < WINKEL.length) await warte(1200);
+        }
+        anzeigen("gut", "Fertig", "Alle drei Schritte sind angelernt", "Du kannst wieder normal schauen.");
+        zahl.replaceChildren(J.icon("check"));
+        ansagen("Fertig. Du kannst wieder normal schauen.");
+      } catch (e) { scheitern("Fehler", "Gesicht: " + (e.message || e.name), ""); }
+      finally {
+        lernt = false;
+        if (gesamt) {
+          const alle = await J.api("/api/gesicht");
+          if (alle.ok) personenZeigen(alle.personen);
+          await laden();                                   // tick the step without stopping the camera
+          if (seite === meine) { kopfZeichnen(); fussZeichnen(); }
+        }
+        zeichnen(); pruefen();
+      }
+    }
     function pruefen() {
       const fehlt = !werte.gesicht_an ? "Erst „Gesichtserkennung“ einschalten." : !strom ? "Erst „Kamera testen“." : !name.value.trim() ? "Name fehlt." : !einverstanden.checked ? "Einwilligung fehlt." : "";
-      lernen.disabled = !!fehlt;
+      lernen.disabled = lernt || !!fehlt;
+      name.disabled = lernt;
       grund.textContent = fehlt;
     }
-    name.addEventListener("input", pruefen);
+    // another person starts at the front
+    name.addEventListener("input", () => { schritt = 0; nochmal = false; anfang(); zeichnen(); pruefen(); });
     einverstanden.addEventListener("change", pruefen);
+    anfang();
+    zeichnen();
     pruefen();
   }
 
@@ -575,7 +726,7 @@
       if (!d.schluessel && stand.am_pc) zuSchritt(zeile(z), "schluessel", "Zum Schlüssel");
       if (!d.schluessel || d.strikt) return;
       if (stand.darf_speichern) formular(z, ["sprachmodus"]);
-      nummernliste(z, ["Zentrale öffnen (neuer Tab).", "Oben „Live starten“ drücken (oder den Mikrofon-Knopf unter dem Chat) und das Mikrofon erlauben.",
+      nummernliste(z, ["Zentrale öffnen (neuer Tab).", "Auf den Orb in der Mitte klicken (oder den Mikrofon-Knopf unter dem Chat) und das Mikrofon erlauben.",
         "Sag zum Beispiel: „Hallo Jarvis, was kannst du?“ Mit Kopfhörern klappt das Unterbrechen am besten.", "Auflegen und zurück in diesen Tab."]);
       link(zeile(z), "Zentrale öffnen", "/", "knopf");
       bestaetigen(z, "Hat Jarvis geantwortet?");

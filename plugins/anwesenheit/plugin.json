@@ -3,7 +3,7 @@
   "name": "Anwesenheit (Raumwächter)",
   "version": "0.2.0",
   "autor": "rsbreuer-spec",
-  "beschreibung": "Jarvis merkt über die Webcam, wenn du in den Raum kommst, und begrüßt dich. Erkennung nur lokal im Browser, gespeichert werden nur Merkmalswerte, keine Bilder. Optional: lokale KI laden, wenn du kommst, und freigeben, wenn du lange weg bist.",
+  "beschreibung": "Jarvis merkt über die Webcam, wenn du in den Raum kommst, und begrüßt dich. Erkennung nur lokal im Browser, gespeichert werden nur Merkmalswerte, keine Bilder. Fragst du im Chat, ob Jarvis dich sieht, bekommt die lokale Bild-KI ein einzelnes Bild.Optional: lokale KI laden, wenn du kommst, und freigeben, wenn du lange weg bist.",
   "mindest_version": "3.0.0",
   "zentrale": ["waechter.js"],
   "geraet_nutzung": ["/api/plugin/anwesenheit/gesehen", "/api/plugin/anwesenheit/bewegung"],

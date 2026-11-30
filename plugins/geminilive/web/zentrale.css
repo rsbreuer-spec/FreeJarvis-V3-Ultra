@@ -1,11 +1,11 @@
 /* Gemini Live plugin: additions to the Zentrale */
-.live-leiste { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
-#live-anruf { font-weight: 600; border-color: var(--akzent); background: var(--akzent-mittel); box-shadow: 0 0 14px var(--akzent-weich); }
-#live-anruf.an { background: color-mix(in srgb, var(--gefahr) 30%, transparent); border-color: var(--gefahr); }
-.live-leiste small:empty { display: none; }
+/* below the orb (a call starts and ends with a click on it): mute during a call, the wake word chip on a problem */
+.live-leiste { display: flex; justify-content: center; gap: 8px; white-space: nowrap; }
+.live-leiste > button { pointer-events: auto; background: var(--grund-2); }
+.buehne-texte:has(#live-stumm:not([hidden]), #live-weck.fehler:not([hidden])) { z-index: 39; }    /* over windows */
 
-/* wake word (weckwort.js): state chip and the glow when it wakes */
-#live-weck[hidden] { display: none; }
+/* wake word (weckwort.js): state chip and the glow when it wakes. While all is well the tooltip of the orb is enough */
+#live-weck[hidden], #live-weck:not(.fehler) { display: none; }
 #live-weck::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; opacity: .35; }
 #live-weck.hoert::before { background: var(--akzent); opacity: 1; box-shadow: 0 0 8px var(--akzent); }
 #live-weck.fehler::before { background: var(--gefahr); opacity: 1; }
@@ -14,20 +14,34 @@
 @keyframes weck-blitz { 15% { opacity: .75; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .weck-blitz { animation-duration: .6s; } }
 
-/* Canvas over the stage, between widgets and chat */
-.live-leinwand { position: fixed; z-index: 4; top: 80px; left: 362px; right: 452px; max-height: calc(100vh - 150px);
-  display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--radius); }
-.live-leinwand[hidden] { display: none; }
-.live-leinwand .zu { align-self: flex-end; }
-.live-leinwand .leinwand { background: none; border: 0; padding: 4px 12px 12px; }
-@media (max-width: 1300px) { .live-leiste small { display: none; } }
-@media (max-width: 1100px) { .live-leinwand { left: 100px; } }
-@media (max-width: 760px) {
-  .live-leinwand { left: 8px; right: 8px; top: 76px; max-height: calc(100vh - 160px); }
-  /* the narrow header has to hold the call buttons next to the camera buttons */
-  .zentrale .oben { padding: 0 10px; }
-  .zentrale .oben .marke strong, .zentrale #k-objekte-l { display: none; }
-  .live-leiste { gap: 4px; }
-  .live-leiste .knopf.klein { font-size: 13px; padding: 4px 8px; gap: 4px; }
-  #live-weck { display: none; }
+/* What Jarvis shows, inside a window of the Zentrale (web/app/fenster.js). The content follows the window: larger
+   writing and columns when it is wide, tables as cards when it is narrow, diagrams drawn again (leinwand.js). */
+.fenster .leinwand { background: none; border: 0; border-radius: 0; padding: 0; overflow: visible; font-size: clamp(14px, 2.3cqw, 20px); line-height: 1.55; overflow-wrap: break-word; }
+.fenster .inhalt > .leinwand { flex: 1 0 auto; display: flex; flex-direction: column; }
+.fenster .inhalt > .leinwand:has(> canvas) { flex: 1 1 0; min-height: 150px; }
+.fenster .leinwand > * { flex: none; }
+.fenster .leinwand > :first-child { margin-top: 2px; }
+.fenster .leinwand > :last-child { margin-bottom: 0; }
+.fenster .leinwand p, .fenster .leinwand ul { margin: 0 0 10px; }
+.fenster .leinwand p { max-width: 75ch; }
+.fenster .leinwand ul { padding-left: 20px; }
+.fenster .leinwand li { break-inside: avoid; }
+.fenster .leinwand h3 { margin: 12px 0 6px; font-size: 1.05em; }
+.fenster .leinwand table { font-size: .95em; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+.fenster .leinwand th, .fenster .leinwand td { overflow-wrap: anywhere; vertical-align: top; }
+.fenster .leinwand th { position: sticky; top: 0; background: var(--grund-2); }
+.fenster .leinwand ol.plan { margin: 0 0 8px; }
+.fenster .leinwand > canvas { flex: 1 1 0; height: auto; min-height: 120px; }
+@container fenster (min-width: 620px) {
+  .fenster .leinwand ul { columns: 270px; column-gap: 40px; }
+  .fenster .leinwand ol.plan { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 0 10px; align-items: stretch; }
+}
+@container fenster (max-width: 359px) {                       /* every table row becomes a small card */
+  .fenster .leinwand table, .fenster .leinwand tbody, .fenster .leinwand tr, .fenster .leinwand td { display: block; width: auto; }
+  .fenster .leinwand tr:first-child:has(th) { display: none; }
+  .fenster .leinwand tr { padding: 6px 0; border-bottom: 1px solid var(--rand-stark); }
+  .fenster .leinwand td { display: flex; justify-content: space-between; gap: 12px; padding: 1px 0; border: 0; }
+  .fenster .leinwand td::before { content: attr(data-spalte); color: var(--leise); }
+  .fenster .leinwand ol.plan li { padding-left: 42px; }
+  .fenster .leinwand ol.plan li::before { left: 8px; }
 }

@@ -17,6 +17,7 @@
 <script src="/kern/jarvis.js" defer></script>
 <script src="/app/einrichtung-start.js" defer></script>
 <script src="/app/shell.js" defer></script>
+<script src="/app/fenster.js" defer></script>
 <script src="/app/orb.js" defer></script>
 <script src="/app/formen.js" defer></script>
 <script src="/app/bots-umlauf.js" defer></script>
@@ -25,6 +26,7 @@
 <script src="/kern/chat.js" defer></script>
 <script src="/app/hoeren-lokal.js" defer></script>
 <script src="/app/stimme.js" defer></script>
+<script src="/app/wetterbild.js" defer></script>
 <script src="/app/widgets.js" defer></script>
 <script src="/kern/gesten.js" defer></script>
 <script src="/kern/sinne.js" defer></script>
@@ -37,23 +39,17 @@
     <div class="ring klein" aria-hidden="true"></div>
     <strong id="titel">FreeJarvis</strong>
   </div>
-  <span id="ort" class="abzeichen" title="Wohin gehen deine Nachrichten?">…</span>
   <label class="modellwahl" title="KI und Modell">
     <select id="modellwahl" aria-label="KI und Modell"></select>
   </label>
+  <!-- the fixed place of the room watcher (plugin anwesenheit) -->
+  <span class="waechter-platz"></span>
+</header>
+
+<!-- not shown, but scripts still read and write these -->
+<div class="verborgen" hidden>
+  <span id="ort" class="abzeichen" title="Wohin gehen deine Nachrichten?">…</span>
   <span id="modell" class="leise versteckt"></span>
-  <span id="zustand" class="zustand leise" aria-live="polite">Bereit</span>
-  <!-- class "schiene": plugin geminilive finds the chat button through it -->
-  <nav class="schiene" aria-label="Bereiche">
-    <button type="button" data-ziel="chat" class="aktiv" title="Chat ein- oder ausblenden"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#chat"/></svg><span>Chat</span></button>
-    <button type="button" data-ziel="gespraeche" title="Gespräche"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#verlauf"/></svg><span>Gespräche</span></button>
-    <a href="/gehirn.html" title="Gehirn: Gedächtnis, Bots, Missionen"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#gehirn"/></svg><span>Gehirn</span></a>
-    <a href="/studio.html" title="Workflow-Studio"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#studio"/></svg><span>Studio</span></a>
-    <a href="/welt.html" title="Weltkarte und Nachrichten"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#welt"/></svg><span>Welt</span></a>
-    <i class="trenner" aria-hidden="true"></i>
-    <a href="/einstellungen.html" title="Einstellungen"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#einstellungen"/></svg><span>Einstellungen</span></a>
-    <a href="/einrichtung.html" title="Einrichtung"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#werkzeug"/></svg><span id="einrichtung-link">Einrichtung</span></a>
-  </nav>
   <span class="werkzeuge">
     <button type="button" class="knopf klein" id="k-kamera" hidden title="Kamera: ein Foto ansehen" aria-label="Kamera"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#kamera"/></svg></button>
     <button type="button" class="knopf klein" id="k-bildschirm" hidden title="Bildschirm: ein Foto ansehen" aria-label="Bildschirm"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#bildschirm"/></svg></button>
@@ -61,17 +57,28 @@
     <button type="button" class="knopf klein" id="k-gesicht" hidden title="Gesicht: wer sitzt vor der Kamera?" aria-label="Gesicht"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#gesicht"/></svg></button>
     <button type="button" class="knopf klein" id="k-gesten" hidden title="Gestensteuerung an/aus" aria-label="Gesten"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#hand"/></svg></button>
   </span>
-  <button type="button" id="widget-knopf" class="knopf klein leer" popovertarget="widget-menue" title="Widgets ein- und ausblenden"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#aussehen"/></svg><span>Widgets</span></button>
-</header>
+  <a href="/einrichtung.html" title="Einrichtung"><span id="einrichtung-link">Einrichtung</span></a>
+</div>
+<!-- the colour of the orb shows the state; this line says it to screen readers -->
+<p id="zustand" class="nur-vorlesen" aria-live="polite">Bereit</p>
 
+<!-- opened by a right click on the background (app/widgets.js) -->
 <div id="widget-menue" class="menue glas" popover aria-label="Widgets"></div>
 
 <aside id="widgets" class="fenster-ebene" aria-label="Widgets"></aside>
 
+<!-- the orb: moved and resized by app/fenster.js, drawn by app/orb.js or app/buehne.js -->
 <main class="buehne">
+  <div class="orb-griff" title="Orb verschieben"></div>
+  <button type="button" class="orb-groesse" title="Orb-Größe ziehen" aria-label="Orb: Größe ändern (Pfeiltasten, mit Umschalt verschieben)"></button>
+</main>
+<div class="buehne-texte">
   <div id="live" class="live" aria-live="polite"></div>
   <div id="untertitel" class="untertitel"></div>
-</main>
+</div>
+
+<!-- windows Jarvis opens itself (app/fenster.js) -->
+<aside id="jarvis-fenster" class="fenster-ebene jarvis-ebene" aria-label="Fenster von Jarvis"></aside>
 
 <aside id="schublade" class="schublade glas" hidden>
   <div class="zeile"><strong>Gespräche</strong><button id="neu" class="knopf klein" type="button">+ Neu</button></div>
@@ -79,14 +86,25 @@
 </aside>
 
 <section id="chat-panel" class="chat-panel glas" aria-label="Chat">
+  <div class="fenster-kopf" id="chat-kopf"><h3>Chat</h3><button type="button" class="fenster-knopf weg" id="chat-zu" title="Chat ausblenden" aria-label="Chat ausblenden"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#x"/></svg></button></div>
   <section id="twitch" class="twitch" hidden></section>
   <section id="nachrichten" aria-live="polite"></section>
   <form id="eingabe" class="eingabe" autocomplete="off">
     <button type="button" id="mikro" class="knopf rund" title="Mikrofon" aria-label="Mikrofon"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#mikro"/></svg></button>
     <textarea id="text" rows="1" maxlength="6000" placeholder="Schreib oder sprich mit Jarvis …" aria-label="Nachricht"></textarea>
-    <button class="knopf" type="submit" id="senden">Senden</button>
+    <button class="knopf" type="submit" id="senden" title="Senden"><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#senden"/></svg><span>Senden</span></button>
   </form>
 </section>
+
+<!-- a dot marks what is open (app/shell.js) -->
+<nav class="dock glas" aria-label="Bereiche">
+  <button type="button" data-ziel="gespraeche" aria-pressed="false"><i><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#verlauf"/></svg></i><span>Gespräche</span></button>
+  <a href="/gehirn.html"><i><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#gehirn"/></svg></i><span>Gedächtnis</span></a>
+  <a href="/studio.html"><i><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#studio"/></svg></i><span>Workflow Studio</span></a>
+  <a href="/welt.html"><i><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#welt"/></svg></i><span>Weltkarte</span></a>
+  <button type="button" data-ziel="chat" class="offen" aria-pressed="true"><i><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#chat"/></svg></i><span>Nachrichten</span></button>
+  <a href="/einstellungen.html"><i><svg class="ic" aria-hidden="true"><use href="/symbole/icons.svg#einstellungen"/></svg></i><span>Einstellungen</span></a>
+</nav>
 
 <footer class="fuss"><span>Project FreeJarvis · © Max Kröner</span><a href="/lizenz.html">Lizenz</a></footer>
 </body>

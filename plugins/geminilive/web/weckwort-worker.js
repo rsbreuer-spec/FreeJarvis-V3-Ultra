@@ -3,9 +3,14 @@
    From the page: {typ:"laden", schwelle} · {typ:"schwelle", wert} · {typ:"ton", port} (1280 samples per message from
    weckwort-mikro.js) · {typ:"halt"}
    To the page:   {typ:"bereit"} · {typ:"fehler", text} · {typ:"treffer", wert} ·
-                  {typ:"stand", spitze, ms, anteil} every 2 s: best score, time per block, share of blocks computed */
+                  {typ:"stand", spitze, ms, anteil} every 2 s: best score, time per block, share of blocks computed ·
+                  {typ:"log", e, d} entries of the diagnostic log (weckwort-log.js) */
 import * as ort from "./vendor/onnxruntime/ort.wasm.bundle.min.js";
-import { erkenner, sparsam } from "./weckwort-pipeline.js";
+import { erkenner, sparsam, lautstaerke, messung } from "./weckwort-pipeline.js";
+
+const log = (e, d) => self.postMessage({ typ: "log", e, d });
+log("laden.onnxruntime-fertig", { ms: Math.round(performance.now()) });       // since the worker was started
+const mess = messung(log);
 
 const datei = (pfad) => new URL("./vendor/" + pfad, import.meta.url).href;
 const MAX_STAU = 12;                          // about 1 s: older audio is dropped if the PC cannot keep up
@@ -17,19 +22,28 @@ ort.env.logLevel = "error";
 
 let suche = null, port = null, schwelle = 0.5, schlange = [], laeuft = false, nr = 0;
 let bericht = { n: 0, ms: 0, gerechnet: 0, spitze: 0 };
+let tonAb = 0, ersterBlock = false, ersterWert = false, verworfen = 0;           // diagnostic log
 
 async function laden() {
+  const beginn = performance.now(), seit = (t) => Math.round(performance.now() - t);
+  log("laden.modelle-start");
   const modell = async (name) => {
+    const start = performance.now();
     const r = await fetch(datei("openwakeword/" + name));
     if (!r.ok) throw new Error(name + ": HTTP " + r.status);
-    return ort.InferenceSession.create(new Uint8Array(await r.arrayBuffer()),
+    const bytes = new Uint8Array(await r.arrayBuffer()), kb = Math.round(bytes.length / 1024), geholt = performance.now();
+    const sitzung = await ort.InferenceSession.create(bytes,
       { executionProviders: ["wasm"], intraOpNumThreads: 1, interOpNumThreads: 1 });
+    // the first model also loads and compiles the WASM file
+    log("laden.modell", { name, kb, holen_ms: Math.round(geholt - start), starten_ms: seit(geholt) });
+    return sitzung;
   };
   suche = sparsam(erkenner(ort, {
     mel: await modell("melspectrogram.onnx"),
     einbettung: await modell("embedding_model.onnx"),
     wort: await modell("hey_jarvis_v0.1.onnx"),
   }));
+  log("laden.modelle-fertig", { ms: seit(beginn) });
 }
 
 async function abarbeiten() {
@@ -39,11 +53,20 @@ async function abarbeiten() {
     const [meine, block] = schlange.shift();
     if (meine !== nr) continue;
     try {
+      const pegel = lautstaerke(block), ruhte = suche.ruht();
       const start = performance.now(), wert = await suche.verarbeiten(block);
       if (meine !== nr) { suche.reset(); continue; }              // stopped or restarted meanwhile
-      bericht.n++; bericht.ms += performance.now() - start;
+      const dauer = performance.now() - start;
+      bericht.n++; bericht.ms += dauer;
       if (!suche.ruht()) bericht.gerechnet++;
       if (wert !== null) bericht.spitze = Math.max(bericht.spitze, wert);
+      if (ruhte && !suche.ruht()) log("ton.aufgewacht", { nachrechnen_ms: Math.round(dauer), wartend: schlange.length });
+      if (wert !== null && !ersterWert) {                          // from here on the wake word can be found
+        ersterWert = true;
+        log("erkennung.aktiv", { nach_ms: Math.round(performance.now() - tonAb) });
+      }
+      mess.block({ pegel, wert, ms: dauer, ruht: suche.ruht(), verworfen, schwelle });
+      verworfen = 0;
       if (wert !== null && wert >= schwelle) {
         anhalten();                                               // one hit per listening phase
         self.postMessage({ typ: "treffer", wert });
@@ -57,6 +80,8 @@ async function abarbeiten() {
 }
 
 function anhalten() {
+  mess.ende();
+  verworfen = 0;
   nr++;
   schlange = [];
   bericht = { n: 0, ms: 0, gerechnet: 0, spitze: 0 };
@@ -75,9 +100,15 @@ self.onmessage = async (e) => {
     anhalten();
     suche.reset();
     port = m.port;
+    tonAb = performance.now();
+    ersterBlock = ersterWert = false;
     port.onmessage = (x) => {
+      if (!ersterBlock) {
+        ersterBlock = true;
+        log("erkennung.erster-ton", { nach_ms: Math.round(performance.now() - tonAb) });
+      }
       schlange.push([nr, x.data]);
-      if (schlange.length > MAX_STAU) schlange.shift();
+      if (schlange.length > MAX_STAU) { schlange.shift(); verworfen++; }
       abarbeiten();
     };
   }

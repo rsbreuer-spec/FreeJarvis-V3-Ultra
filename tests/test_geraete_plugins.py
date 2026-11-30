@@ -289,7 +289,7 @@ class GeraetePluginTest(HeimnetzBasis):
     def test_skripte_der_zentrale(self):
         handy = self.geraet()
         gl = ["/plugins/geminilive/web/" + n
-              for n in ("leinwand.js", "live-kern.js", "auflegen.js", "weckwort.js", "zentrale.js")]
+              for n in ("weckwort-log.js", "leinwand.js", "live-kern.js", "auflegen.js", "weckwort.js", "zentrale.js")]
         an = "/plugins/anwesenheit/web/waechter.js"
         skripte = lambda: self.https("GET", "/api/plugins/zentrale", cookie=handy)[2]["skripte"]
         self.assertEqual(skripte(), [an] + gl)
@@ -309,6 +309,17 @@ class GeraetePluginTest(HeimnetzBasis):
             self.assertEqual(skripte(), [an])
         # the other plugin lists stay closed for devices
         self.assertEqual(self.https("GET", "/api/plugins", cookie=handy)[0], 403)
+
+    def test_diagnose_log_nur_am_pc(self):
+        eintraege = {"eintraege": [{"e": "vom Handy", "u": 1700000000000}]}
+        handy, alles = self.geraet(), self.geraet("pc", "einstellungen")
+        for cookie in (handy, alles):
+            self.assertIs(self.https("GET", GL + "status", cookie=cookie)[2]["diagnose"], False)
+        self.assertEqual(self.senden(handy, GL + "diagnose", eintraege)[0], 403)
+        s, _, j = self.senden(alles, GL + "diagnose", eintraege)
+        self.assertEqual((s, j["an"]), (200, False))
+        self.assertFalse(os.path.exists(os.path.join(self.app.daten, "logs", "weckwort.log")))
+        self.assertIs(self.get(GL + "status")[2]["diagnose"], True)
 
     def test_sprachmodus_auf_dem_handy(self):
         s, _, j = self.https("GET", GL + "status", cookie=self.geraet())

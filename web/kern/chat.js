@@ -6,7 +6,7 @@
   const J = window.Jarvis;
   const $ = (id) => document.getElementById(id);
   let gespraech = null, laeuft = false, werte = {}, fuell = { an: false, saetze: {} }, fuellZaehler = 0, fuellGesagt = new Set(), antwortDa = false;
-  let ersatzStimme = false;             // offline fallback voice: Piper speaks instead of the browser voice
+  let ersatzStimme = false;             // offline fallback voice: a local voice speaks instead of the browser voice
 
   // During a Live call (plugin geminilive) the classic chat stays silent and leaves the state display to the call.
   const live = () => !!(window.JarvisLive && window.JarvisLive.aktiv());
@@ -186,8 +186,9 @@
     if (werte.strikt_lokal && (!v || !v.localService)) return null;
     return v || "standard";
   }
-  // Does Piper on this PC read out? Either chosen as the voice, or as the offline fallback instead of the browser voice.
-  const mitPiper = () => werte.stimme === "piper" || (ersatzStimme && werte.stimme === "browser");
+  // Does a local voice on this PC (Phonon or Piper, the server decides) read out? Either chosen as the voice, or as the
+  // offline fallback instead of the browser voice. The names with "piper" below mean this local voice.
+  const mitPiper = () => werte.stimme === "phonon" || werte.stimme === "piper" || (ersatzStimme && werte.stimme === "browser");
   const ersatzWunsch = () => (ersatzStimme && werte.stimme !== "elevenlabs") || undefined;
 
   function aeusserung(text, v) {
@@ -470,6 +471,12 @@
   }
 
   window.JarvisChat = { blase, hinweis, aktion, still, unterbrechen, senden, laeuft: () => laeuft, gespraech: () => gespraech, werte: () => werte, vorlesen: (t) => ansagen(t) };
+
+  // Short announcements of other parts of the page (e.g. the room watcher): the local voice of this PC, the browser voice
+  // where that is not possible. Silent while the voice is off or Gemini Live is talking.
+  window.JarvisStimme = {
+    sagen: (text) => (werte.stimme === "aus" || live() ? Promise.resolve() : ansagen(text, ersatzStimme || mitPiper())),
+  };
 
   document.addEventListener("DOMContentLoaded", async () => {
     const ws = await J.api("/api/einstellungen");

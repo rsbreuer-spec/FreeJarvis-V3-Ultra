@@ -401,6 +401,21 @@ class GeminiLiveTest(ServerTest):
         self.assertEqual(s, 409)
         self.assertIn("Kostenlimit", j["fehler"])
 
+    def test_fenster_werkzeuge(self):
+        """Jarvis opens, updates and closes windows; the browser draws them (leinwand.js), never the server."""
+        werkzeuge = {w["name"]: w["parameters"] for w in self.m.LEINWAND}
+        self.assertEqual(sorted(werkzeuge), ["leinwand_schliessen", "leinwand_zeigen"])
+        zeigen, schliessen = werkzeuge["leinwand_zeigen"], werkzeuge["leinwand_schliessen"]
+        self.assertEqual(zeigen["properties"]["fenster"]["type"], "STRING")
+        self.assertEqual(zeigen["required"], ["titel", "art"], "the window id is optional")
+        self.assertEqual({k: v["type"] for k, v in schliessen["properties"].items()},
+                         {"fenster": "STRING", "alle": "BOOLEAN"})
+        self.assertNotIn("required", schliessen)
+        with open(os.path.join(os.path.dirname(self.m.__file__), "web", "live-kern.js"), encoding="utf-8") as f:
+            js = f.read()
+        for name in werkzeuge:
+            self.assertIn(name + ":", js, "the browser handles " + name)
+
     def test_werkzeug_in_sitzung(self):
         self.setzen(gemini_key="AIza-geheim")
         with mock.patch.object(self.m.netz, "json_anfrage", return_value={"name": "auth_tokens/kurz"}):

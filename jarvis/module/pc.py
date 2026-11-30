@@ -12,6 +12,8 @@ Freigabe durch den Menschen (die KI kann sie nicht selbst erteilen):
 - IMMER beim Schreiben von Skripten (.py, .bat, .ps1 …), auch wenn das Nachfragen aus ist
 - IMMER, wenn in dieser Runde fremder Text gelesen wurde (Websuche, Dateiinhalt): Eine präparierte Webseite oder
   Datei soll Jarvis nicht dazu bringen können, unbemerkt etwas am PC zu tun.
+Ordner und Programme lassen sich auch über den Windows-Auswahldialog eintragen (nur am PC, siehe kern/dateidialog.py).
+Die Auswahl wird geprüft: keine Laufwerke oder Systemordner, nicht der Jarvis-Ordner, als Programm nur .exe.
 Die Freigabe-Karte zeigt beim Schreiben den vollständigen Inhalt, genau so, wie er in die Datei kommt.
 
 Pfade (gehärtet gegenüber 2.1): Erst wird aufgelöst (.., Verknüpfungen), dann geprüft. Abgelehnt werden außerdem
@@ -26,23 +28,36 @@ import subprocess
 import sys
 import threading
 
-from jarvis.kern import sicher_datei
+from jarvis.kern import dateidialog, pfade, sicher_datei, sicherheit
 from jarvis.kern.einstellungen import Option
 from jarvis.kern.http import JarvisFehler
 
 NAME = "pc"
 TITEL = "PC-Steuerung"
 G = "pc"
-_EINTRAG = [Option("name", "text", "", titel="Name", max_laenge=40), Option("pfad", "text", "", titel="Pfad", max_laenge=400)]
+_EINTRAG = [Option("name", "text", "", titel="Name (so sprichst du es an)", max_laenge=40),
+            Option("pfad", "text", "", titel="Speicherort auf diesem PC", max_laenge=400)]
 OPTIONEN = [
-    Option("pc_an", "bool", False, G, "PC-Steuerung", "Jarvis darf freigegebene Ordner und Programme nutzen."),
-    Option("pc_ordner", "objekte", [], G, "Freigegebene Ordner", max_eintraege=30, felder=_EINTRAG),
-    Option("pc_programme", "objekte", [], G, "Freigegebene Programme", max_eintraege=30, felder=_EINTRAG),
+    Option("pc_an", "bool", False, G, "PC-Steuerung",
+           "Hauptschalter. Aus: Jarvis fasst auf diesem PC nichts an. An: Er darf Dateien in den freigegebenen Ordnern "
+           "ansehen und öffnen und die freigegebenen Programme starten. Löschen oder verschieben kann er nie."),
+    Option("pc_ordner", "objekte", [], G, "Freigegebene Ordner",
+           "Nur in diesen Ordnern darf Jarvis arbeiten, Unterordner zählen mit. Beispiel: Heißt der Eintrag "
+           "„Rechnungen“, sagst du „Öffne den Ordner Rechnungen“.", max_eintraege=30, felder=_EINTRAG),
+    Option("pc_programme", "objekte", [], G, "Freigegebene Programme",
+           "Nur diese Programme darf Jarvis starten, ohne weitere Angaben. Beispiel: Heißt der Eintrag „Rechner“, "
+           "sagst du „Starte Rechner“.", max_eintraege=30, felder=_EINTRAG),
     Option("pc_schreiben", "bool", False, G, "Dateien anlegen und ändern",
-           "Textdateien und Skripte in freigegebenen Ordnern. Alte Fassung bleibt als .bak. Skripte immer mit Nachfrage."),
-    Option("pc_nachfragen", "bool", True, G, "Vor jeder Aktion fragen"),
+           "An: Jarvis darf in den freigegebenen Ordnern Textdateien neu anlegen und ändern, z. B. eine Notiz oder "
+           "Liste. Die alte Fassung bleibt als Sicherung daneben (Endung .bak). Skripte, also Dateien, die Befehle "
+           "ausführen, zeigt er dir vorher immer. Aus: Er darf nur ansehen und öffnen."),
+    Option("pc_nachfragen", "bool", True, G, "Vor jeder Aktion fragen",
+           "An (empfohlen): Erst erscheint eine Karte mit „Erlauben?“, ohne deinen Klick passiert nichts. Aus: Jarvis "
+           "handelt sofort. Bei Skripten und nachdem er fremden Text gelesen hat (Webseite, Datei, Mail), fragt er "
+           "trotzdem."),
     Option("pc_cloud", "bool", False, "datenschutz", "Ordnerlisten und Dateiinhalte an Cloud-KI",
-           "Aus: Eine Cloud-KI bekommt keine Dateiinhalte und Ordnerlisten. Öffnen geht trotzdem."),
+           "Aus: Eine KI aus dem Internet (Gemini, ChatGPT, Claude) bekommt keine Dateiinhalte und Ordnerlisten, das "
+           "darf nur die lokale KI. Dateien öffnen geht trotzdem."),
 ]
 LESBAR = {".txt", ".md", ".csv", ".json", ".log", ".ini", ".cfg", ".yaml", ".yml", ".xml", ".html", ".htm", ".css", ".js",
           ".py", ".bat", ".ps1", ".sh", ".srt", ".tex", ".rtf", ".toml", ".sql", ".c", ".cpp", ".h", ".cs", ".java", ".ts"}
@@ -342,19 +357,71 @@ class PC(object):
         return None
 
 
-def waehlen(art):
-    """Öffnet auf dem PC den normalen Auswahl-Dialog (Ordner oder Programm) und gibt den Pfad zurück."""
-    code = ("import tkinter as tk\nfrom tkinter import filedialog\nr=tk.Tk()\nr.withdraw()\nr.attributes('-topmost',True)\n" +
-            ("p=filedialog.askdirectory(title='Ordner für Jarvis freigeben')" if art == "ordner" else
-             "p=filedialog.askopenfilename(title='Programm für Jarvis freigeben')") + "\nprint(p or '')")
+def systemordner():
+    """Ordner, die nie freigegeben werden, auch keine Unterordner davon. (In Tests ersetzt.)"""
+    namen = ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData", "APPDATA", "LOCALAPPDATA")
+    liste = [os.environ[n] for n in namen if os.environ.get(n)]
+    daheim = os.path.expanduser("~")
+    liste.extend(os.path.join(daheim, n) for n in ("AppData", ".ssh", ".gnupg", ".aws", ".azure", ".claude", ".config"))
+    if os.name != "nt":
+        liste.extend(("/bin", "/boot", "/dev", "/etc", "/proc", "/sbin", "/sys", "/usr"))
+    return liste
+
+
+def benutzerordner():
+    """Das eigene Benutzerkonto als Ganzes: darin liegen gespeicherte Anmeldungen. (In Tests ersetzt.)"""
+    return os.path.expanduser("~")
+
+
+def _in(pfad, ordner):
+    a, b = _nk(pfad), _nk(ordner)
+    return a == b or a.startswith(b.rstrip(os.sep) + os.sep)
+
+
+def auswahl_pruefen(art, pfad, daten=""):
+    """Prüft einen im Dialog gewählten Pfad. Gibt (pfad, namensvorschlag) zurück oder wirft PCFehler.
+    daten: Datenordner der laufenden App (darin liegen die Schlüssel)."""
+    pfad = os.path.normpath(str(pfad or "").strip())
+    if not os.path.isabs(pfad):
+        raise PCFehler("Das ist kein vollständiger Pfad.")
+    if len(pfad) > _EINTRAG[1].max_laenge:
+        raise PCFehler("Der Pfad ist zu lang (höchstens %d Zeichen)." % _EINTRAG[1].max_laenge)
+    _namen_pruefen(os.path.splitdrive(pfad)[1])
+    laenge = _EINTRAG[0].max_laenge
+    if art == "programm":
+        if not os.path.isfile(pfad):
+            raise PCFehler("Diese Datei gibt es nicht.")
+        stamm, endung = os.path.splitext(os.path.basename(pfad))
+        if endung.lower() != ".exe":
+            raise PCFehler("Als Programm gehen nur .exe-Dateien (keine Verknüpfungen oder Skripte).")
+        return pfad, stamm[:laenge].strip()
+    if not os.path.isdir(pfad):
+        raise PCFehler("Diesen Ordner gibt es nicht.")
+    echt = os.path.realpath(pfad)
+    if os.path.dirname(echt) == echt:
+        raise PCFehler("Ein ganzes Laufwerk gebe ich nicht frei. Wähle einen Ordner darauf.")
+    system = systemordner()
+    if any(_in(echt, o) for o in system):
+        raise PCFehler("Das ist ein Systemordner oder ein Ordner mit gespeicherten Anmeldungen. Den gebe ich nicht frei.")
+    eigene = [o for o in (pfade.WURZEL, daten) if o]
+    if any(_in(echt, o) for o in eigene):
+        raise PCFehler("Darin liegen Jarvis selbst und deine Schlüssel. Wähle bitte einen anderen Ordner.")
+    if any(_in(o, echt) for o in system + [benutzerordner()] + eigene if os.path.exists(o)):
+        raise PCFehler("Dieser Ordner ist zu weit gefasst: Darin liegen Systemordner, dein ganzes Benutzerkonto oder "
+                       "Jarvis selbst. Wähle bitte einen Unterordner, z. B. Dokumente.")
+    return pfad, os.path.basename(pfad)[:laenge].strip()
+
+
+def waehlen(art, daten=""):
+    """Öffnet auf dem PC den Auswahl-Dialog (Ordner oder Programm) und prüft die Auswahl."""
     try:
-        r = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=300)
-    except (OSError, subprocess.TimeoutExpired):
-        return {"ok": False, "fehler": "Der Auswahl-Dialog ließ sich nicht öffnen. Bitte den Pfad eintippen."}
-    if r.returncode != 0:
-        return {"ok": False, "fehler": "Der Auswahl-Dialog ist auf diesem System nicht verfügbar. Bitte den Pfad eintippen."}
-    pfad = r.stdout.strip()
-    return {"ok": bool(pfad), "pfad": os.path.normpath(pfad) if pfad else "", "fehler": "" if pfad else "Nichts ausgewählt."}
+        pfad = dateidialog.oeffnen(art)
+        if not pfad:
+            return {"ok": False, "abgebrochen": True, "fehler": "Nichts ausgewählt."}
+        pfad, name = auswahl_pruefen(art, pfad, daten)
+    except (dateidialog.DialogFehler, PCFehler) as e:
+        return {"ok": False, "fehler": str(e)}
+    return {"ok": True, "pfad": pfad, "name": name}
 
 
 def einrichten(app):
@@ -369,12 +436,13 @@ def einrichten(app):
 
     def wahl(a):
         # Der Dialog erscheint auf dem Bildschirm des PCs – vom Handy aus ergibt das keinen Sinn (Prüfbericht F-01).
-        if getattr(a, "geraet", None) is not None:
+        # Also nie für gekoppelte Geräte und nie über den Heimnetz-Zugang, nur von diesem Rechner.
+        if a.geraet is not None or a.heimnetz or a.client_ip not in sicherheit.LOKALE_IPS:
             raise JarvisFehler(403, "Der Auswahl-Dialog geht nur am PC selbst.")
         art = a.daten.get("art")
-        if art not in ("ordner", "programm"):
+        if art not in dateidialog.ARTEN:
             raise JarvisFehler(400, "art muss ordner oder programm sein.")
-        return waehlen(art)
+        return waehlen(art, app.daten)
 
     def log(a):
         with pc.sperre:

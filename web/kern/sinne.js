@@ -1,6 +1,7 @@
 /* Project FreeJarvis · © Max Kröner · Lizenz: PolyForm Noncommercial 1.0.0 (siehe LICENSE) */
 /* Project FreeJarvis · Sinne in der Chat-Seite: Kamera, Bildschirm, Objekte, Gesicht, Gesten, Twitch, Fakten, Diagramme.
-   Regeln: Ein Foto nur auf Klick (keine Dauerüberwachung), Kamera danach sofort aus. Alles Text per textContent. */
+   Regeln: Ein Foto nur auf Klick (keine Dauerüberwachung), Kamera danach sofort aus. Einzige Ausnahme: Fragst du die
+   lokale Chat-KI, was die Kamera sieht, holt sie EIN Bild vom laufenden Raumwächter. Alles Text per textContent. */
 "use strict";
 (function () {
   const J = window.Jarvis;
@@ -86,10 +87,9 @@
       if (!d) return C().hinweis("Kein Gesicht erkannt.", true);
       const r = await J.api("/api/gesicht/erkennen", { deskriptor: d });
       if (r.ok && r.name) { C().hinweis("Hallo " + r.name + "!"); return C().vorlesen("Hallo " + r.name + "!"); }
-      const name = (window.prompt("Dich kenne ich noch nicht. Wie heißt du? (Leer lassen = nicht anlernen. Es werden nur Merkmalswerte gespeichert, kein Foto.)") || "").trim();
-      if (!name) return;
-      const a = await J.api("/api/gesicht/anlernen", { name, deskriptor: d });
-      C().hinweis(a.ok ? "Angelernt: " + a.name + " (" + a.aufnahmen + " Aufnahme" + (a.aufnahmen === 1 ? "" : "n") + ")" : (a.fehler || "Fehler"), !a.ok);
+      if (!r.ok) return C().hinweis(r.fehler || "Fehler", true);
+      // faces are only taught in the setup assistant, where the consent box is
+      C().hinweis("Dich kenne ich noch nicht. Anlernen geht in der Einrichtung, Schritt „Kamera“ (/einrichtung.html#kamera).");
     } catch (e) { C().hinweis("Gesicht: " + (e.message || e.name), true); }
   }
 
@@ -113,35 +113,62 @@
   });
 
   // ---------- Fakten und Diagramme (nur Text und Zahlen, gezeichnet hier)
-  function fakten(e) {
+  // In the Zentrale they open as a window (app/fenster.js) with a line in the chat to bring it back
+  function zeigen(art, titel, bauen) {
+    const F = J.jarvisFenster;
+    if (!F) return anhaengen(bauen());
+    const auf = () => F.zeigen({ titel, art, fuellen: (box) => box.appendChild(bauen()) });
+    auf();
+    const zeile = C().hinweis("Fenster: " + titel);
+    const knopf = J.el("button", { type: "button", class: "knopf klein leer" }, "Wieder zeigen");
+    knopf.addEventListener("click", auf);
+    zeile.append(" ", knopf);
+  }
+  const fakten = (e) => zeigen("fakten", e.titel, () => faktenBauen(e));
+  const diagramm = (e) => zeigen("diagramm", e.titel + (e.einheit ? " (" + e.einheit + ")" : ""), () => diagrammBauen(e));
+  const NS = "http://www.w3.org/2000/svg";
+  function faktenBauen(e) {
     const box = J.el("div", { class: "fakten" });
     box.appendChild(J.el("strong", {}, e.titel));
     const ul = J.el("ul");
     for (const p of e.punkte || []) ul.appendChild(J.el("li", {}, p));
     box.appendChild(ul);
     if (e.quelle) box.appendChild(J.el("small", {}, "Quelle: " + e.quelle));
-    anhaengen(box);
+    return box;
   }
-  function diagramm(e) {
-    const NS = "http://www.w3.org/2000/svg", w = 600, h = 220, rand = 30;
+  function diagrammBauen(e) {
     const box = J.el("div", { class: "diagramm" });
     box.appendChild(J.el("strong", {}, e.titel + (e.einheit ? " (" + e.einheit + ")" : "")));
     const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("class", "bild-diagramm");
+    const malen = () => diagrammZeichnen(svg, e, svg.clientWidth || 600, svg.clientHeight || 220);
+    malen();
+    // a window (or the chat panel) can be resized: draw again for the new size instead of scaling the picture
+    if (window.ResizeObserver) new ResizeObserver(malen).observe(svg);
+    box.append(svg, J.el("small", {}, "Quelle: " + e.quelle));
+    return box;
+  }
+  function diagrammZeichnen(svg, e, w, h) {
     svg.setAttribute("viewBox", "0 0 " + w + " " + h);
-    const werte = (e.werte || []).map(Number), max = Math.max(1e-9, ...werte.map(Math.abs)), n = werte.length;
+    svg.replaceChildren();
+    const rand = 30, werte = (e.werte || []).map(Number), max = Math.max(1e-9, ...werte.map(Math.abs)), n = werte.length;
     const schritt = (w - rand * 2) / n, farbe = getComputedStyle(document.documentElement).getPropertyValue("--akzent") || "#36d6ff";
+    const jede = Math.max(1, Math.ceil(44 / schritt));        // narrow: label only every second, third …
     const y = (v) => h - rand - (Math.max(0, v) / max) * (h - rand * 2);
+    const text = (x, hoch, inhalt) => {
+      const t = document.createElementNS(NS, "text");
+      t.setAttribute("x", x); t.setAttribute("y", hoch); t.setAttribute("text-anchor", "middle"); t.textContent = inhalt; svg.appendChild(t);
+    };
     const punkte = [];
     werte.forEach((v, i) => {
       const x = rand + i * schritt;
       if (e.art === "linie") punkte.push((x + schritt / 2) + "," + y(v));
-      else { const r = document.createElementNS(NS, "rect"); r.setAttribute("x", x + schritt * 0.15); r.setAttribute("width", schritt * 0.7); r.setAttribute("y", y(v)); r.setAttribute("height", h - rand - y(v)); r.setAttribute("fill", farbe); r.setAttribute("rx", "3"); svg.appendChild(r); }
-      const t = document.createElementNS(NS, "text"); t.setAttribute("x", x + schritt / 2); t.setAttribute("y", h - 10); t.setAttribute("text-anchor", "middle"); t.textContent = (e.beschriftungen || [])[i] || ""; svg.appendChild(t);
-      const t2 = document.createElementNS(NS, "text"); t2.setAttribute("x", x + schritt / 2); t2.setAttribute("y", y(v) - 4); t2.setAttribute("text-anchor", "middle"); t2.textContent = String(v); svg.appendChild(t2);
+      else { const r = document.createElementNS(NS, "rect"); r.setAttribute("x", x + schritt * 0.15); r.setAttribute("width", schritt * 0.7); r.setAttribute("y", y(v)); r.setAttribute("height", Math.max(0, h - rand - y(v))); r.setAttribute("fill", farbe); r.setAttribute("rx", "3"); svg.appendChild(r); }
+      if (i % jede) return;
+      text(x + schritt / 2, h - 10, String((e.beschriftungen || [])[i] || "").slice(0, Math.max(3, Math.floor(schritt * jede / 8))));
+      text(x + schritt / 2, y(v) - 5, String(v));
     });
     if (e.art === "linie") { const l = document.createElementNS(NS, "polyline"); l.setAttribute("points", punkte.join(" ")); l.setAttribute("fill", "none"); l.setAttribute("stroke", farbe); l.setAttribute("stroke-width", "3"); svg.appendChild(l); }
-    box.append(svg, J.el("small", {}, "Quelle: " + e.quelle));
-    anhaengen(box);
   }
 
   // ---------- Twitch: neue Antworten abholen und vorlesen
@@ -163,8 +190,26 @@
     setTimeout(twitchAbholen, 4000);
   }
 
+  // ---------- "Siehst du mich?": the local chat AI asked for one picture. It comes from the running room watcher (no
+  // second camera access) and goes to the local vision AI only; the server checks that again ("nachfrage").
+  async function selbstSchauen(e) {
+    const f = window.JarvisWaechter ? window.JarvisWaechter.foto() : { grund: "Der Raumwächter läuft auf dieser Seite nicht" };
+    const daten = { quelle: "kamera", frage: e.frage || "", nachfrage: true, gespraech: e.gespraech };
+    if (f.bild) {
+      daten.bild = f.bild;
+      C().hinweis("Ich schaue kurz durch die Kamera …", false, "kamera");
+      const fig = J.el("figure", { class: "foto" }); fig.appendChild(J.el("img", { src: f.bild, alt: "kamera" })); anhaengen(fig);
+    } else daten.grund = f.grund;
+    const r = await J.api("/api/sehen", daten);
+    if (!r.ok) return C().hinweis(r.fehler || "Fehler", true);
+    C().blase("assistant", r.antwort, r.modell ? r.modell + " · lokal" : "");
+    // the chosen voice (also the local one); older chat pages only know vorlesen
+    if (window.JarvisStimme) window.JarvisStimme.sagen(r.antwort); else C().vorlesen(r.antwort);
+  }
+
   // ---------- Seh-Bot: der Bot möchte ein Foto sehen. Es wird erst nach deinem Klick aufgenommen.
   function botSehen(e) {
+    if (e.selbst === true) return selbstSchauen(e);          // not a bot: the chat AI itself, you just asked it
     const quelle = e.quelle === "bildschirm" ? "bildschirm" : "kamera";
     const karte = J.el("div", { class: "hinweis seh-bot" });
     karte.append(J.icon(quelle === "kamera" ? "kamera" : "bildschirm"),

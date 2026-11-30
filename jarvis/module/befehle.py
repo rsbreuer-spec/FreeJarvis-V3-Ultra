@@ -292,6 +292,12 @@ class Befehle(object):
             e.hinzu(dict(w, typ="webseite"), "Die Webseite %s wird gerade geöffnet. Bestätige in einem kurzen Satz." % w["name"],
                     "Ich öffne %s." % w["name"])
 
+        waechter = self.app.dienste.get("systemwaechter")           # plugin: „Warum ruckelt YouTube?“
+        bericht = waechter.zur_frage(text, s) if waechter and not e.aktionen else ""
+        if bericht:
+            e.hinzu(kontext=bericht)
+            return e
+
         welt = self.app.dienste.get("welt")
         if welt and not w and not briefing and not e.aktionen and welt.erkennen(text, s, e):
             e.fremd = any(a.get("typ") in ("nachrichten", "videos") for a in e.aktionen)
