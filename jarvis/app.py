@@ -27,7 +27,7 @@ from .kern.plugins import Plugins
 STANDARD_MODULE = ("system", "geraete", "ki", "kosten", "gedaechtnis", "wetter", "welt", "homeassistant", "befehle", "websuche",
                    "mail",
                    "pc", "stimme", "sehen", "gesicht", "gesten", "fenster", "bilder", "bots", "missionen", "faehigkeiten",
-                   "twitch", "workflows", "chat", "zeitplaene", "datenschutz", "erweiterungen")
+                   "twitch", "workflows", "chat", "zeitplaene", "datenschutz", "erweiterungen", "einrichtung")
 
 
 class App(object):

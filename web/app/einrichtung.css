@@ -1,0 +1,85 @@
+/* Project FreeJarvis · © Max Kröner · Lizenz: PolyForm Noncommercial 1.0.0 (siehe LICENSE) */
+/* Project FreeJarvis · Einrichtungs-Assistent. One column, one step at a time. */
+.assistent { max-width: 760px; margin: 0 auto; padding: 24px 16px 0; min-height: 100vh; display: flex; flex-direction: column; gap: 16px; }
+.a-kopf { display: flex; gap: 16px; align-items: center; }
+.a-titel { flex: 1; min-width: 0; }
+.a-titel p { margin: 0; }
+.a-kopf .knopf { text-decoration: none; flex: none; }
+
+.fortschritt { display: grid; gap: 4px; }
+.f-zeile { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
+.punkte { display: flex; gap: 4px; }
+/* the bar is thin, the click target is 24px high */
+.punkte button { flex: 1; height: 24px; padding: 9px 0; border: 0; background: none; cursor: pointer; border-radius: 6px; }
+.punkte button i { display: block; height: 6px; border-radius: 3px; background: var(--flaeche-2); border: 1px solid var(--rand-stark); }
+.punkte button[data-status="erledigt"] i { background: var(--gut); border-color: var(--gut); }
+.punkte button[data-status="uebersprungen"] i { background: var(--leise); border-color: var(--leise); opacity: .55; }
+.punkte button[aria-current="step"] i { height: 10px; margin-top: -2px; border-color: var(--akzent); box-shadow: 0 0 10px var(--akzent); }
+.punkte button[aria-current="step"][data-status="offen"] i { background: var(--akzent); }
+.punkte button:disabled { cursor: default; }
+
+.assistent .karte { flex: 1; align-self: stretch; }
+.s-kopf { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.s-kopf h2 { font-size: 22px; }
+.s-kopf h2:focus { outline: none; }
+#s-warum { margin: 6px 0 18px; }
+.abzeichen.erledigt, .abzeichen.gut { color: var(--gut); border-color: var(--gut); }
+.abzeichen.offen, .abzeichen.warn { color: var(--warn); border-color: var(--warn); }
+.abzeichen.uebersprungen { color: var(--leise); }
+
+#inhalt h3 { font-size: 15px; margin: 22px 0 6px; }
+#inhalt p { margin: 8px 0; }
+#inhalt ol, #inhalt ul.punktliste { margin: 8px 0; padding-left: 22px; }
+#inhalt li { margin: 6px 0; }
+#inhalt code { font-family: var(--mono); font-size: 13px; background: var(--flaeche-2); border-radius: 6px; padding: 2px 6px; user-select: all; overflow-wrap: anywhere; }
+#inhalt code.befehl { display: block; margin-top: 4px; padding: 8px 10px; }
+#inhalt a.knopf { text-decoration: none; }
+
+.pruefliste { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+.pruefliste li { display: flex; gap: 10px; align-items: flex-start; margin: 0 !important; }
+.pruefliste .ic { margin-top: 2px; color: var(--leise); }
+.pruefliste li.gut .ic { color: var(--gut); }
+.pruefliste li.warn .ic { color: var(--warn); }
+
+.box { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--akzent-mittel); border-radius: var(--radius-klein); background: var(--akzent-weich); overflow-wrap: anywhere; }
+.box.warn { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.box.fehler { border-color: var(--gefahr); background: color-mix(in srgb, var(--gefahr) 12%, transparent); }
+.box.gut { border-color: var(--gut); background: color-mix(in srgb, var(--gut) 10%, transparent); }
+.box > :first-child { margin-top: 0 !important; }
+.box > :last-child { margin-bottom: 0 !important; }
+
+.feld input[type=checkbox] { margin: 0; }
+.feld label { font-weight: 600; }
+.feld .feldfehler { color: var(--gefahr); font-size: 13px; }
+.feld textarea { resize: vertical; font-family: var(--mono); font-size: 13px; }
+.feld.mit-schalter { grid-template-columns: auto 1fr; column-gap: 12px; align-items: center; }
+.feld.mit-schalter small, .feld.mit-schalter .feldfehler { grid-column: 2; }
+.feld.mit-schalter .schalter { grid-row: 1; }
+
+.wahlkarte { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; align-items: start; padding: 12px 14px; margin: 10px 0; border: 1px solid var(--rand); border-radius: var(--radius-klein); }
+.wahlkarte input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--akzent); }
+.wahlkarte .kopfzeile { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.wahlkarte p { grid-column: 2; margin: 0 !important; font-size: 14px; }
+.wahlkarte p.fehlertext { color: var(--gefahr); }
+
+.vorschau { display: block; width: 100%; max-width: 420px; border-radius: var(--radius-klein); border: 1px solid var(--rand); background: #000; margin: 10px 0; }
+.haken { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; }
+.haken input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--akzent); }
+
+.uebersicht { list-style: none; padding: 0 !important; }
+.uebersicht li { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--rand); margin: 0 !important; }
+.uebersicht .name { flex: 1; }
+
+.textknopf { background: none; border: 0; color: var(--leise); font: inherit; text-decoration: underline; cursor: pointer; padding: 8px 10px; }
+.textknopf:hover { color: var(--text); }
+.textknopf:disabled, .punkte button:disabled { opacity: .5; }
+
+.a-fuss { position: sticky; bottom: 0; display: flex; gap: 12px; align-items: center; padding: 14px 0 18px; background: linear-gradient(transparent, var(--grund) 35%); }
+#zurueck { margin-right: auto; }
+
+@media (max-width: 520px) {
+  .assistent { padding-top: 14px; }
+  .assistent .ring { display: none; }
+  .a-titel p { display: none; }
+  .assistent .karte { padding: 16px; }
+}

@@ -1,0 +1,44 @@
+<!doctype html>
+<!-- Project FreeJarvis · © Max Kröner · Lizenz: PolyForm Noncommercial 1.0.0 (siehe LICENSE) -->
+<html lang="de" data-schema="dunkel">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project FreeJarvis · Einrichtung</title>
+<link rel="icon" href="/symbole/jarvis-192.png">
+<link rel="stylesheet" href="/kern/design.css">
+<link rel="stylesheet" href="/app/einrichtung.css">
+<script src="/kern/jarvis.js" defer></script>
+<script src="/app/shell.js" defer></script>
+<script src="/app/einrichtung.js" defer></script>
+</head>
+<body>
+<div class="assistent">
+  <header class="a-kopf">
+    <div class="ring" aria-hidden="true"></div>
+    <div class="a-titel">
+      <h1>Einrichtung</h1>
+      <p class="leise">Schritt für Schritt. Du kannst jederzeit aufhören und später weitermachen.</p>
+    </div>
+    <a id="spaeter" class="knopf leer" href="/">Später</a>
+  </header>
+
+  <div class="fortschritt">
+    <div class="f-zeile"><strong id="zaehler">…</strong><span id="erledigt" class="leise"></span></div>
+    <nav id="punkte" class="punkte" aria-label="Schritte"></nav>
+  </div>
+
+  <main class="karte">
+    <div class="s-kopf"><h2 id="s-titel" tabindex="-1">Lädt …</h2><span id="s-status" class="abzeichen" hidden></span></div>
+    <p id="s-warum" class="leise"></p>
+    <div id="inhalt"></div>
+  </main>
+
+  <footer class="a-fuss">
+    <button type="button" id="zurueck" class="knopf leer" disabled>Zurück</button>
+    <button type="button" id="ueberspringen" class="textknopf" hidden>Überspringen</button>
+    <button type="button" id="weiter" class="knopf" hidden>Weiter</button>
+  </footer>
+</div>
+</body>
+</html>

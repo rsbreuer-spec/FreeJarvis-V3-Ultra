@@ -4,7 +4,8 @@
 .einst-kopf { grid-column: 1 / -1; display: flex; gap: 16px; align-items: center; }
 .reiter { padding: 10px; display: flex; flex-direction: column; gap: 2px; align-self: start; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; }
 .reiter button { display: flex; gap: 10px; align-items: center; text-align: left; background: none; border: 1px solid transparent; color: var(--text); padding: 8px 12px; border-radius: 10px; font: inherit; cursor: pointer; }
-.reiter button:hover { background: var(--flaeche-2); }
+.reiter button:hover, .reiter a:hover { background: var(--flaeche-2); }
+.reiter a { display: flex; gap: 10px; align-items: center; border: 1px solid var(--akzent-mittel); color: var(--text); padding: 8px 12px; border-radius: 10px; text-decoration: none; }
 .reiter button.aktiv { border-color: var(--akzent-mittel); background: var(--akzent-weich); }
 .reiter .trenner { height: 1px; background: var(--rand); margin: 6px 4px; }
 .inhalt { padding: 22px 26px; }
@@ -51,7 +52,7 @@
 .warnung { color: var(--warn); border-left: 3px solid var(--warn); padding: 6px 10px; background: var(--flaeche-2); border-radius: 6px; }
 
 /* Symbole, Erklärungen, Über */
-.reiter button .ic { color: var(--akzent-glanz); width: 18px; height: 18px; }
+.reiter button .ic, .reiter a .ic { color: var(--akzent-glanz); width: 18px; height: 18px; }
 h2.mit-ic, h3.mit-ic { display: flex; gap: 10px; align-items: center; }
 h2.mit-ic .ic { color: var(--akzent-glanz); width: 24px; height: 24px; }
 .erklaerung { margin: 10px 0 6px; padding: 12px 16px; border: 1px solid var(--akzent-mittel); border-radius: 12px; background: var(--akzent-weich); max-width: 860px; }

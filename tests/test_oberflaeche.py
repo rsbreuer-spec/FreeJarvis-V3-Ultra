@@ -18,7 +18,8 @@ def lesen(*teile):
 
 
 class Dateien(unittest.TestCase):
-    SEITEN = ("index.html", "einstellungen.html", "gehirn.html", "studio.html", "welt.html", "koppeln.html", "lizenz.html")
+    SEITEN = ("index.html", "einstellungen.html", "gehirn.html", "studio.html", "welt.html", "koppeln.html", "lizenz.html",
+              "einrichtung.html")
 
     def test_keine_inline_skripte_und_handler(self):
         for seite in self.SEITEN:
@@ -44,7 +45,8 @@ class Dateien(unittest.TestCase):
     def test_kein_innerhtml_mit_daten(self):
         for datei in ("kern/chat.js", "kern/sinne.js", "kern/einstellungen.js", "kern/gesten.js", "app/shell.js",
                       "app/orb.js", "app/stimme.js", "app/widgets.js", "app/gehirn.js", "app/studio.js", "app/welt.js",
-                      "app/buehne.js", "app/koppeln.js", "app/formen.js", "app/bots-umlauf.js"):
+                      "app/buehne.js", "app/koppeln.js", "app/formen.js", "app/bots-umlauf.js", "app/einrichtung.js",
+                      "app/einrichtung-start.js"):
             js = lesen(*datei.split("/"))
             self.assertNotIn("innerHTML", js, datei)
             self.assertNotIn("insertAdjacentHTML", js, datei)
@@ -52,7 +54,8 @@ class Dateien(unittest.TestCase):
             self.assertNotIn("new Function", js, datei)
 
     def test_seiten_finden_ihre_elemente(self):
-        for seite, skript in (("gehirn.html", "app/gehirn.js"), ("studio.html", "app/studio.js"), ("welt.html", "app/welt.js")):
+        for seite, skript in (("gehirn.html", "app/gehirn.js"), ("studio.html", "app/studio.js"), ("welt.html", "app/welt.js"),
+                              ("einrichtung.html", "app/einrichtung.js")):
             ids = set(re.findall(r'id="([^"]+)"', lesen(seite)))
             for gesucht in re.findall(r'\$\("([a-z0-9-]+)"\)', lesen(*skript.split("/"))):
                 if gesucht.startswith("e-"):

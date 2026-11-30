@@ -87,4 +87,6 @@ body.bot-hover { cursor: pointer; }
 .fuss { position: fixed; z-index: 2; left: 50%; transform: translateX(-50%); bottom: 10px; font-size: 11px; color: var(--leise); opacity: .7; display: flex; gap: 10px; }
 .fuss a { color: var(--leise); text-decoration: none; }
 .fuss a:hover { color: var(--akzent-glanz); }
+.fuss:has(a.offen) { opacity: 1; }
+.fuss a.offen { color: var(--akzent-glanz); text-decoration: underline; }
 @media (max-width: 760px) { .fuss { display: none; } }

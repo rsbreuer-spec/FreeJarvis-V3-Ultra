@@ -738,6 +738,7 @@
     J.aussehen(werte);
     const gruppen = new Set(schema.map((o) => o.gruppe));
     const nav = $("reiter");
+    nav.appendChild(J.mitIcon("a", { href: "/einrichtung.html" }, "check", "Einrichtung"));   // the setup assistant
     for (const [id, symbol, titel] of BEREICHE) {
       if (!id.startsWith("_") && !gruppen.has(id)) continue;
       if ((id === "_geraete" || id === "_tempo" || id === "_plugins") && st.geraet) continue;   // Verwaltung und Messung nur am PC
