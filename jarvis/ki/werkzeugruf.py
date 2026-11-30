@@ -86,8 +86,15 @@ def anfrage(s, a, modell, verlauf, werkzeuge_schema, maxtok=3000):
                                                                 "parameters": t["parameter"]}} for t in werkzeuge_schema]}
             if "api.openai.com" in basis:
                 body["max_completion_tokens"] = max(maxtok, 4000)
-            j = netz.json_anfrage(basis + "/chat/completions", erlaubt=erlaubt, daten=body,
-                                  kopf={"Authorization": "Bearer " + key} if key else None, zeit=300)
+            body.update(anb.denk_zusatz(s, a, basis, auftrag=True))
+            kopf = {"Authorization": "Bearer " + key} if key else None
+            try:
+                j = netz.json_anfrage(basis + "/chat/completions", erlaubt=erlaubt, daten=body, kopf=kopf, zeit=300)
+            except urllib.error.HTTPError as e:      # a local server may not know the thinking switch: once without it
+                if e.code != 400 or "chat_template_kwargs" not in body:
+                    raise
+                del body["chat_template_kwargs"]
+                j = netz.json_anfrage(basis + "/chat/completions", erlaubt=erlaubt, daten=body, kopf=kopf, zeit=300)
             u = j.get("usage") or {}
             z["ein"], z["aus"] = u.get("prompt_tokens") or 0, u.get("completion_tokens") or 0
             m = ((j.get("choices") or [{}])[0] or {}).get("message") or {}

@@ -10,6 +10,8 @@
 <script src="/kern/jarvis.js" defer></script>
 <script src="/plugins/geminilive/web/leinwand.js" defer></script>
 <script src="/plugins/geminilive/web/live.js" defer></script>
+<!-- optional: room watcher from plugin "anwesenheit" (404 and invisible when that plugin is off) -->
+<script src="/plugins/anwesenheit/web/waechter.js" defer></script>
 </head>
 <body>
 <div class="live">
@@ -25,6 +27,7 @@
     <div class="knoepfe">
       <button id="anruf" class="knopf gross">Gespräch starten</button>
       <button id="bildschirm" class="knopf" disabled>Bildschirm teilen</button>
+      <button id="kamera" class="knopf" disabled>Kamera</button>
       <button id="stumm" class="knopf" disabled>Mikro stumm</button>
     </div>
     <p id="hinweis" class="leise hinweis">Tipp: Mit Kopfhörer klappt das Unterbrechen am besten.</p>

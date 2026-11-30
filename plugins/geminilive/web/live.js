@@ -10,7 +10,7 @@
   const z = {
     ws: null, an: false, sitzung: null, handle: null, versuche: 0, cfg: null, stumm: false,
     mikroCtx: null, mikroStrom: null, ausCtx: null, naechste: 0, quellen: [],
-    bildStrom: null, bildTimer: null, pegelEin: 0, pegelAus: 0, zustand: "aus",
+    bildStrom: null, bildTimer: null, bildArt: null, bildNr: 0, pegelEin: 0, pegelAus: 0, zustand: "aus",
     sek: { ein: 0, aus: 0, bild: 0 }, kostenTimer: null, laufend: new Map(),
     zeileNutzer: null, zeileJarvis: null,
   };
@@ -69,28 +69,57 @@
     z.mikroStrom = z.mikroCtx = null;
   }
 
-  // ------------------------------------------------------------------ screen
-  async function bildschirm() {
-    if (z.bildStrom) return bildAus();
-    try { z.bildStrom = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 2 }, audio: false }); }
-    catch (e) { return; }
-    const v = $("bild"); v.srcObject = z.bildStrom; await v.play();
+  // ------------------------------------------------------------------ camera and screen (only one video source at a time)
+  async function kameraHolen() {
+    const id = localStorage.getItem("anwesenheit-kamera") || "";       // same camera as the room watcher
+    const video = { width: { ideal: 640 } };
+    if (id) {
+      try { return await navigator.mediaDevices.getUserMedia({ video: { ...video, deviceId: { exact: id } }, audio: false }); }
+      catch (e) { if (e.name !== "OverconstrainedError" && e.name !== "NotFoundError") throw e; }    // unplugged: use the default
+    }
+    return navigator.mediaDevices.getUserMedia({ video, audio: false });
+  }
+  const BILDQUELLEN = {       // keys are the button ids
+    bildschirm: { aus: "Bildschirm teilen", an: "Teilen beenden", breite: 1024,
+      holen: () => navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 2 }, audio: false }) },
+    kamera: { aus: "Kamera", an: "Kamera aus", breite: 640, holen: kameraHolen },
+  };
+
+  async function bildUmschalten(art) {
+    const nr = ++z.bildNr;                   // a newer click or hanging up makes a pending request obsolete
+    if (z.bildArt === art) return bildAus();
+    const quelle = BILDQUELLEN[art];
+    let strom;
+    try { strom = await quelle.holen(); }
+    catch (e) { if (art === "kamera") zeile("werkzeug", "Kamera: " + (e.message || e.name)); return; }
+    if (nr !== z.bildNr || !z.an) { strom.getTracks().forEach((t) => t.stop()); return; }
+    bildAus();                               // stops the other source first
+    z.bildStrom = strom; z.bildArt = art;
+    strom.getVideoTracks()[0].onended = () => { if (z.bildStrom === strom) bildAus(); };
+    const v = $("bild"); v.srcObject = strom;
     const c = document.createElement("canvas"), g = c.getContext("2d");
-    z.bildStrom.getVideoTracks()[0].onended = bildAus;
-    z.bildTimer = setInterval(() => {
+    z.bildTimer = setInterval(() => {        // at most 1 frame per second
       if (!z.bereit || !v.videoWidth) return;
-      const f = Math.min(1, 1024 / v.videoWidth);
+      const f = Math.min(1, quelle.breite / v.videoWidth);
       c.width = Math.round(v.videoWidth * f); c.height = Math.round(v.videoHeight * f);
       g.drawImage(v, 0, 0, c.width, c.height);
-      c.toBlob(async (b) => { if (b) { senden({ realtimeInput: { video: { data: b64(await b.arrayBuffer()), mimeType: "image/jpeg" } } }); z.sek.bild += 1; } }, "image/jpeg", 0.6);
+      c.toBlob(async (b) => {
+        if (!b) return;
+        const data = b64(await b.arrayBuffer());
+        if (z.bildStrom !== strom || !z.bereit) return;       // switched off while encoding
+        senden({ realtimeInput: { video: { data, mimeType: "image/jpeg" } } });
+        z.sek.bild += 1;
+      }, "image/jpeg", 0.6);
     }, 1000);
-    $("bildschirm").classList.add("aktiv"); $("bildschirm").textContent = "Teilen beenden";
+    $(art).classList.add("aktiv"); $(art).textContent = quelle.an;
+    v.play().catch(() => {});                // rejects only if the source is switched off right away
   }
   function bildAus() {
     clearInterval(z.bildTimer); z.bildTimer = null;
     if (z.bildStrom) z.bildStrom.getTracks().forEach((t) => t.stop());
-    z.bildStrom = null;
-    $("bildschirm").classList.remove("aktiv"); $("bildschirm").textContent = "Bildschirm teilen";
+    z.bildStrom = z.bildArt = null;
+    $("bild").srcObject = null;
+    for (const [art, q] of Object.entries(BILDQUELLEN)) { $(art).classList.remove("aktiv"); $(art).textContent = q.aus; }
   }
 
   // ------------------------------------------------------------------ tools
@@ -137,7 +166,7 @@
     for (const call of calls) {
       const abbruch = new AbortController();
       z.laufend.set(call.id, abbruch);
-      zeile("werkzeug", "⚙ " + call.name);
+      zeile("werkzeug", "Werkzeug: " + call.name);
       let ergebnis;
       try {
         if (call.name === "leinwand_zeigen") ergebnis = window.Leinwand.zeigen(call.args || {});
@@ -234,7 +263,7 @@
 
   async function start() {
     z.an = true; z.versuche = 0; z.handle = null; z.usd = 0;
-    $("anruf").textContent = "Auflegen"; $("bildschirm").disabled = $("stumm").disabled = false;
+    $("anruf").textContent = "Auflegen"; $("bildschirm").disabled = $("kamera").disabled = $("stumm").disabled = false;
     try {
       await mikroAn();
       if (!z.ausCtx) z.ausCtx = new AudioContext({ sampleRate: 24000 });
@@ -248,10 +277,10 @@
     z.an = false; z.bereit = false;
     const ws = z.ws; z.ws = null;
     try { if (ws) ws.close(); } catch (e) {}
-    stille(); mikroAus(); bildAus();
+    stille(); mikroAus(); z.bildNr++; bildAus();
     for (const a of z.laufend.values()) a.abort();
     clearInterval(z.kostenTimer); kostenMelden();
-    $("anruf").textContent = "Gespräch starten"; $("bildschirm").disabled = $("stumm").disabled = true;
+    $("anruf").textContent = "Gespräch starten"; $("bildschirm").disabled = $("kamera").disabled = $("stumm").disabled = true;
     zustand("aus");
     if (text) { status(fehler ? "Fehler" : "aus", fehler ? "fehler" : ""); zeile("werkzeug", text); }
   }
@@ -287,10 +316,13 @@
     })();
   }
 
+  window.JarvisLive = { aktiv: () => z.an };          // lets the room watcher stay quiet during a Live call
+
   document.addEventListener("DOMContentLoaded", () => {
     orb();
     $("anruf").onclick = () => (z.an ? ende("Aufgelegt.") : start());
-    $("bildschirm").onclick = bildschirm;
+    $("bildschirm").onclick = () => bildUmschalten("bildschirm");
+    $("kamera").onclick = () => bildUmschalten("kamera");
     $("stumm").onclick = () => {
       z.stumm = !z.stumm;
       $("stumm").classList.toggle("aktiv", z.stumm); $("stumm").textContent = z.stumm ? "Mikro an" : "Mikro stumm";

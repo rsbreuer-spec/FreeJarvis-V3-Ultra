@@ -5,6 +5,9 @@
   Lokal laden:          starts llama-server in the background and switches Jarvis back to it.
 
 Only an executable named llama-server(.exe) is started or stopped, and only the one at the configured path.
+
+Bonsai-Harness: opens dienst/bonsai-harness.ps1 (Claude Code or the web chat against the local model). Only this fixed
+script is run, and the only choice is the mode "code" or "chat".
 """
 import json
 import os
@@ -14,14 +17,15 @@ import sys
 import threading
 import time
 
-from jarvis.agenten.werkzeuge import REGISTER, Werkzeug, registrieren
+import jarvis
+from jarvis.agenten.werkzeuge import REGISTER, Werkzeug, WerkzeugFehler, registrieren
 from jarvis.kern import netz
 from jarvis.kern.einstellungen import Option
 
 NAME = "lokalki"
 TITEL = "KI-Schalter"
 G = "lokalki"
-STANDARD_ARGS = ("-ngl 99 -fa on -c 32768 -np 1 -ctk q8_0 -ctv q8_0 --jinja -lm none --sleep-idle-seconds 600 "
+STANDARD_ARGS = ("-ngl 99 -fa on -c 65536 -np 1 -ctk q8_0 -ctv q8_0 --jinja -lm none --sleep-idle-seconds 600 --metrics "
                  "--spec-type draft-mtp --spec-draft-n-min 0 --spec-draft-n-max 3 --spec-draft-p-min 0")
 OPTIONEN = [
     Option("lokalki_programm", "text", "", G, "llama-server-Programm",
@@ -43,6 +47,9 @@ OPTIONEN = [
 ]
 _FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _sperre = threading.Lock()
+HARNESS_SKRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(jarvis.__file__))),
+                              "dienst", "bonsai-harness.ps1")
+HARNESS_MODI = {"code": "Claude Code mit Bonsai", "chat": "Bonsai-Chat im Browser"}
 
 
 def _pfad_ok(prog):
@@ -122,8 +129,72 @@ def bereit(port):
         return False
 
 
+def _hole(port, pfad):
+    status, _, daten = netz.anfrage("http://127.0.0.1:%d%s" % (int(port), pfad), erlaubt=(netz.PC,), zeit=2,
+                                    grenze=1_000_000)
+    if status != 200:
+        raise ValueError("HTTP %d" % status)
+    return daten.decode("utf-8", "replace")
+
+
+def _zaehler(text):
+    """Activity counters from /metrics: they change exactly when the server has worked on a request."""
+    werte = dict(z.split()[:2] for z in text.splitlines() if z.startswith("llamacpp:") and len(z.split()) >= 2)
+    marke = tuple(werte.get("llamacpp:" + n) for n in ("prompt_tokens_total", "tokens_predicted_total", "n_decode_total"))
+    return marke, float(werte.get("llamacpp:requests_processing") or 0) > 0
+
+
+def kontext(port, merker):
+    """Context use of the llama-server: {"belegt": tokens or None, "max": n_ctx, "schlaeft": bool}, None if unknown.
+
+    GET /slots counts as work for --sleep-idle-seconds: polling it would keep the model in the graphics card for ever.
+    /props and /metrics do not, so /slots is only asked after the metrics counters show new activity.
+    """
+    try:
+        props = json.loads(_hole(port, "/props"))
+        n_ctx = int(props["default_generation_settings"]["n_ctx"])
+        if props.get("is_sleeping"):
+            merker.clear()                       # sleeping unloads the context
+            return {"belegt": 0, "max": n_ctx, "schlaeft": True}
+    except Exception:
+        merker.clear()
+        return None
+    ergebnis = {"belegt": None, "max": n_ctx, "schlaeft": False}
+    try:
+        marke, arbeitet = _zaehler(_hole(port, "/metrics"))
+        if arbeitet or merker.get("marke") != (port, n_ctx, marke):
+            slots = json.loads(_hole(port, "/slots"))
+            # n_prompt_tokens = all tokens held by the slot (prompt and answer); show the fullest slot
+            merker["belegt"] = max((int(s.get("n_prompt_tokens") or 0) for s in slots), default=0)
+            merker["marke"] = (port, n_ctx, marke)
+        ergebnis["belegt"] = merker["belegt"]
+    except Exception:
+        pass                                     # server started without --metrics, or busy
+    return ergebnis
+
+
+def harness_oeffnen(modus):
+    """Runs the fixed launcher script, which opens its own window. Returns "" or an error text."""
+    if not sys.platform.startswith("win"):
+        return "Den Bonsai-Harness gibt es nur unter Windows."
+    if not os.path.isfile(HARNESS_SKRIPT):
+        return "Startskript dienst\\bonsai-harness.ps1 nicht gefunden."
+    powershell = os.path.join(os.environ.get("SystemRoot") or "C:\\Windows", "System32", "WindowsPowerShell", "v1.0",
+                              "powershell.exe")
+    befehl = [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", HARNESS_SKRIPT]
+    if modus == "chat":
+        befehl.append("-Chat")
+    try:
+        subprocess.Popen(befehl, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         cwd=os.path.dirname(HARNESS_SKRIPT), creationflags=_FLAGS, close_fds=True)
+    except OSError as e:
+        return "Der Bonsai-Harness ließ sich nicht starten (%s)." % type(e).__name__
+    return ""
+
+
 def einrichten(app):
     log = os.path.join(app.daten, "lokalki.log")
+    merker = {}
 
     def lokal_url(s):
         return "http://127.0.0.1:%d/v1" % int(s.get("lokalki_port") or 8080)
@@ -131,8 +202,10 @@ def einrichten(app):
     def stand():
         s = app.einstellungen.alle()
         ps = prozesse(s.get("lokalki_programm") or "")
+        port = s.get("lokalki_port") or 8080
+        ok = bool(ps) and bereit(port)
         return {"ok": True, "eingerichtet": _pfad_ok(s.get("lokalki_programm") or ""),
-                "laeuft": bool(ps), "bereit": bool(ps) and bereit(s.get("lokalki_port") or 8080),
+                "laeuft": bool(ps), "bereit": ok, "kontext": kontext(port, merker) if ok else None,
                 "ram_mb": sum(p["ram_mb"] for p in ps), "gpu": gpu(),
                 "aktiv": s.get("anbieter") == "openai" and (s.get("openai_url") or "").rstrip("/") == lokal_url(s),
                 "name": s.get("lokalki_name"), "anbieter": s.get("anbieter"), "modell": s.get("modell"),
@@ -165,9 +238,41 @@ def einrichten(app):
             aendern({"anbieter": "openai", "openai_url": lokal_url(s), "modell": s.get("lokalki_name") or ""})
         return stand()
 
+    app.dienste["lokalki"] = {"stand": stand, "freigeben": freigeben, "laden": laden}
     app.route("GET", "/api/plugin/lokalki/status", lambda a: stand())
     app.route("POST", "/api/plugin/lokalki/freigeben", freigeben)
     app.route("POST", "/api/plugin/lokalki/laden", laden)
+
+    def harness(a):
+        modus = a.daten.get("modus") or "code"
+        if not isinstance(modus, str) or modus not in HARNESS_MODI:
+            return 400, {"ok": False, "fehler": "modus muss code oder chat sein."}
+        fehler = harness_oeffnen(modus)
+        if fehler:
+            return 409, {"ok": False, "fehler": fehler}
+        return {"ok": True, "modus": modus}
+    app.route("POST", "/api/plugin/lokalki/harness", harness)
+
+    def harness_werkzeug(ktx, args):
+        modus = (args.get("modus") or "code").strip().lower()
+        if modus not in HARNESS_MODI:
+            raise WerkzeugFehler("modus muss code oder chat sein.")
+        # same approval rules as the PC control (module pc): after foreign text always, else "ask before every action"
+        grund = "In dieser Runde wurde fremder Text gelesen (Websuche oder Datei)" if ktx.fremd else \
+            ("Vor jeder Aktion fragen ist an" if ktx.s.get("pc_nachfragen") else "")
+        if grund and not ktx.app.freigaben.fragen(ktx.senden, "pc", "Programm starten: " + HARNESS_MODI[modus], grund,
+                                                  aktion="programm"):
+            return "NICHT AUSGEFÜHRT: Der Nutzer hat die Aktion nicht erlaubt."
+        fehler = harness_oeffnen(modus)
+        if fehler:
+            return "NICHT AUSGEFÜHRT: " + fehler
+        return "ERFOLGREICH: %s wird am PC geöffnet. Muss Bonsai erst laden, dauert es etwas." % HARNESS_MODI[modus]
+    if "bonsai_harness_oeffnen" not in REGISTER:
+        registrieren(Werkzeug("bonsai_harness_oeffnen", "Öffnet den Bonsai-Harness am PC: ein Fenster, in dem man mit "
+                              "dem lokalen Modell Bonsai arbeitet. modus=code (Claude Code mit Bonsai, Standard) oder "
+                              "chat (Chat im Browser).", {"modus": "code oder chat"}, harness_werkzeug, "pc",
+                              verfuegbar=lambda k: bool(k.app.dienste.get("pc") and k.s.get("pc_an"))
+                              and os.path.isfile(HARNESS_SKRIPT)))
 
     def werkzeug(ktx, args):
         if (args.get("ziel") or "").lower().startswith("lok"):

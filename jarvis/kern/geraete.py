@@ -62,21 +62,24 @@ def _hash(geheim):
     return hashlib.sha256(geheim.encode("ascii")).hexdigest()
 
 
-def darf(methode, pfad, rechte):
-    """Darf ein gekoppeltes Gerät mit diesen Rechten diese Anfrage stellen? (Gibt (ok, grund) zurück.)"""
+def darf(methode, pfad, rechte, plugin_nutzung=(), plugin_pc=()):
+    """Darf ein gekoppeltes Gerät mit diesen Rechten diese Anfrage stellen? (Gibt (ok, grund) zurück.)
+    plugin_nutzung, plugin_pc: Routen, die Plugins dafür angemeldet haben (kern/plugins.py)."""
     if pfad.startswith(NUR_AM_PC) and pfad not in OEFFENTLICH and pfad not in GERAET_LESEN:
         return False, "Geräte lassen sich nur am PC verwalten."
-    if pfad in NUR_PC_RECHT:
+    if pfad in NUR_PC_RECHT or pfad in plugin_pc:
         return ("pc" in rechte), "Dieses Gerät darf den PC nicht steuern."
-    if methode == "POST" and pfad not in NUTZUNG and "einstellungen" not in rechte:
+    if methode == "POST" and pfad not in NUTZUNG and pfad not in plugin_nutzung and "einstellungen" not in rechte:
         return False, "Dieses Gerät darf nichts an den Einstellungen ändern."
     return True, ""
 
 
-def einschraenkung(rechte):
-    """Einstellungen, die für Anfragen dieses Geräts überschrieben werden (siehe Speicher.einschraenken)."""
+def einschraenkung(rechte, plugin_ohne_pc=None):
+    """Einstellungen, die für Anfragen dieses Geräts überschrieben werden (siehe Speicher.einschraenken).
+    plugin_ohne_pc: Einstellungen, die Plugins für Geräte ohne PC-Recht ausschalten."""
     e = {}
     if "pc" not in rechte:
+        e.update(plugin_ohne_pc or {})
         e["pc_an"] = False
     if "haus" not in rechte:
         e["ha_an"] = False

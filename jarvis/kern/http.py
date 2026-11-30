@@ -248,7 +248,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.umleiten("/koppeln.html")
                 return self.fehler_senden(401, "Dieses Gerät ist nicht gekoppelt.", koppeln=True)
             if geraet is not None:
-                ok, grund = geraete_mod.darf(methode, pfad, geraet["rechte"])
+                pg = getattr(app, "plugins", None)
+                frei = pg.geraete_routen() if pg and pfad.startswith("/api/plugin/") else ((), ())
+                ok, grund = geraete_mod.darf(methode, pfad, geraet["rechte"], *frei)
                 if not ok:
                     self._rest_lesen()
                     return self.fehler_senden(403, grund)
@@ -273,7 +275,10 @@ class Handler(BaseHTTPRequestHandler):
                           heimnetz=heimnetz is not None, client_ip=self.client_address[0])
         try:
             if geraet is not None:
-                with app.einstellungen.einschraenken(geraete_mod.einschraenkung(geraet["rechte"])):
+                # Not for the settings page: it sends whole groups back and would save the switched-off values.
+                pg = getattr(app, "plugins", None)
+                aus = pg.geraete_ohne_pc() if pg and pfad != "/api/einstellungen" else None
+                with app.einstellungen.einschraenken(geraete_mod.einschraenkung(geraet["rechte"], aus)):
                     ergebnis = route(anfrage)
             else:
                 ergebnis = route(anfrage)

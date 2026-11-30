@@ -79,6 +79,29 @@ plugins/<id>/
 - `oberflaeche`: nur, wenn `oberflaeche.js` dabei ist. In der Galerie heißt sie dann `p_<id>`.
 - `seite`: Startseite in `web/`. Unter Updates & Plugins erscheint dann „Öffnen“.
 
+### Gekoppelte Geräte (Handy)
+
+Ohne Angabe braucht jede POST-Route eines Plugins auf dem Handy das Recht „Einstellungen ändern“. Mit diesen
+optionalen Feldern meldet ein Plugin an, was weniger oder etwas anderes verlangt:
+
+```json
+{
+  "geraet_nutzung": ["/api/plugin/meins/start"],
+  "geraet_pc": ["/api/plugin/meins/programm_starten"],
+  "geraet_ohne_pc": {"meins_programm": ""}
+}
+```
+
+- `geraet_nutzung`: normale Nutzung, jedes gekoppelte Gerät darf diese POST-Routen aufrufen. Gilt nur, solange das
+  Plugin aktiv ist.
+- `geraet_pc`: braucht das Geräte-Recht „PC-Steuerung“ (alles, was am PC etwas startet, beendet oder ändert).
+- `geraet_ohne_pc`: eigene Einstellungen, die während Anfragen eines Geräts ohne PC-Recht ausgeschaltet sind
+  (`false` oder `""`), z. B. damit ein Werkzeug des Plugins dann nicht verfügbar ist. Die Einstellungsseite sieht
+  weiter die echten Werte. Hintergrund-Aufgaben sind nicht betroffen.
+- Routen müssen unter `/api/plugin/<id>/` liegen, Einstellungen mit `<id>_` beginnen. Sonst wird das Plugin abgelehnt.
+- Streamt eine Route Werkzeug-Aufrufe und merkt sich Einstellungen über mehrere Anfragen, gelten die Rechte des
+  Geräts zum Zeitpunkt des Merkens. Das Plugin muss eine solche Sitzung an `a.geraet` binden.
+
 ### modul.py
 
 Wie die eingebauten Module (`jarvis/module/_vorlage.py`):

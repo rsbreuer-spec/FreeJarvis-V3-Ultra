@@ -60,6 +60,27 @@ privates Netz der richtige Weg, z. B. [Tailscale](https://tailscale.com):
 Ein Gerät ist immer an die Adresse gebunden, über die es gekoppelt wurde. Für WLAN zu Hause und Tailscale
 unterwegs koppelst du das Handy also zweimal: einmal je Adresse.
 
+## Plugins auf dem Handy (z. B. Gemini Live)
+
+1. Am PC: **Einstellungen → Updates & Plugins** → Plugin **Einschalten** → **Jetzt neu starten**.
+2. Für Gemini Live: Gemini-Schlüssel unter **Einstellungen → KI** eintragen, „Strikt lokal“ aus.
+3. Am Handy (gekoppelt, Zertifikat der Jarvis-CA installiert) diese Adresse öffnen und als Lesezeichen speichern:
+   `https://<Adresse des PCs>:5443/plugins/geminilive/web/index.html`. Unterwegs mit der `100.`-Adresse.
+4. **Gespräch starten** und Mikrofon (bei Bedarf Kamera) erlauben.
+
+Das Recht **Einstellungen ändern** braucht das Handy dafür nicht.
+
+| Auf dem Handy | Ohne Rechte | Mit „PC-Steuerung“ |
+| --- | --- | --- |
+| Gemini Live sprechen, Werkzeuge ohne PC | ja | ja |
+| PC-Aktionen im Gespräch | nein | ja, mit denselben Freigaben wie am PC |
+| Freigaben anklicken | nein | ja |
+| Lokale KI laden oder Grafikkarte freigeben (KI-Schalter) | nein | ja |
+| Raumwächter lädt die lokale KI | nein | ja |
+
+Die Werkzeuge von **Claude Code & Projekte** (Projektstände lesen, Claude Code fragen) gehen auch ohne PC-Recht.
+Ist der **Raumwächter** eingeschaltet, startet er auf der Gemini-Live-Seite auch die Kamera des Handys.
+
 ## 5. Jarvis dauerhaft laufen lassen
 
 | System | Wie |

@@ -37,7 +37,30 @@ OPTIONEN = [
            "Nur diese Modelle in der Auswahl zeigen, eines pro Zeile, z. B. google/gemini-2.5-flash. Leer = alle.",
            max_laenge=3000),
     Option("antwortlaenge", "wahl", "kurz", G, "Antwortlänge", wahl=["kurz", "normal", "ausfuehrlich"], namen={"kurz": "kurz", "normal": "normal", "ausfuehrlich": "ausführlich"}),
+    Option("denken", "wahl", "auto", G, "Nachdenken (lokale KI)",
+           "Gilt nur für lokale OpenAI-kompatible Server (z. B. llama.cpp). Ohne Nachdenken kommt die Antwort viel "
+           "schneller, mit Nachdenken stimmt sie öfter. Automatisch: nachdenken bei Zahlen, Geld, Code, "
+           "Entscheidungen und Plänen sowie bei Missionen.",
+           wahl=["auto", "aus", "nur_missionen", "immer"],
+           namen={"auto": "automatisch", "aus": "nie", "nur_missionen": "nur bei Missionen", "immer": "immer"}),
+    Option("denken_budget", "int", anbieter.DENK_BUDGET, G, "Denk-Budget im Chat (Token)",
+           "So lange darf die lokale KI höchstens nachdenken, bevor sie antworten muss (llama.cpp). Kommt keine "
+           "Antwort, fragt Jarvis ohne Nachdenken neu. Gilt nicht für Missionen. 0 = ohne Grenze.",
+           minimum=0, maximum=32000),
+    Option("denken_cloud", "bool", False, G, "Rechnungen und Entscheidungen an Cloud-KI",
+           "Nur bei „automatisch“ mit lokaler KI: Was sonst Nachdenken auslösen würde, beantwortet das Cloud-Modell "
+           "unten. Die Nachricht geht dann ins Internet und kostet je nach Modell Geld. Private Nachrichten, Gespräche "
+           "mit privaten Angaben, PC-Befehle und „Strikt lokal“ bleiben lokal, bei erreichtem Kostenlimit auch. Die "
+           "Cloud-KI sieht den lokalen Verlauf nicht."),
+    Option("denken_cloud_anbieter", "wahl", "openrouter", G, "Cloud-KI dafür: Anbieter",
+           "Braucht den passenden Schlüssel oben.", wahl=["openrouter", "gemini", "claude"],
+           namen={k: anbieter.NAMEN[k] for k in ("openrouter", "gemini", "claude")}),
+    Option("denken_cloud_modell", "text", "", G, "Cloud-KI dafür: Modell",
+           "Ein günstiges Modell, z. B. google/gemini-2.5-flash bei OpenRouter. Leer = bleibt lokal.", max_laenge=120),
     Option("sparmodus", "bool", True, G, "Sparmodus", "Kürzerer Verlauf, knappes Gedächtnis: weniger Token."),
+    Option("verlauf_zusammenfassen", "bool", True, G, "Lange Gespräche zusammenfassen",
+           "Ältere Nachrichten fasst die gewählte KI kurz zusammen, damit Jarvis den Faden behält. Läuft nach der "
+           "Antwort im Hintergrund. Bei Cloud-KI kostet das ab und zu eine kleine zusätzliche Anfrage."),
     Option("prompt_cache", "bool", True, G, "Zwischenspeicher (Claude)",
            "Feste Anweisungen und bisheriger Verlauf kosten ab der zweiten Frage nur noch einen Bruchteil."),
     Option("persona", "text", "", G, "Persönlichkeit", "Eigene Anweisungen zum Charakter von Jarvis.", max_laenge=2000),

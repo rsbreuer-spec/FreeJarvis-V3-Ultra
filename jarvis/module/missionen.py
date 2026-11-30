@@ -89,6 +89,7 @@ class Missionen(object):
         team = self.app.dienste.get("bots")
         if bot is not None and team:
             s = team.einstellungen_fuer(s, bot)
+        s = dict(s, _auftrag=True)                        # local models may think during missions (setting "denken")
         a, modell, gruende, fehler = weiche.ziel(s, auftrag, erzwingen)
         if fehler:
             senden({"t": "fehler", "text": fehler})

@@ -25,7 +25,7 @@ import re
 import threading
 import uuid
 
-from jarvis.ki import anbieter, privat, prompt
+from jarvis.ki import anbieter, denken, privat, prompt
 from jarvis.ki.filter import Filter
 from jarvis.kern import dateien, protokoll
 from jarvis.kern.einstellungen import Option
@@ -50,6 +50,7 @@ class Gespraeche(object):
         self.app = app
         self.ordner = os.path.join(app.daten, "gespraeche")
         self.fluechtig = {}
+        self.neue_zf = {}               # summaries written since start: a running request must not overwrite them
         self.sperre = threading.RLock()
 
     def _speichern_an(self):
@@ -77,12 +78,29 @@ class Gespraeche(object):
         g["nachrichten"] = g["nachrichten"][-MAX_NACHRICHTEN:]
         g["geaendert"] = datetime.datetime.now().isoformat(timespec="seconds")
         with self.sperre:
+            if g["id"] in self.neue_zf:
+                g.setdefault("zusammenfassung", {}).update(self.neue_zf[g["id"]])
             if self._speichern_an():
                 self.fluechtig.pop(g["id"], None)
                 os.makedirs(self.ordner, exist_ok=True)
                 dateien.json_schreiben(self._pfad(g["id"]), g)
             else:
                 self.fluechtig[g["id"]] = g
+
+    def zusammenfassung(self, g, sicht):
+        """Summary of the older part as {"text", "bis"}. sicht "lokal" covers all messages, "cloud" only cloud ones."""
+        with self.sperre:
+            return self.neue_zf.get(g["id"], {}).get(sicht) or (g.get("zusammenfassung") or {}).get(sicht) or {}
+
+    def zusammenfassung_setzen(self, gid, sicht, eintrag):
+        with self.sperre:
+            g = self.laden(gid)
+            if g is None:
+                return                      # deleted in the meantime: must not come back
+            self.neue_zf.setdefault(gid, {})[sicht] = eintrag
+            g.setdefault("zusammenfassung", {})[sicht] = eintrag
+            if gid not in self.fluechtig and self._speichern_an():
+                dateien.json_schreiben(self._pfad(gid), g)
 
     def liste(self):
         out = []
@@ -101,6 +119,7 @@ class Gespraeche(object):
     def loeschen(self, gid):
         with self.sperre:
             self.fluechtig.pop(gid, None)
+            self.neue_zf.pop(gid, None)
             try:
                 os.remove(self._pfad(gid))
                 return True
@@ -114,9 +133,79 @@ def nachricht(rolle, text, ort="lokal", **extra):
     return m
 
 
+class Zusammenfasser(object):
+    """Summarizes what the history cut drops, in the background after an answer, so no question has to wait for it.
+
+    Privacy: there are two separate summaries. "cloud" is built only from messages that were in the cloud anyway.
+    "lokal" is built from everything, only by a local model, and no cloud request ever reads it."""
+
+    def __init__(self, app, gs):
+        self.app, self.gs = app, gs
+        self.laufend = {}
+        self.sperre = threading.Lock()
+
+    def anstossen(self, s, a, modell, cloud, g, n):
+        """Starts a summary if the next question will drop a whole stage that is not covered yet."""
+        if not s.get("verlauf_zusammenfassen"):
+            return
+        sicht = "cloud" if cloud else "lokal"
+        bisher = [m for m in g["nachrichten"] if m.get("ort") == "cloud"] if cloud else g["nachrichten"]
+        weg = prompt.teilen(bisher + [nachricht("user", "…")], n)[0]
+        alt = self.gs.zusammenfassung(g, sicht)
+        neu = prompt.neu_seit(weg, alt.get("bis"))
+        if len(neu) < prompt.stufe(n):
+            return
+        schluessel = (g["id"], sicht)
+        with self.sperre:
+            if schluessel in self.laufend:
+                return
+            t = threading.Thread(target=self._arbeiten, daemon=True, name="jarvis-zusammenfassung",
+                                 args=(schluessel, dict(s), a, modell, cloud, alt.get("text") or "", neu))
+            self.laufend[schluessel] = t
+            t.start()
+
+    def _arbeiten(self, schluessel, s, a, modell, cloud, alt, neu):
+        try:
+            s.update(_maxtok=1000, _claude_websuche=False, denken="aus")
+            if not cloud:
+                s["strikt_lokal"] = True    # contains local messages: the network layer refuses any internet address
+            kosten = self.app.dienste.get("kosten")
+            if cloud and kosten and kosten.sperre_grund(a, modell):
+                return
+            msgs = prompt.zusammenfassung_auftrag(alt, neu)
+            z, filt, teile = {}, Filter(), []
+            gen = anbieter.stream(s, a, modell, prompt.ZUSAMMENFASSEN, msgs, z)
+            try:
+                for stueck in gen:
+                    teile.append(filt(stueck))
+                teile.append(filt("", ende=True))
+            finally:
+                gen.close()
+                if kosten:
+                    if not z.get("ein") and not z.get("aus"):
+                        z.update(ein=int((len(prompt.ZUSAMMENFASSEN) + len(msgs[0]["content"])) / 3.5),
+                                 aus=int(len("".join(teile)) / 3.5), geschaetzt=True)
+                    kosten.buchen(a, modell, z, cloud)
+            text = "".join(teile).strip()[:prompt.ZUSAMMENFASSUNG_MAX]
+            if text:
+                self.gs.zusammenfassung_setzen(schluessel[0], schluessel[1], {"text": text, "bis": neu[-1]["marke"]})
+        except (anbieter.KIFehler, OSError) as e:      # the chat goes on without it, next answer tries again
+            protokoll.fehler("Zusammenfassung fehlgeschlagen: %s" % e)
+        finally:
+            with self.sperre:
+                self.laufend.pop(schluessel, None)
+
+    def warten(self, zeit=10):
+        with self.sperre:
+            threads = list(self.laufend.values())
+        for t in threads:
+            t.join(zeit)
+
+
 def einrichten(app):
     gs = Gespraeche(app)
     app.dienste["gespraeche"] = gs
+    app.dienste["zusammenfassung"] = Zusammenfasser(app, gs)
 
     def chat(a):
         text = a.daten.get("text")
@@ -176,8 +265,29 @@ def lokaler_prompt(app, s):
                          pc_text=pc.prompt(s) if pc and s.get("pc_an") else "")
 
 
+def cloud_zum_denken(s, kosten, frage, vorher):
+    """Setting "denken_cloud": (provider, model) of the cloud AI that answers this message instead of local thinking,
+    None if it stays local. Unlike the privacy switch this is never skipped: a conversation in which anything looks
+    private stays local."""
+    if not (s.get("denken_cloud") and s.get("denken") == "auto" and s.get("_anlass")) or s.get("strikt_lokal"):
+        return None
+    a, modell = s.get("denken_cloud_anbieter"), (s.get("denken_cloud_modell") or "").strip()
+    if not modell or not s.get("%s_key" % a):
+        return None
+    for m in vorher + [frage]:
+        if m.get("rolle") == "user" and (m.get("privat") or privat.erkennen(m.get("text"), s.get("privat_woerter"))):
+            return None
+    if kosten:
+        if a == "openrouter" and s.get("kosten_limit") and not anbieter.openrouter_preis(modell):
+            anbieter.modelle_openrouter(s)                # the limit needs the price, which comes with the model list
+        if kosten.sperre_grund(a, modell):
+            return None
+    return a, modell
+
+
 def gespraech_fuehren(app, gs, g, text, erzwingen, senden):
     s = app.einstellungen.alle()
+    s["_anlass"] = denken.anlass(text)                    # "auto": think about this message? (bots see it too)
     kosten = app.dienste.get("kosten")
     ged = app.dienste.get("gedaechtnis")
     team = app.dienste.get("bots")
@@ -326,6 +436,15 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden):
             "gemini": "Kein Gemini-Modell verfügbar. Ist der Gemini-Schlüssel eingetragen?",
             "openrouter": "Kein OpenRouter-Modell verfügbar. Ist der OpenRouter-Schlüssel eingetragen?"}[a])
 
+    # 5b. Optional: a message worth thinking about goes to a cloud model instead. Never with a command in play, its
+    # results (files, system values, headlines) would travel along.
+    umgeleitet = False
+    if not cloud and not pcb and not (erg and (erg.kontext or erg.aktionen)):
+        ziel = cloud_zum_denken(s, kosten, frage, vorher)
+        if ziel:
+            (a, modell), cloud, umgeleitet = ziel, True, True
+            zustand["rein_cloud"] = True
+
     # 6. Kostenlimit
     if cloud and kosten:
         grund = kosten.sperre_grund(a, modell)
@@ -334,7 +453,9 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden):
 
     # 7. KI fragen
     bisher = [m for m in vorher if m.get("ort") == "cloud"] if cloud else vorher
-    msgs = prompt.verlauf(bisher + [frage], n=n)
+    weg, msgs = prompt.teilen(bisher + [frage], n=n)
+    if weg and s.get("verlauf_zusammenfassen"):      # same view as the history: cloud never sees the local summary
+        msgs = prompt.mit_zusammenfassung(msgs, gs.zusammenfassung(g, "cloud" if cloud else "lokal").get("text"))
     mem_ok = (not cloud) or bool(s.get("gedaechtnis_cloud"))
     mem = (ged.text(1500 if s.get("sparmodus") else 4000) if ged else "") if mem_ok else None
     sichtbar = team.aktive() if team else []
@@ -342,6 +463,8 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden):
         sichtbar = [b for b in sichtbar if not team.ist_cloud(s, b)]
     kontext = (list(erg.kontext) if erg else []) + pc_kontext
     s["_maxtok"] = 2500 if s.get("pc_an") and s.get("pc_schreiben") else prompt.MAXTOK.get(s.get("antwortlaenge"), 600)
+    if umgeleitet:
+        s["_maxtok"] = max(s["_maxtok"], 2500)            # many cloud models think too, and that counts against it
     senden({"t": "modell", "anbieter": a, "modell": modell, "cloud": cloud})
     if cloud:
         frage["ort"] = "cloud"
@@ -362,7 +485,7 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden):
     if begriff:
         kontext.append(suchen(begriff))
         gesucht = True
-    pc_an = bool(pc and s.get("pc_an"))
+    pc_an = bool(pc and s.get("pc_an")) and not umgeleitet   # a borrowed cloud model gets no PC control
 
     def frage_ki(system, filt):
         """Fragt die KI, reicht die Antwort durch, bucht den Verbrauch. Gibt den Fehlertext oder '' zurück."""
@@ -520,4 +643,7 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden):
                 if fehler and res:
                     sagen(res)
     antwort = sichern()
+    zusammenfasser = app.dienste.get("zusammenfassung")
+    if zusammenfasser:
+        zusammenfasser.anstossen(s, a, modell, cloud, g, n)
     senden({"t": "fertig", "text": antwort, "index": len(g["nachrichten"]) - 1})

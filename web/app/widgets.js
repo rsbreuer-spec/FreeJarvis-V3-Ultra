@@ -96,6 +96,20 @@
         box.append(J.el("div", { class: "gross" }, s.aktiv ? "Lokal" : "Cloud"),
           J.el("small", {}, (s.aktiv ? s.name : (s.modell || s.anbieter)) + " · lokaler Server " + zustand));
         if (s.gpu) box.append(balken(100 * s.gpu.belegt_mb / s.gpu.gesamt_mb), J.el("small", {}, "Grafikkarte " + gb(s.gpu.belegt_mb) + " / " + gb(s.gpu.gesamt_mb) + (s.ram_mb ? " · RAM " + gb(s.ram_mb) : "")));
+        if (s.kontext) {
+          const k = s.kontext, zahl = (n) => n.toLocaleString("de-DE");
+          if (k.belegt != null) box.append(balken(100 * k.belegt / k.max));
+          box.append(J.el("small", {}, "Kontext " + (k.belegt == null ? "–" : zahl(k.belegt)) + " / " + zahl(k.max) + " Token" +
+            (k.schlaeft ? " · Server schläft" : k.belegt == null ? " · Belegung erst nach Neustart des Servers" : "")));
+        }
+        const harness = J.el("button", { class: "knopf klein" }, "Bonsai-Harness öffnen");
+        harness.addEventListener("click", async () => {
+          harness.disabled = true;
+          const r = await J.api("/api/plugin/lokalki/harness", { modus: "code" });
+          J.toast(r.ok ? "Bonsai-Harness wird am PC geöffnet …" : (r.fehler || "Fehler"), !r.ok);
+          setTimeout(() => { harness.disabled = false; }, 5000);
+        });
+        box.appendChild(harness);
         if (!s.eingerichtet) { box.appendChild(J.el("small", {}, "Pfad unter Einstellungen → KI-Schalter eintragen.")); return; }
         const knopf = J.el("button", { class: "knopf klein" }, s.laeuft ? "Grafikkarte freigeben → " + (s.cloud.modell || s.cloud.anbieter) : "Lokal laden (" + s.name + ")");
         knopf.addEventListener("click", async () => {

@@ -12,7 +12,10 @@ plugin.json:
     {"id": "videoschnitt", "name": "Videoschnitt", "version": "1.0.0", "autor": "…", "beschreibung": "…",
      "mindest_version": "3.0.0",
      "oberflaeche": {"name": "…", "beschreibung": "…", "farben": ["#05070d", "#36d6ff", "#ffffff"]},   (optional)
-     "seite": "index.html"}                                                                          (optional, in web/)
+     "seite": "index.html",                                                                          (optional, in web/)
+     "geraet_nutzung": ["/api/plugin/<id>/…"],      (optional: POST-Routen, die jedes gekoppelte Gerät nutzen darf)
+     "geraet_pc": ["/api/plugin/<id>/…"],           (optional: Routen, die das Geräte-Recht „pc“ brauchen)
+     "geraet_ohne_pc": {"<id>_…": false}}           (optional: eigene Einstellungen, aus für Geräte ohne „pc“)
 
 Sicherheit – ein Plugin ist ein Programm:
 - Neu installierte oder neu hineinkopierte Plugins sind AUS. Einschalten geht nur am PC, mit ausdrücklicher Bestätigung.
@@ -49,6 +52,8 @@ WEB_ENDUNGEN = {".js", ".css", ".json", ".html", ".svg", ".png", ".jpg", ".jpeg"
 MAX_ZIP = 25_000_000                # gepackt
 MAX_ENTPACKT = 100_000_000          # entpackt (gegen „Zip-Bomben“)
 MAX_DATEIEN = 500
+MAX_GERAETE_EINTRAEGE = 30
+ROUTE_RE = re.compile(r"[a-z0-9_-]+(/[a-z0-9_-]+)*")
 
 
 class PluginFehler(Exception):
@@ -101,6 +106,28 @@ def manifest_pruefen(m, jarvis_version):
         if not isinstance(seite, str) or not DATEI_RE.match(seite) or not seite.endswith(".html"):
             raise PluginFehler("„seite“ muss ein Dateiname wie index.html sein (liegt in web/).")
         out["seite"] = seite
+    out.update(_geraete_pruefen(m, pid))
+    return out
+
+
+def _geraete_pruefen(m, pid):
+    """What a plugin declares for paired devices (kern/geraete.py). A plugin can only name its own routes and
+    settings, and a setting can only be switched off."""
+    out, praefix = {}, "/api/plugin/%s/" % pid
+    for k in ("geraet_nutzung", "geraet_pc"):
+        v = m.get(k)
+        if v is None:
+            continue
+        if not isinstance(v, list) or len(v) > MAX_GERAETE_EINTRAEGE or not all(
+                isinstance(r, str) and r.startswith(praefix) and ROUTE_RE.fullmatch(r[len(praefix):]) for r in v):
+            raise PluginFehler("„%s“ muss eine Liste eigener Routen sein (%s…)." % (k, praefix))
+        out[k] = list(v)
+    v = m.get("geraet_ohne_pc")
+    if v is not None:
+        if not isinstance(v, dict) or len(v) > MAX_GERAETE_EINTRAEGE or not all(
+                k.startswith(pid + "_") and (w is False or w == "") for k, w in v.items()):
+            raise PluginFehler("„geraet_ohne_pc“ darf nur eigene Einstellungen (%s_…) auf false oder leer setzen." % pid)
+        out["geraet_ohne_pc"] = dict(v)
     return out
 
 
@@ -125,6 +152,7 @@ class Plugins(object):
         self.version = jarvis_version
         self.geladen = {}            # id -> {"modul": ..., "fehler": ""}
         self.bericht = []            # Meldungen vom Start
+        self._mit_code = {}          # id -> Manifest der Plugins, deren Code beim Start geladen wurde
         # Die Liste (mit Prüfsummen über alle Dateien) wird kurz gepuffert: Sonst würde jede Anfrage an eine
         # Plugin-Datei alle Plugins neu einlesen, und viele Anfragen könnten den Server ausbremsen.
         self._puffer, self._puffer_zeit, self._sperre = None, 0.0, threading.Lock()
@@ -209,12 +237,35 @@ class Plugins(object):
                 mod.NAME = getattr(mod, "NAME", p["id"])
                 mod.TITEL = getattr(mod, "TITEL", p["name"])
                 self.geladen[p["id"]] = {"modul": mod, "fehler": ""}
+                # only settings that really exist may be switched off, an unknown key would break the settings
+                eigene = {o.schluessel for o in getattr(mod, "OPTIONEN", [])}
+                aus = {k: v for k, v in p.get("geraet_ohne_pc", {}).items() if k in eigene}
+                self._mit_code[p["id"]] = dict(p, geraet_ohne_pc=aus)
                 mods.append((p, mod))
             except Exception as e:
                 self.geladen[p["id"]] = {"modul": None, "fehler": "Konnte nicht geladen werden: %s" % str(e)[:200]}
                 self.bericht.append("Plugin %s übersprungen: %s" % (p["id"], e))
                 protokoll.fehler("Plugin %s übersprungen: %s" % (p["id"], e))
         return mods
+
+    # ------------------------------------------------------------------ Gekoppelte Geräte
+    def geraete_routen(self):
+        """(usage, pc_only) route sets for paired devices. Extra access needs the plugin to be active right now.
+        The "pc" requirement stays as long as the code is loaded, because its routes stay registered until restart."""
+        aktiv = {p["id"] for p in self.aktive()}
+        nutzung, nur_pc = set(), set()
+        for pid, m in self._mit_code.items():
+            nur_pc.update(m.get("geraet_pc", ()))
+            if pid in aktiv:
+                nutzung.update(m.get("geraet_nutzung", ()))
+        return nutzung, nur_pc
+
+    def geraete_ohne_pc(self):
+        """Plugin settings that are switched off for requests of devices without the "pc" right."""
+        werte = {}
+        for m in self._mit_code.values():
+            werte.update(m.get("geraet_ohne_pc", {}))
+        return werte
 
     def oberflaechen(self):
         out = []

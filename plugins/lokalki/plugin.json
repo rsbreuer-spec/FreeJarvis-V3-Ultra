@@ -4,5 +4,7 @@
   "version": "0.1.0",
   "autor": "rsbreuer-spec",
   "beschreibung": "Startet und stoppt den lokalen llama.cpp-Server (z. B. Bonsai) und wechselt mit einem Klick zwischen lokaler KI und einem Cloud-Modell, damit Grafikkarte und Arbeitsspeicher frei werden.",
-  "mindest_version": "3.0.0"
+  "mindest_version": "3.0.0",
+  "geraet_pc": ["/api/plugin/lokalki/freigeben", "/api/plugin/lokalki/laden", "/api/plugin/lokalki/harness"],
+  "geraet_ohne_pc": {"lokalki_programm": ""}
 }

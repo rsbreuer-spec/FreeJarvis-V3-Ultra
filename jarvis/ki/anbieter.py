@@ -24,6 +24,8 @@ NAMEN = {"ollama": "Ollama (lokal)", "claude": "Claude (Anthropic)", "openai": "
          "gemini": "Gemini (Google)", "openrouter": "OpenRouter (viele Modelle)"}
 OPENAI_ARTIG = ("openai", "gemini", "openrouter")     # speak the OpenAI chat format
 _OR_PREISE = {}                                       # OpenRouter model id -> (USD per 1M input, USD per 1M output)
+DENK_BUDGET = 1500                                    # thinking tokens of a chat answer (setting "denken_budget")
+DENK_SCHLUSS = "\nGenug nachgedacht. Jetzt die Antwort, kurz und auf Deutsch.\n"    # closes a cut-off thought
 STRIKT_SPERRE = "Strikt lokal ist an: keine Verbindung ins Internet."
 NICHT_CHAT = re.compile(r"embed|tts|whisper|dall-e|moderation|audio|realtime|transcribe|image|davinci|babbage|"
                         r"search|computer-use|sora", re.I)
@@ -377,7 +379,30 @@ def _claude(s, modell, system, msgs, z, ereignis):
         raise KIFehler("Claude ist nicht erreichbar. Besteht eine Internetverbindung?")
 
 
-def _openai(s, modell, system, msgs, z, ereignis):
+def denk_zusatz(s, anbieter, basis, auftrag=False):
+    """Body fields that switch a model's thinking on or off (setting "denken"). Only for local OpenAI-compatible
+    servers (llama.cpp, vLLM, LM Studio): cloud APIs reject unknown fields. auftrag marks missions and agents,
+    "_anlass" a chat message that is worth thinking about (jarvis/ki/denken.py).
+
+    Missions think without limit. A chat answer is waited for, so its thinking gets a token budget (llama.cpp) and
+    medium effort: that keeps it shorter, and on Qwen-style templates the start of the prompt stays the same as without
+    thinking, so switching does not make the server read the whole prompt again."""
+    if anbieter != "openai" or netz.ist_internet(basis):
+        return {}
+    modus = s.get("denken") or "auto"
+    auftrag = bool(auftrag or s.get("_auftrag"))
+    an = (modus == "immer" or (modus in ("auto", "nur_missionen") and auftrag)
+          or (modus == "auto" and bool(s.get("_anlass"))))
+    felder = {"chat_template_kwargs": {"enable_thinking": an}}
+    if an and not auftrag:
+        felder["chat_template_kwargs"]["reasoning_effort"] = "medium"
+        if s.get("denken_budget", DENK_BUDGET) > 0:
+            felder["thinking_budget_tokens"] = s.get("denken_budget", DENK_BUDGET)
+            felder["reasoning_budget_message"] = DENK_SCHLUSS
+    return felder
+
+
+def _openai(s, modell, system, msgs, z, ereignis, anbieter="openai"):
     basis, key = (s.get("openai_url") or "").rstrip("/"), s.get("openai_key") or ""
     body = {"model": modell, "stream": True, "messages": [{"role": "system", "content": str(system)}] + msgs,
             "stream_options": {"include_usage": True}}
@@ -386,28 +411,54 @@ def _openai(s, modell, system, msgs, z, ereignis):
         body["max_completion_tokens"] = max(tok, 4000)    # Denk-Modelle brauchen Spielraum
     else:
         body["max_tokens"] = tok
+    body.update(denk_zusatz(s, anbieter, basis))
+    denkt = bool(body.get("chat_template_kwargs", {}).get("enable_thinking"))
+    budget = body.get("thinking_budget_tokens") or 0
+    if denkt:
+        body["max_tokens"] = max(tok, 4000, budget + 2500)    # thinking counts against the limit
     kopf = {"Authorization": "Bearer " + key} if key else {}
+    # A server that ignores the budget keeps thinking: stop listening a bit beyond it (one stream piece is one token).
+    grenze = budget + 250 if budget else 0
     try:
-        r = None
-        while r is None:
-            try:
-                r = netz.oeffnen(basis + "/chat/completions", erlaubt(s), body, kopf, zeit=300)
-            except urllib.error.HTTPError as e:      # manche Server kennen eine Option nicht: ohne sie nochmal
-                weg = next((k for k in ("stream_options", "max_tokens", "max_completion_tokens") if k in body), None)
-                if e.code != 400 or not weg:
-                    raise
-                del body[weg]
-        with r:
-            for ev in _sse(r):
-                if ev.get("error"):
-                    f = ev["error"]
-                    raise KIFehler("API: " + str(f.get("message") if isinstance(f, dict) else f)[:300])
-                if ev.get("usage"):
-                    z["ein"], z["aus"] = ev["usage"].get("prompt_tokens") or 0, ev["usage"].get("completion_tokens") or 0
-                ch = (ev.get("choices") or [{}])[0] or {}
-                c = (ch.get("delta") or {}).get("content")
-                if c:
-                    yield c
+        for versuch in (1, 2):
+            r = None
+            while r is None:
+                try:
+                    r = netz.oeffnen(basis + "/chat/completions", erlaubt(s), body, kopf, zeit=300)
+                except urllib.error.HTTPError as e:  # manche Server kennen eine Option nicht: ohne sie nochmal
+                    weg = next((k for k in ("reasoning_budget_message", "thinking_budget_tokens", "chat_template_kwargs",
+                                            "stream_options", "max_tokens", "max_completion_tokens") if k in body), None)
+                    if e.code != 400 or not weg:
+                        raise
+                    del body[weg]
+            sichtbar, gedanken = False, 0
+            with r:
+                for ev in _sse(r):
+                    if ev.get("error"):
+                        f = ev["error"]
+                        raise KIFehler("API: " + str(f.get("message") if isinstance(f, dict) else f)[:300])
+                    if ev.get("usage"):
+                        z["ein"] = ev["usage"].get("prompt_tokens") or 0
+                        z["aus"] = ev["usage"].get("completion_tokens") or 0
+                    ch = (ev.get("choices") or [{}])[0] or {}
+                    delta = ch.get("delta") or {}
+                    c = delta.get("content")                  # never "reasoning_content": thinking stays hidden
+                    if c:
+                        sichtbar = sichtbar or bool(c.strip())
+                        yield c
+                    elif delta.get("reasoning_content") or delta.get("reasoning"):
+                        gedanken += 1
+                        if grenze and gedanken > grenze and not sichtbar:
+                            break
+            if sichtbar or (versuch == 1 and not denkt):
+                return
+            if versuch == 1:                                  # thinking left no answer: same question without it
+                z["ohne_denken_wiederholt"] = True
+                body.pop("thinking_budget_tokens", None)
+                body.pop("reasoning_budget_message", None)
+                body["chat_template_kwargs"] = {"enable_thinking": False}
+                body["max_tokens"] = tok
+        raise KIFehler("API: Die KI hat keine Antwort geliefert.")
     except urllib.error.HTTPError as e:
         msg = fehler_text(e)
         if e.code == 401:
@@ -423,7 +474,7 @@ def _openai(s, modell, system, msgs, z, ereignis):
 
 def _gemini(s, modell, system, msgs, z, ereignis):
     try:
-        for stueck in _openai(als_openai(s), modell, system, msgs, z, ereignis):
+        for stueck in _openai(als_openai(s), modell, system, msgs, z, ereignis, "gemini"):
             yield stueck
     except KIFehler as e:
         raise KIFehler(str(e).replace("API:", "Gemini:", 1).replace("API nicht", "Gemini nicht", 1))
@@ -431,7 +482,7 @@ def _gemini(s, modell, system, msgs, z, ereignis):
 
 def _openrouter(s, modell, system, msgs, z, ereignis):
     try:
-        for stueck in _openai(als_openai(s, "openrouter"), modell, system, msgs, z, ereignis):
+        for stueck in _openai(als_openai(s, "openrouter"), modell, system, msgs, z, ereignis, "openrouter"):
             yield stueck
     except KIFehler as e:
         raise KIFehler(str(e).replace("API:", "OpenRouter:", 1).replace("API nicht", "OpenRouter nicht", 1))
