@@ -1,0 +1,25 @@
+/* Kalender plugin: the widget in the Zentrale. The window is the container "fenster" (app/zentrale.css). */
+.w-kalender .kal-liste { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; max-height: 46vh; overflow: auto; }
+.w-kalender .kal-tag h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--leise); text-transform: none; }
+.w-kalender .kal-tag.heute h4 { color: var(--akzent); }
+.kachel .w-kalender ul { list-style: none; margin: 0; padding: 0; }
+.w-kalender .kal-termin { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; font-size: 13px; line-height: 1.35; }
+.w-kalender .kal-termin + .kal-termin { border-top: 1px solid var(--rand); }
+.w-kalender .kal-zeit { flex: none; min-width: 38px; font-variant-numeric: tabular-nums; color: var(--leise); }
+/* minmax(0, …): a long title is wrapped, it does not widen the window */
+.w-kalender .kal-was { display: flex; flex-direction: column; min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.w-kalender .kal-was b { font-weight: 500; }
+.w-kalender .kal-was small { font-size: 11px; color: var(--leise); }
+.w-kalender .kal-termin em { flex: none; font-style: normal; font-size: 11px; color: var(--akzent); }
+.w-kalender .kal-termin.naechster { border-left: 3px solid var(--akzent); padding-left: 6px; margin-left: -9px; }
+.w-kalender .kal-termin.naechster .kal-zeit, .w-kalender .kal-termin.laeuft .kal-zeit { color: var(--akzent); }
+.w-kalender .kal-termin.vorbei { opacity: 0.5; }
+.w-kalender .kal-punkt { flex: none; width: 8px; height: 8px; border-radius: 50%; align-self: center; }
+.w-kalender .kal-ganztag { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; padding: 3px 8px; border-radius: 6px;
+  background: var(--flaeche-2); font-size: 12px; overflow-wrap: anywhere; }
+.w-kalender .kal-leer { color: var(--leise); font-size: 12px; margin: 0; }
+.w-kalender .kal-link { font-size: 12px; color: var(--akzent); }
+.w-kalender .warnzeile { margin: 0 0 6px; font-size: 12px; }
+.w-kalender .kal-fuss { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.w-kalender .kal-fuss small { color: var(--leise); font-size: 11px; min-width: 0; overflow-wrap: anywhere; }
+.kachel .w-kalender .kal-fuss .knopf.klein { width: auto; margin-top: 0; flex: none; }

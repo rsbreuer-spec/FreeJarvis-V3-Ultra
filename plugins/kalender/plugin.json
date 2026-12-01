@@ -1,0 +1,10 @@
+{
+  "id": "kalender",
+  "name": "Kalender",
+  "version": "0.1.0",
+  "autor": "rsbreuer-spec",
+  "beschreibung": "Zeigt deine Termine aus kalender.digital (oder einem anderen Kalender mit iCal-Abo-Adresse) als Widget in der Zentrale, und Jarvis beantwortet Fragen wie „Was hab ich morgen?“. Er liest nur, er trägt nie etwas ein. Die Termine sieht nur die lokale KI, außer du erlaubst es unter Datenschutz.",
+  "mindest_version": "3.0.0",
+  "zentrale": ["kalender.js"],
+  "geraet_nutzung": ["/api/plugin/kalender/neu_laden"]
+}

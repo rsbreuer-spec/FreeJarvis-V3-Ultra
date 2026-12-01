@@ -26,6 +26,8 @@
     mail: "Jarvis liest deine Mails und schreibt Entwürfe. Verschicken kann er nie.",
     mailbot: "Der Mail-Bot räumt dein Gmail-Postfach auf und kreist auf der Startseite als Bot um die Mitte; ein Klick "
       + "öffnet sein Fenster mit Vorschau und Bericht. Er sendet nie und löscht nie endgültig.",
+    kalender: "Jarvis liest deine Termine über die iCal-Adresse deines Kalenders (z. B. kalender.digital), zeigt sie im "
+      + "Widget „Kalender“ und beantwortet Fragen wie „Was hab ich morgen?“. Er liest nur, eintragen kann er nichts.",
     sehen: "Damit Jarvis Fotos von Kamera oder Bildschirm versteht („Was siehst du?“) und dich oder deine Hand erkennt. "
       + "Im Gespräch mit Gemini Live reicht der Kamera-Knopf: Dort sieht Gemini selbst.",
     anwesenheit: "Der Raumwächter merkt über die Webcam, ob jemand da ist, und begrüßt bekannte Gesichter.",

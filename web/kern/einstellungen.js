@@ -11,7 +11,7 @@
     ["allgemein", "allgemein", "Allgemein"], ["ki", "ki", "KI & Modelle"], ["lokalki", "tempo", "Lokale KI (Bonsai)"], ["persona", "persona", "Persönlichkeit"], ["aussehen", "aussehen", "Aussehen"],
     ["stimme", "stimme", "Stimme & Mikrofon"], ["geminilive", "sprache", "Gemini Live (Sprache)"], ["gedaechtnis", "gehirn", "Gedächtnis"], ["befehle", "befehle", "Befehle & Links"],
     ["bots", "team", "Bots (dein KI-Team)"], ["agenten", "agenten", "Missionen"], ["zeitplaene", "zeitplaene", "Zeitpläne"], ["claudecode", "code", "Claude Code & Projekte"], ["websuche", "suche", "Websuche"],
-    ["welt", "welt", "Nachrichten & Welt"], ["homeassistant", "haus", "Home Assistant"], ["pc", "pc", "PC-Steuerung"], ["mail", "mail", "Mail"], ["mailbot", "mail", "Mail-Bot"],
+    ["welt", "welt", "Nachrichten & Welt"], ["homeassistant", "haus", "Home Assistant"], ["pc", "pc", "PC-Steuerung"], ["mail", "mail", "Mail"], ["mailbot", "mail", "Mail-Bot"], ["kalender", "zeitplaene", "Kalender"],
     ["sehen", "auge", "Kamera, Gesicht, Gesten"], ["anwesenheit", "check", "Raumwächter"], ["systemwaechter", "schild", "Systemwächter"], ["leitstand", "agenten", "Leitstand"],["twitch", "stream", "Twitch"], ["kosten", "euro", "Kosten"], ["datenschutz", "schild", "Datenschutz"],
     ["netz", "netz", "Netz"], ["_gedaechtnis", "notiz", "Notizen verwalten"], ["_gesichter", "gesicht", "Gesichter verwalten"],
     ["_geraete", "handy", "Geräte (Handy)"], ["_tempo", "tempo", "Tempo & Hardware"], ["_plugins", "plugin", "Updates & Plugins"],
