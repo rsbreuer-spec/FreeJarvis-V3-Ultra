@@ -1,8 +1,9 @@
 /* Run by test_leitstand.py with node: the Leitstand on tiny fake pages. In the Zentrale (web/ansicht.js +
    web/leitstand.js): dock entry with counter, tool bots that come and go, the short view with counters, the strip
    „Hier wirst du gebraucht“ and the way to the page. On the page (web/ansicht.js + web/seite.js): every project as a
-   folding card with sessions as rows, the fold state kept over a redraw, filter and search. Every text only as
-   textContent. */
+   folding card with sessions as rows, the fold state kept over a redraw, filter and search, the key figures (tokens
+   today and over seven days, projects, models), the lane of running sessions and the detail dialog of a session.
+   Every text only as textContent. */
 "use strict";
 const assert = require("assert");
 const fs = require("fs");
@@ -55,11 +56,21 @@ const sitzung = (id, zustand, mehr) => Object.assign({ id, werkzeug: "claude-cod
   eigener_titel: true, bezeichnung: "", zustand, zustand_text: zustand, aufgabe: "", text: "", grund: "", naechste: [],
   zusammenfassung: "", seit: "09:00", zuletzt: "vor 2 min", gemeldet: false }, mehr);
 const BOESE = "<img src=x onerror=alert(1)>";
+const TAGE = ["2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30", "2026-12-01"];
+const VERBRAUCH = { eingabe: 1200, ausgabe: 34000, cache_lesen: 2400000, cache_schreiben: 90000, tokens: 2525200, websuchen: 1,
+  anfragen: 42, unteragenten: 5000, zuege: 7, werkzeuge: 30, aktiv_s: 3900, kosten: 1.5, kosten_unvollstaendig: false,
+  modelle: [{ name: "claude-opus-5-5", tokens: 2520200, ausgabe: 33000, kosten: 1.49 }, { name: BOESE, tokens: 5000, ausgabe: 1000, kosten: null }],
+  tage: [0, 0, 0, 0, 0, 25200, 2500000], vollstaendig: true };
+const UEBERSICHT = { heute: { tokens: 2500000, kosten: 1.2 }, summe: { tokens: 3100000, kosten: 1.87 }, vollstaendig: true,
+  tage: TAGE.map((tag, i) => ({ tag, tokens: i === 6 ? 2500000 : i === 5 ? 600000 : 0, kosten: i === 6 ? 1.2 : i === 5 ? 0.67 : 0 })),
+  projekte: [{ name: "Shop", tokens: 3000000, kosten: 1.8, heute: 2500000 }, { name: "Ruhig", tokens: 100000, kosten: 0.07, heute: 0 }],
+  modelle: [{ name: "claude-opus-5-5", tokens: 3000000, kosten: 1.8 }, { name: "claude-haiku-5-5", tokens: 100000, kosten: 0.07 }] };
 const status = (projekte, mehr) => Object.assign({ ok: true, an: true, bots: false, stand: Math.random(), offen: 0, wartend: 0,
   arbeitend: 0, verbunden: true, gebraucht: [], hinweis: null, projekte }, mehr);
 const VIEL = () => status([
   projekt("Shop", { braucht_dich: true, aktiv: true,
-    sitzungen: [sitzung("claude-code/a", "wartet", { titel: BOESE, grund: "Freigabe für Bash" }),
+    sitzungen: [sitzung("claude-code/a", "wartet", { titel: BOESE, grund: "Freigabe für Bash", verbrauch: VERBRAUCH,
+      start_ts: 1795000000, zuletzt_ts: 1795003600, ort: "E:\Projekte\Shop", aufgabe: "Kasse bauen", naechste: ["Tests", "Review"] }),
       sitzung("codex/b", "arbeitet", { werkzeug: "codex", name: "Codex", eigener_titel: false, titel: "Session seit 08:10", aufgabe: "Login reparieren", naechste: ["Tests schreiben"] }),
       sitzung("claude-code/c", "aktiv")],
     aeltere: [sitzung("claude-code/alt", "ruht", { titel: "Alte Session" })],
@@ -68,7 +79,7 @@ const VIEL = () => status([
     verlauf: [{ zeit: "10:00", werkzeug: "Codex", art: "start", text: "Login reparieren", nachgereicht: false }] }),
   projekt("Ruhig", { sitzungen: [sitzung("claude-code/d", "fertig", { zusammenfassung: "Erledigt." })] }),
   projekt("Uralt", { ruhig: true, zeit: "28.11. 10:00", aeltere: [sitzung("claude-code/e", "ruht")] }),
-], { offen: 1, wartend: 1, arbeitend: 2, bots: true, gebraucht: [
+], { offen: 1, wartend: 1, arbeitend: 2, bots: true, verbrauch: UEBERSICHT, gebraucht: [
   { art: "wartet", projekt: "Shop", titel: BOESE, sitzung: "claude-code/a", zeit: "10:00", werkzeug: "Claude Code", grund: "Freigabe für Bash" },
   { art: "entscheidung", projekt: "Shop", titel: "Session seit 08:10", sitzung: "codex/b", zeit: "10:01", id: "e1", werkzeug: "Codex", frage: "Merge nach main?", optionen: ["Ja", "Nein"] }] });
 
@@ -136,6 +147,10 @@ function fakeJ(page) {
   assert(box.classList.contains("ls-ansicht"));
   assert(box.querySelector(".ls-zaehler").textContent.includes("Projekte"));
   assert(box.querySelector(".ls-zaehler").textContent.startsWith("1 wartet"));
+  const kurz = box.querySelector(".ls-kurz");
+  assert(kurz.textContent.includes("Heute") && kurz.textContent.includes("2,5 Mio.") && kurz.textContent.includes("≈ 1,20 $"), "today's tokens: " + kurz.textContent);
+  assert(kurz.textContent.includes("7 Tage ≈ 1,87 $"));
+  assert.strictEqual(kurz.querySelectorAll(".ls-saeule").length, 7, "seven small bars");
   const strip = box.querySelector(".ls-gebraucht");
   assert(!strip.hidden);
   assert.strictEqual(strip.querySelectorAll(".ls-bedarf").length, 2);
@@ -170,7 +185,11 @@ function fakeJ(page) {
   const html = (id, tag, attrs) => (ids[id] = new El(tag, Object.assign({ id }, attrs)));
   const filter = html("filter", "div");
   for (const f of ["alle", "dich", "aktiv", "ruhend"]) filter.appendChild(new El("button", { "data-filter": f }));
-  for (const [id, tag] of [["zaehler", "div"], ["gebraucht", "section"], ["leer", "p"], ["projekte", "div"], ["suche", "input"], ["alle-auf", "button"], ["alle-zu", "button"]]) html(id, tag);
+  for (const [id, tag] of [["kennzahlen", "div"], ["puls", "span"], ["gebraucht", "section"], ["laufend-teil", "section"], ["laufend", "div"], ["leer", "p"], ["projekte", "div"], ["suche", "input"], ["alle-auf", "button"], ["alle-zu", "button"], ["detail-zu", "button"], ["detail-inhalt", "div"]]) html(id, tag);
+  const dialog = html("detail", "dialog");
+  dialog.open = false;
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; for (const fn of dialog.listeners.close || []) fn(); };
   ids.suche.value = "";
   const store2 = new Map();
   const ctx2 = {
@@ -184,12 +203,49 @@ function fakeJ(page) {
   vm.runInContext(seite, ctx2);
   await tick(); await tick();
   const namen = () => ids.projekte.children.map((k) => k.querySelector("h3").textContent);
+
+  // key figures: needs you, running, today, seven days with bars, projects, models
+  const kacheln = ids.kennzahlen.children;
+  assert.deepStrictEqual(kacheln.map((k) => k.querySelector("h4").textContent),
+    ["Braucht dich", "Läuft gerade", "Tokens heute", "7 Tage", "Projekte · 7 Tage", "Modelle · 7 Tage"]);
+  assert(kacheln[0].classList.contains("warn") && kacheln[0].textContent.includes("1 warten · 1 Entscheidung"));
+  assert(kacheln[2].textContent.includes("2,5 Mio.") && kacheln[2].textContent.includes("≈ 1,20 $ API-Gegenwert"));
+  assert.strictEqual(kacheln[3].querySelectorAll(".ls-saeule").length, 7);
+  assert(kacheln[3].querySelectorAll(".ls-saeule")[6].classList.contains("heute"), "today stands out");
+  assert(kacheln[4].textContent.includes("Shop") && kacheln[4].querySelectorAll("li").length === 2);
+  assert(kacheln[5].textContent.includes("Opus 5.5") && kacheln[5].textContent.includes("97 % der Tokens"));
+
+  // the lane: running and waiting sessions of all projects as big cards
+  assert(!ids["laufend-teil"].hidden);
+  const lauf = ids.laufend.children;
+  assert.strictEqual(lauf.length, 3, "waiting, working, active");
+  assert(lauf[0].classList.contains("z-wartet") && lauf[0].textContent.includes("Shop") && lauf[0].textContent.includes("2,5 Mio. Tokens"));
+  assert.strictEqual(findText(lauf[0], BOESE).length, 1, "the title as plain text");
+
+  // a click on a session opens its detail: times, tokens, models, cost as an estimate, work
+  await lauf[0].click();
+  assert(dialog.open, "the dialog is open");
+  const d = ids["detail-inhalt"];
+  for (const t of ["Shop", "E:\Projekte\Shop", "1 h 0 min", "1 h 5 min", "Züge", "42", "Werkzeugaufrufe", "Websuchen",
+    "2,5 Mio.", "davon 5.000 durch Sub-Agenten", "Cache gelesen", "2.400.000", "claude-opus-5-5", "≈ 1,49 $", "Preis unbekannt",
+    "≈ 1,50 $", "geschätzt nach API-Listenpreis", "Schätzung, keine Rechnung", "Kasse bauen", "Wartet auf", "Freigabe für Bash"]) {
+    assert(d.textContent.includes(t), "detail shows " + t);
+  }
+  assert.strictEqual(findText(d, BOESE).length, 2, "title and model name as plain text");
+  assert.deepStrictEqual(d.querySelector("ol").children.map((li) => li.textContent), ["Review", "Tests"], "next steps, newest first");
+  await ids["detail-zu"].click();
+  assert(!dialog.open);
+  // the same from a row of a project card; a session without numbers says why
+  await ids.projekte.children[0].querySelector(".ls-sitzungen").children[1].querySelector(".ls-zeile").click();
+  assert(dialog.open && d.textContent.includes("Codex schreibt keine Token-Zahlen"));
+  dialog.close();
   assert.deepStrictEqual(namen(), ["Shop", "Ruhig", "Uralt"], "all projects, in the server's order");
   assert.strictEqual(ids.gebraucht.querySelectorAll(".ls-bedarf").length, 2);
   const [shop, ruhig, uralt] = ids.projekte.children;
   assert(shop.classList.contains("dich"));
   assert(!shop.querySelector(".ls-inhalt").hidden, "open by default");
   assert(uralt.querySelector(".ls-inhalt").hidden && uralt.classList.contains("zu"), "a resting project starts folded");
+  assert(shop.textContent.includes("7 Tage: 3 Mio. Tokens · ≈ 1,80 $"), "the project's week");
   const zeilen = shop.querySelector(".ls-sitzungen").children;
   assert.strictEqual(zeilen.length, 3, "one row per session");
   assert(zeilen[0].classList.contains("z-wartet"));
@@ -202,6 +258,11 @@ function fakeJ(page) {
   assert(shop.textContent.includes("Merge nach main?") && shop.textContent.includes("uneinig") && shop.textContent.includes("Verlauf"));
   assert(shop.querySelector(".ls-aeltere").textContent.includes("ältere (1)"));
   assert(ruhig.textContent.includes("Erledigt."));
+  assert(ruhig.querySelector(".ls-sitzung").classList.contains("kompakt"), "done sessions are quieter");
+  const viele = ctx2.window.Jarvis.leitstand.karte(projekt("Viele", { sitzungen: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => sitzung("claude-code/v" + i, "ruht")) }));
+  assert.strictEqual(viele.querySelector(".ls-ruhiger").children.length, 6, "six resting sessions of today in sight");
+  assert(viele.querySelector(".ls-aeltere").textContent.includes("weitere von heute (2)"), "the rest folded");
+  assert(zeilen[0].textContent.includes("2,5 Mio. Tokens") && zeilen[0].textContent.includes("≈ 1,50 $"), "tokens in the row");
 
   // the head folds the card; the state stays over a redraw
   await shop.querySelector(".ls-projektkopf").click();

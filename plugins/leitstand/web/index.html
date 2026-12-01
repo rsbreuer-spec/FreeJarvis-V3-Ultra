@@ -17,10 +17,17 @@
 <header class="seitenkopf glas">
   <a class="zurueck" href="/">← Zentrale</a>
   <h1>Leitstand</h1>
-  <div id="zaehler" class="ls-zaehler rechts"></div>
+  <div class="rechts"><span id="puls" class="ls-puls" aria-live="polite"></span></div>
 </header>
 <main class="ls-ansicht ls-voll">
+  <div id="kennzahlen" class="ls-kennzahlen" aria-label="Kennzahlen"></div>
+  <section id="gebraucht" class="ls-gebraucht" aria-label="Hier wirst du gebraucht" hidden></section>
+  <section id="laufend-teil" class="ls-laufend-teil" aria-labelledby="laufend-titel" hidden>
+    <h2 id="laufend-titel" class="ls-ueberschrift">Läuft gerade</h2>
+    <div id="laufend" class="ls-laufend"></div>
+  </section>
   <div class="ls-leiste">
+    <h2 class="ls-ueberschrift">Projekte</h2>
     <div id="filter" class="ls-filter" role="group" aria-label="Filter">
       <button type="button" class="knopf klein leer" data-filter="alle">Alle</button>
       <button type="button" class="knopf klein leer" data-filter="dich">Braucht dich</button>
@@ -31,9 +38,12 @@
     <button id="alle-auf" type="button" class="knopf klein leer">Alle aufklappen</button>
     <button id="alle-zu" type="button" class="knopf klein leer">Alle zuklappen</button>
   </div>
-  <section id="gebraucht" class="ls-gebraucht" aria-label="Hier wirst du gebraucht" hidden></section>
   <p id="leer" class="ls-leer leise" hidden></p>
   <div id="projekte" class="ls-projekte"></div>
 </main>
+<dialog id="detail" class="ls-dialog ls-ansicht" aria-label="Session im Detail">
+  <button id="detail-zu" type="button" class="ls-dialog-zu" aria-label="Schließen">✕</button>
+  <div id="detail-inhalt"></div>
+</dialog>
 </body>
 </html>

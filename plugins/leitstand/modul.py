@@ -105,6 +105,27 @@ CWD_RE = re.compile(rb'"cwd":"((?:[^"\\]|\\.){1,600})"')
 ZEIT_RE = re.compile(rb'"timestamp":"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)')
 TITEL_ZEILEN = (b'{"type":"custom-title"', b'{"type":"summary"')
 
+# token use: only numbers and model names. An assistant line starts with the message envelope (model, id, role)
+# before its content; `usage` is the last object of the message, so its last occurrence in the line is the real one.
+# Text inside the content is a JSON string with escaped quotes and never matches these byte patterns.
+KOPF_BYTES = 700
+ASSISTENT = b'"role":"assistant"'
+MODELL_RE = re.compile(rb'"model":"([A-Za-z0-9._:\-<>]{1,80})"')
+NACHRICHT_RE = re.compile(rb'"id":"([A-Za-z0-9_\-]{1,120})"')
+NUTZER = b'"message":{"role":"user","content":'
+PROMPT_ANFANG = (b'"', b'[{"type":"text"', b'[{"type":"image"')
+WERKZEUG_AUFRUF = b'{"type":"tool_use"'
+# USD per million tokens: input, output, cache read (cache write: 1.25 × input for 5 min, 2 × input for 1 h).
+# Matched by prefix, the first fitting entry counts. List prices of the Claude API; a subscription bills otherwise.
+PREISE = (("claude-fable-5-2", 8, 40, .2), ("claude-mythos-5-2", 8, 40, .2), ("claude-fable-5", 10, 50, 1),
+          ("claude-mythos-5", 10, 50, 1), ("claude-opus-5-5", 4, 20, .2), ("claude-opus-5", 5, 25, .5),
+          ("claude-opus-4-8", 5, 25, .5), ("claude-opus-4-7", 5, 25, .5), ("claude-opus-4-6", 5, 25, .5),
+          ("claude-opus-4-5", 5, 25, .5), ("claude-opus-4", 15, 75, 1.5), ("claude-sonnet-5-5", 2, 10, .1),
+          ("claude-sonnet-5", 2, 10, .2), ("claude-sonnet-4", 3, 15, .3), ("claude-3-7-sonnet", 3, 15, .3),
+          ("claude-haiku-5-5", .1, .5, .01), ("claude-haiku-4-5", 1, 5, .1), ("claude-3-5-haiku", .8, 4, .08))
+WEBSUCHE_USD = 0.01
+AKTIV_LUECKE_S = 5 * 60         # gaps between two answers up to this long count as active time
+
 
 def text(v, n=400):
     """Foreign text made harmless and short: one line, no control characters, no things that look like keys."""
@@ -231,7 +252,7 @@ class Dateisuche(object):
             except OSError:
                 continue
             cache[pfad] = e
-            out.append({"id": sid, "ordner": ordner, "cwd": e["cwd"], "titel": e["titel"],
+            out.append({"id": sid, "ordner": ordner, "pfad": pfad, "cwd": e["cwd"], "titel": e["titel"],
                         "start": e["start"] or mtime, "zuletzt": mtime})
         self.cache = cache
         return out, (None if out else "leer")
@@ -302,6 +323,207 @@ class Dateisuche(object):
             t = text(t, 80)
             if t:
                 e["titel"] = t
+
+
+def preis(modell):
+    return next(((i, o, c) for k, i, o, c in PREISE if modell.startswith(k)), None)
+
+
+def kosten(modell, w):
+    """Estimated USD of one model's numbers w = [input, output, cache read, cache write 5 min, cache write 1 h, web
+    searches], or None for a model without a known price."""
+    p = preis(modell)
+    if p is None:
+        return None
+    i, o, c = p
+    return (w[0] * i + w[1] * o + w[2] * c + w[3] * i * 1.25 + w[4] * i * 2) / 1e6 + w[5] * WEBSUCHE_USD
+
+
+def _zahl(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
+
+
+class Verbrauch(object):
+    """Token use per Claude Code transcript (and its sub-agent transcripts beside it): from the `usage` field of the
+    assistant lines only the numbers, the model name, the message id and the time; besides that only counted: user
+    prompts and tool calls. No text is kept. Each file is read once and then only where it grew; one answer written
+    over several lines (one per content block) counts once, the last line wins."""
+
+    def __init__(self):
+        self.cache = {}             # path -> {"roh", "pos", "eintraege": {msg id: (ts, tag, model, [6 numbers])},
+        #                                        "zuege", "werkzeuge"}
+        self.unter = {}             # main transcript -> its sub-agent transcripts
+        self.fertig = False         # every file read up to its end at least once
+        self.lock = threading.Lock()
+        self.laeuft = False
+
+    @staticmethod
+    def _unteragenten(pfad):
+        return sorted(glob.glob(os.path.join(glob.escape(pfad[:-6]), "subagents", "*.jsonl")))
+
+    def aktualisieren(self, haupt):
+        """Reads what is new in the main transcripts `haupt` and their sub-agent transcripts."""
+        with self.lock:
+            unter = {h: self._unteragenten(h) for h in haupt}
+            cache = {}
+            for p in list(haupt) + [u for us in unter.values() for u in us]:
+                try:
+                    cache[p] = self._lesen(p, os.path.getsize(p), self.cache.get(p))
+                except OSError:
+                    if p in self.cache:
+                        cache[p] = self.cache[p]
+            self.cache, self.unter, self.fertig = cache, unter, True
+
+    def anstossen(self, haupt):
+        """Like aktualisieren, but in the background: the status answer never waits for reading."""
+        with self.lock:
+            if self.laeuft:
+                return
+            self.laeuft = True
+
+        def lauf():
+            try:
+                self.aktualisieren(haupt)
+            except Exception as e:                  # noqa: BLE001 - a broken file must not stop the thread for good
+                protokoll.fehler("Leitstand: Verbrauch nicht gelesen (%s)." % type(e).__name__)
+            finally:
+                self.laeuft = False
+        threading.Thread(target=lauf, name="leitstand-verbrauch", daemon=True).start()
+
+    def _lesen(self, pfad, groesse, alt):
+        if alt and alt["roh"] == groesse:
+            return alt
+        if alt and alt["pos"] <= groesse:
+            e = dict(alt, roh=groesse, eintraege=dict(alt["eintraege"]))
+        else:                                       # new, or written anew
+            e = {"roh": groesse, "pos": 0, "eintraege": {}, "zuege": 0, "werkzeuge": 0}
+        with open(pfad, "rb") as f:
+            f.seek(e["pos"])
+            while True:
+                z = f.readline()
+                if not z.endswith(b"\n"):           # not yet complete: read again when it grew
+                    break
+                e["pos"] += len(z)
+                self._zeile(z, e)
+        return e
+
+    @staticmethod
+    def _zeile(z, e):
+        kopf = z[:KOPF_BYTES]
+        if ASSISTENT in kopf:
+            m, n, u = MODELL_RE.search(kopf), NACHRICHT_RE.search(kopf), z.rfind(b'"usage":{')
+            e["werkzeuge"] += z.count(WERKZEUG_AUFRUF)
+            if not (m and n and u > 0):
+                return
+            try:
+                usage, _ = json.JSONDecoder().raw_decode(z[u + 8:].decode("utf-8", "replace"))
+            except ValueError:
+                return
+            if not isinstance(usage, dict):
+                return
+            cc = usage.get("cache_creation") if isinstance(usage.get("cache_creation"), dict) else {}
+            schreiben = _zahl(usage.get("cache_creation_input_tokens"))
+            eine_std = min(_zahl(cc.get("ephemeral_1h_input_tokens")), schreiben)
+            web = usage.get("server_tool_use") if isinstance(usage.get("server_tool_use"), dict) else {}
+            w = [_zahl(usage.get("input_tokens")), _zahl(usage.get("output_tokens")),
+                 _zahl(usage.get("cache_read_input_tokens")), schreiben - eine_std, eine_std,
+                 _zahl(web.get("web_search_requests"))]
+            if not any(w):
+                return                              # e.g. "<synthetic>" answers of Claude Code itself
+            t = ZEIT_RE.search(z, u)
+            try:
+                ts = calendar.timegm(time.strptime(t.group(1).decode("ascii"), "%Y-%m-%dT%H:%M:%S")) if t else 0
+            except ValueError:
+                ts = 0
+            e["eintraege"][n.group(1).decode("ascii")] = (
+                ts, time.strftime("%Y-%m-%d", time.localtime(ts)) if ts else "", m.group(1).decode("ascii"), w)
+            return
+        k = kopf.find(NUTZER)
+        if k >= 0 and z[k + len(NUTZER):k + len(NUTZER) + 20].startswith(PROMPT_ANFANG) \
+                and b'"isMeta":true' not in z and b'"promptSource":"system"' not in z:
+            e["zuege"] += 1
+
+    # ------------------------------------------------------------------ sums
+    def eintraege(self, haupt):
+        """All answers of these main transcripts and their sub-agents, each once: {msg id: (ts, tag, model, w)}, and
+        the ids that came from sub-agents."""
+        alle, unter = {}, set()
+        for h in haupt:
+            for p in [h] + self.unter.get(h, []):
+                e = self.cache.get(p)
+                if e:
+                    alle.update(e["eintraege"])
+                    if p != h:
+                        unter.update(e["eintraege"])
+        return alle, unter
+
+    def summe(self, haupt, tage):
+        """The use of one session (its transcripts `haupt`), or None if nothing is known. tage: the dates
+        (YYYY-MM-DD) to give one number of tokens each."""
+        if not haupt or not any(h in self.cache for h in haupt):
+            return None
+        alle, unter = self.eintraege(haupt)
+        je, summe, je_tag = {}, [0] * 6, dict.fromkeys(tage, 0)
+        for ts, tag, modell, w in alle.values():
+            m = je.setdefault(modell, [0] * 6)
+            for i in range(6):
+                m[i] += w[i]
+                summe[i] += w[i]
+            if tag in je_tag:
+                je_tag[tag] += sum(w[:5])
+        zeiten = sorted(x[0] for x in alle.values() if x[0])
+        modelle, betrag, unsicher = [], 0.0, False
+        for name, w in sorted(je.items(), key=lambda x: -sum(x[1][:5])):
+            k = kosten(name, w)
+            unsicher = unsicher or k is None
+            betrag += k or 0
+            modelle.append({"name": text(name, 80), "tokens": sum(w[:5]), "ausgabe": w[1],
+                            "kosten": round(k, 4) if k is not None else None})
+        return {"eingabe": summe[0], "ausgabe": summe[1], "cache_lesen": summe[2], "cache_schreiben": summe[3] + summe[4],
+                "tokens": sum(summe[:5]), "websuchen": summe[5], "anfragen": len(alle),
+                "unteragenten": sum(sum(alle[k][3][:5]) for k in unter if k in alle),
+                "zuege": sum(self.cache[h]["zuege"] for h in haupt if h in self.cache),
+                "werkzeuge": sum(self.cache[p]["werkzeuge"] for h in haupt for p in [h] + self.unter.get(h, [])
+                                 if p in self.cache),
+                "aktiv_s": sum(min(b - a, AKTIV_LUECKE_S) for a, b in zip(zeiten, zeiten[1:])
+                               if b - a <= AKTIV_LUECKE_S),
+                "modelle": modelle, "kosten": round(betrag, 4) if modelle else None, "kosten_unvollstaendig": unsicher,
+                "tage": [je_tag[t] for t in tage], "vollstaendig": self.fertig}
+
+    def ueberblick(self, je_projekt, tage):
+        """Numbers over all sessions shown: today, these days (sparkline), per project and per model.
+        je_projekt: {project: [main transcripts]}. Each answer counts once even if a transcript was copied."""
+        heute = tage[-1]
+        tag_sum = {t: [0, 0.0] for t in tage}
+        modelle, projekte, gesehen = {}, [], set()
+        for name, haupt in je_projekt.items():
+            alle, _ = self.eintraege(haupt)
+            p = [0, 0.0, 0]                         # tokens, USD these days; tokens today
+            for mid, (ts, tag, modell, w) in alle.items():
+                if tag not in tag_sum or mid in gesehen:
+                    continue
+                gesehen.add(mid)
+                n, k = sum(w[:5]), kosten(modell, w) or 0
+                tag_sum[tag][0] += n
+                tag_sum[tag][1] += k
+                p[0] += n
+                p[1] += k
+                if tag == heute:
+                    p[2] += n
+                m = modelle.setdefault(modell, [0, 0.0])
+                m[0] += n
+                m[1] += k
+            if p[0]:
+                projekte.append({"name": name, "tokens": p[0], "kosten": round(p[1], 2), "heute": p[2]})
+        projekte.sort(key=lambda x: -x["tokens"])
+        return {"heute": {"tokens": tag_sum[heute][0], "kosten": round(tag_sum[heute][1], 2)},
+                "tage": [{"tag": t, "tokens": v[0], "kosten": round(v[1], 2)} for t, v in tag_sum.items()],
+                "summe": {"tokens": sum(v[0] for v in tag_sum.values()),
+                          "kosten": round(sum(v[1] for v in tag_sum.values()), 2)},
+                "projekte": projekte[:8],
+                "modelle": [{"name": text(k, 80), "tokens": v[0], "kosten": round(v[1], 2)}
+                            for k, v in sorted(modelle.items(), key=lambda x: -x[1][0])][:6],
+                "vollstaendig": self.fertig}
 
 
 def app_ordner():
@@ -454,8 +676,11 @@ class Schluessel(object):
 
 
 class Leitstand(object):
-    def __init__(self, app, clock=time.time, claude_ordner=None, app_ordner=None):
+    def __init__(self, app, clock=time.time, claude_ordner=None, app_ordner=None, hintergrund=None):
         self.app, self.clock = app, clock
+        # token use is read in the background for the real folder; with a given folder (tests) right away
+        self.hintergrund = claude_ordner is None if hintergrund is None else hintergrund
+        self.verbrauch = Verbrauch()
         self.pfad = os.path.join(app.daten, "leitstand.json")
         self.schluessel = Schluessel(os.path.join(app.daten, "leitstand_schluessel.json"))
         self.suche = Dateisuche(claude_ordner, clock)
@@ -803,7 +1028,10 @@ class Leitstand(object):
             if ist_wegwerf(ort):
                 weg.update(x["id"] for x in laeufe)
                 continue
-            sitzungen.append(self._sitzung(sid, werkzeug, datei, laeufe, jetzt))
+            s = self._sitzung(sid, werkzeug, datei, laeufe, jetzt)
+            s["pfade"] = sorted(d["pfad"] for d in g["dateien"] if d.get("pfad"))
+            s["ort"] = ort or ""
+            sitzungen.append(s)
         rang = {"wartet": 0, "arbeitet": 1, "aktiv": 1}
         sitzungen.sort(key=lambda s: (rang.get(s["zustand"], 2), -s["zuletzt"]))
         lauf_projekt = {lid: s["projekt"] for s in sitzungen for lid in s["laeufe"]}
@@ -891,8 +1119,9 @@ class Leitstand(object):
         out.sort(key=lambda a: -a["zeit"])
         return out
 
-    def _zeile(self, s, jetzt):
-        return {"id": s["id"], "werkzeug": s["werkzeug"], "name": anzeige(s["werkzeug"]), "titel": self._titel(s, jetzt),
+    def _zeile(self, s, jetzt, tage=()):
+        return {"start_ts": int(s["start"]), "zuletzt_ts": int(s["zuletzt"]), "ort": _kurzpfad(s.get("ort") or ""),
+                "verbrauch": self.verbrauch.summe(s.get("pfade") or [], tage), "id": s["id"], "werkzeug": s["werkzeug"], "name": anzeige(s["werkzeug"]), "titel": self._titel(s, jetzt),
                 "eigener_titel": bool(s["titel"]), "bezeichnung": s["bezeichnung"], "zustand": s["zustand"],
                 "zustand_text": ZUSTAND_TEXT[s["zustand"]], "aufgabe": s["aufgabe"], "text": s["text"],
                 "grund": s["grund"], "naechste": s["naechste"], "zusammenfassung": s["zusammenfassung"],
@@ -902,6 +1131,9 @@ class Leitstand(object):
         jetzt = self.clock()
         s = self.app.einstellungen.alle()
         gefunden, leiste = self.suche.finden(), self.leiste.finden()     # reads files: outside the lock
+        pfade = [d["pfad"] for d in gefunden]
+        (self.verbrauch.anstossen if self.hintergrund else self.verbrauch.aktualisieren)(pfade)
+        tage = [time.strftime("%Y-%m-%d", time.localtime(jetzt - i * 86400)) for i in range(6, -1, -1)]
         with self.lock:
             projekte, gebraucht = self._sicht(gefunden, jetzt, leiste, self.leiste.bekannt)
             ansicht = []
@@ -913,8 +1145,8 @@ class Leitstand(object):
                 ansicht.append({
                     "name": p["name"], "braucht_dich": p["braucht_dich"], "aktiv": p["aktiv"], "ruhig": p["ruhig"],
                     "zeit": vor(p["zuletzt"], jetzt) if p["zuletzt"] else "",
-                    "sitzungen": [self._zeile(x, jetzt) for x in p["sitzungen"] if not x["alt"]],
-                    "aeltere": [self._zeile(x, jetzt) for x in p["sitzungen"] if x["alt"]][:30],
+                    "sitzungen": [self._zeile(x, jetzt, tage) for x in p["sitzungen"] if not x["alt"]],
+                    "aeltere": [self._zeile(x, jetzt, tage) for x in p["sitzungen"] if x["alt"]][:30],
                     "entscheidungen": [{"id": e["id"], "werkzeug": anzeige(e["werkzeug"]), "frage": e["frage"],
                                         "optionen": e["optionen"], "zeit": uhr(e["zeit"], jetzt)}
                                        for e in sorted(p["offen"], key=lambda e: e["zeit"])],
@@ -937,13 +1169,17 @@ class Leitstand(object):
                     g.update(id=e["id"], werkzeug=anzeige(e["werkzeug"]), frage=e["frage"], optionen=e["optionen"])
                 hier.append(g)
             alle = [x for p in projekte for x in p["sitzungen"]]
+            uebersicht = self.verbrauch.ueberblick({p["name"]: [h for x in p["sitzungen"] for h in x["pfade"]]
+                                                    for p in projekte}, tage)
             stand = hashlib.sha1(json.dumps([self.stand, [(x["id"], x["zustand"], x["titel"], int(x["zuletzt"] // 60))
-                                                          for x in alle]]).encode()).hexdigest()[:12]
+                                                          for x in alle], uebersicht["summe"]["tokens"],
+                                             uebersicht["vollstaendig"]]).encode()).hexdigest()[:12]
             return {"ok": True, "an": bool(s.get("leitstand_an")), "bots": bool(s.get("leitstand_bots")),
                     "stand": stand, "offen": sum(1 for g in hier if g["art"] == "entscheidung"),
                     "wartend": sum(1 for g in hier if g["art"] == "wartet"),
                     "arbeitend": sum(1 for x in alle if x["zustand"] in ("arbeitet", "aktiv")),
                     "verbunden": bool(self.schluessel.werkzeuge), "gebraucht": hier, "projekte": ansicht,
+                    "verbrauch": uebersicht,
                     "hinweis": None if ansicht else " ".join(self.leer_gruende())}
 
     def bericht(self):

@@ -83,16 +83,18 @@
   }
 
   // ------------------------------------------------------------------ window: the short view
-  // Counters and „Hier wirst du gebraucht“; all projects with their sessions are on the page index.html.
+  // Counters, today's tokens in one line and „Hier wirst du gebraucht“; all projects with their sessions are on the
+  // page index.html.
   function widget(box, f) {
     let gezeigt = "";
     box.classList.toggle("ls-ansicht", true);
     const zaehler = J.el("div", { class: "ls-zaehler" });
+    const kurz = J.el("div", { class: "ls-kurz" });
     const gebraucht = J.el("section", { class: "ls-gebraucht", "aria-label": "Hier wirst du gebraucht" });
     const ruhe = J.el("p", { class: "ls-ruhe leise" });
     const leer = J.el("p", { class: "ls-leer leise" });
     const seite = J.el("a", { class: "knopf ls-zur-seite", href: L.SEITE }, "Alle Projekte und Sessions");
-    box.append(zaehler, gebraucht, ruhe, leer, seite);
+    box.append(zaehler, kurz, gebraucht, ruhe, leer, seite);
 
     function view(r) {
       if (!r.ok) {
@@ -104,6 +106,7 @@
       if (jetzt === gezeigt) return;                     // unchanged: the focus stays where it is
       gezeigt = jetzt;
       zaehler.replaceChildren(...L.zaehler(r));
+      kurz.replaceChildren(...L.kurz(r).children);
       L.streifen(gebraucht, r, () => { gezeigt = ""; load(); });
       const aktiv = r.projekte.filter((p) => p.aktiv).map((p) => p.name);
       ruhe.hidden = !r.projekte.length || !!r.gebraucht.length;
