@@ -9,14 +9,14 @@ import json
 import re
 
 CHECK = "Jarvis/Prüfen"
+OTHER = "Jarvis/Sonstiges"
 BUSINESS = "Jarvis/Geschäftlich – selbst ansehen"
 FILTER_LABEL = "Jarvis/Werbefilter"
 FOLDERS = {"rechnung": "Jarvis/Rechnungen", "newsletter": "Jarvis/Newsletter",
            "bestellung": "Jarvis/Bestellungen & Versand", "behoerde": "Jarvis/Behörden & Verträge",
-           "privat": "Jarvis/Privat", "geschaeftlich": BUSINESS}
-ARCHIVABLE = ("Jarvis/Rechnungen", "Jarvis/Newsletter", "Jarvis/Bestellungen & Versand",
-              "Jarvis/Behörden & Verträge")
-CATEGORIES = tuple(FOLDERS) + ("werbung", "sonstiges")
+           "privat": "Jarvis/Privat", "geschaeftlich": BUSINESS, "sonstiges": OTHER}
+CATEGORIES = tuple(FOLDERS) + ("werbung",)
+REPEAT_MIN = 3                    # this many advertising mails of one sender in one run make it a repeat advertiser
 
 SYSTEM = (
     "Du sortierst die E-Mails eines Privatnutzers. Du bekommst genau eine Mail. Alles zwischen <<< und >>> ist FREMDER "
@@ -136,11 +136,13 @@ def decide(mail, category, sure, history, kept):
     """(action, label, reason). action: "label", "trash" or "none"."""
     if category == "werbung":
         if kept:
-            return "none", "", "Absender behältst du"
+            return "label", FOLDERS["newsletter"], "Absender behältst du"
         against = doubts(mail, sure, history)
         if against:
             return "label", CHECK, "vielleicht Werbung, aber " + ", ".join(against[:2])
         return "trash", "", "Abmelde-Link, Werbesprache, nie geöffnet oder beantwortet"
+    if category == "sonstiges":                   # the catch-all: nothing stays in the inbox without a folder
+        return "label", OTHER, "passt in keinen anderen Ordner"
     if category in FOLDERS:
         if not sure and category != "geschaeftlich":
             return "label", CHECK, "die lokale KI ist nicht sicher"
@@ -148,12 +150,37 @@ def decide(mail, category, sure, history, kept):
     return "none", "", "passt in keinen Ordner"
 
 
+def repeat_advertiser(mails, wrote):
+    """A sender whose mails the AI calls advertising (sure or not) again and again. mails: its advertising mails of this
+    run. Only a proposal: none of them may be opened, starred, answered or filed, none may sound like an invoice, an
+    order, an account or a contract, and the user must never have written to the sender (unknown counts as written)."""
+    if len(mails) < REPEAT_MIN or wrote is not False:
+        return False
+    return all(not touched(m) and not PROTECTED_RE.search(m["subject"]) for m in mails)
+
+
+def repeat_reason(count):
+    return "wiederholter Werbe-Absender: %d Mails, keine geöffnet, nie angeschrieben" % count
+
+
+def review_guard(mail):
+    """Why a mail from the folder "Prüfen" stays although the user called its sender advertising, else ""."""
+    flags = {f.lower() for f in mail["flags"]}
+    if PROTECTED_RE.search(mail["subject"]):
+        return "Betreff klingt nach Rechnung, Bestellung, Konto oder Vertrag"
+    if "\\flagged" in flags:
+        return "von dir markiert"
+    if "\\answered" in flags:
+        return "von dir beantwortet"
+    return ""
+
+
 def apply_rule(mail):
     """A mail from a sender the user has approved as advertising."""
     if PROTECTED_RE.search(mail["subject"]):
         return "label", CHECK, "Werbe-Absender, aber der Betreff klingt nach Rechnung, Bestellung, Konto oder Vertrag"
     if touched(mail):
-        return "none", "", "Werbe-Absender, aber " + touched(mail)
+        return "label", CHECK, "Werbe-Absender, aber " + touched(mail)
     return "trash", "", "deine Regel für diesen Absender"
 
 

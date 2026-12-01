@@ -7,6 +7,7 @@
 .w-mailbot .mb-hinweis { margin: 0; color: var(--leise); }
 .w-mailbot .mb-plan { border: 1px solid var(--rand); border-left: 3px solid var(--akzent); border-radius: 8px; padding: 8px 10px; background: var(--flaeche-2); font-size: 13px; }
 .w-mailbot .mb-plan > small { display: block; font-size: 11px; }
+.w-mailbot .mb-rest { margin-top: 4px; color: var(--leise); }
 .kachel .w-mailbot ul { list-style: none; margin: 6px 0 4px; padding: 0; font-size: 12px; }
 .w-mailbot .mb-ordner li { display: flex; justify-content: space-between; gap: 8px; }
 .w-mailbot .mb-einstellung { list-style: none; margin: 6px 0; padding: 0; font-size: 12px; }
@@ -21,6 +22,15 @@
 .w-mailbot .mb-absender label small { font-size: 11px; }
 .w-mailbot .mb-betreff { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; }
 .w-mailbot .mb-mehr { margin-top: 6px; }
+/* „Zu prüfen“: one row per sender with its decision */
+.w-mailbot .mb-pz-liste { max-height: 40vh; }
+.w-mailbot .mb-pz { display: flex; flex-direction: column; gap: 4px; padding: 6px 0; border-top: 1px solid var(--rand); }
+.w-mailbot .mb-pz > span { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.w-mailbot .mb-pz small { font-size: 11px; }
+.w-mailbot .mb-grund { color: var(--leise); }
+.w-mailbot .mb-pz-knoepfe { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.kachel .w-mailbot .mb-pz-knoepfe .knopf.klein { width: auto; flex: none; margin-top: 0; padding: 3px 10px; }
+.w-mailbot .mb-pz-ordner { flex: 1 1 110px; min-width: 0; font: inherit; font-size: 12px; padding: 2px 4px; border: 1px solid var(--rand); border-radius: 6px; background: var(--flaeche-2); color: inherit; }
 .w-mailbot .mb-mehr > summary { cursor: pointer; font-size: 12px; }
 .w-mailbot .mb-mehr > small { display: block; font-size: 11px; }
 .w-mailbot .mb-mails { max-height: 30vh; overflow: auto; }

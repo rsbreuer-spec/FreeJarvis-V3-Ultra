@@ -63,14 +63,18 @@ class Regeln(unittest.TestCase):
             self.assertEqual((action, label), ("label", einordnen.CHECK), (fall, history))
             self.assertTrue(reason)
         self.assertEqual(einordnen.decide(mail(), "werbung", False, (False, False), False)[1], einordnen.CHECK)
-        self.assertEqual(einordnen.decide(mail(), "werbung", True, (False, False), True)[0], "none")   # kept sender
+        self.assertEqual(einordnen.decide(mail(), "werbung", True, (False, False), True)[:2],      # kept sender
+                         ("label", "Jarvis/Newsletter"))
 
     def test_nur_werbung_geht_je_in_den_papierkorb(self):
         for category in einordnen.CATEGORIES:
             if category != "werbung":
                 self.assertNotEqual(einordnen.decide(mail(), category, True, (False, False), False)[0], "trash")
         self.assertEqual(einordnen.decide(mail(), "rechnung", False, (None, None), False)[1], einordnen.CHECK)
-        self.assertEqual(einordnen.decide(mail(), "sonstiges", True, (None, None), False)[0], "none")
+        for sure in (True, False):                     # the catch-all folder: nothing stays without a folder
+            self.assertEqual(einordnen.decide(mail(), "sonstiges", sure, (None, None), False)[:2],
+                             ("label", einordnen.OTHER))
+        self.assertEqual(einordnen.apply_rule(mail(flags=["\\Seen"]))[:2], ("label", einordnen.CHECK))
 
     def test_antwort_der_ki(self):
         for text, erwartet in (
@@ -262,15 +266,15 @@ class Vorschau(Fall):
         p = self.vorschau()
         self.assertEqual(self.veraendert(), [])
         self.assertEqual({k: (set(m["labels"]), set(m["flags"]), m["trash"]) for k, m in self.gmail.mails.items()}, vorher)
-        self.assertEqual((p["sort"], p["trash"], p["rules"]), (5, 2, 1))
+        self.assertEqual((p["sort"], p["trash"], p["rules"]), (6, 2, 1))
         self.assertEqual({x["name"]: x["count"] for x in p["labels"]},
                          {"Jarvis/Rechnungen": 1, "Jarvis/Bestellungen & Versand": 1, "Jarvis/Privat": 1,
-                          einordnen.BUSINESS: 1, einordnen.CHECK: 1})
+                          einordnen.BUSINESS: 1, einordnen.CHECK: 1, einordnen.OTHER: 1})
         self.assertEqual([(s["address"], s["count"], s["new_rule"]) for s in p["senders"]],
                          [("news@supershop.example", 2, True)])
         ziel = {e["msgid"]: (e["action"], e["label"]) for e in self.bot.plan["mails"]}
         self.assertEqual(ziel[ids["gelesen"]], ("label", einordnen.CHECK))
-        self.assertEqual(ziel[ids["sonst"]], ("none", ""))
+        self.assertEqual(ziel[ids["sonst"]], ("label", einordnen.OTHER))
         self.assertEqual(self.bot.rules, {})
 
     def test_geschaeftliches_wird_nicht_weiter_ausgewertet(self):
@@ -367,19 +371,19 @@ class Anwenden(Fall):
     def test_ja_sortiert_wirft_weg_und_merkt_regeln(self):
         ids = self.postfach()
         text = self.ja()
-        self.assertIn("5 Mails einsortiert, 2 Werbemails", text)
+        self.assertIn("6 Mails einsortiert, 2 Werbemails", text)
         m = self.gmail.mails
         self.assertEqual({k for k, v in ids.items() if m[v]["trash"]}, {"werbung", "werbung2"})
         self.assertEqual(self.labels(ids["rechnung"]), {"\\Inbox", "Haus", "Jarvis/Rechnungen"})
         self.assertIn(postfach.utf7(einordnen.BUSINESS), self.labels(ids["kunde"]))
         self.assertIn(postfach.utf7(einordnen.CHECK), self.labels(ids["gelesen"]))
-        self.assertEqual(self.labels(ids["sonst"]), {"\\Inbox"})
+        self.assertEqual(self.labels(ids["sonst"]), {"\\Inbox", einordnen.OTHER})
         self.assertTrue(all("\\Seen" not in m[v]["flags"] for k, v in ids.items() if k != "frueher"))
         self.assertEqual(list(self.bot.rules), ["news@supershop.example"])
         self.assertTrue(self.bot.confirmed)
         self.assertIsNone(self.bot.plan)
         s = self.bot.status()
-        self.assertEqual((s["today"]["sorted"], s["today"]["trashed"], s["today"]["rules"]), (5, 2, 1))
+        self.assertEqual((s["today"]["sorted"], s["today"]["trashed"], s["today"]["rules"]), (6, 2, 1))
         self.assertEqual(s["last"]["trashed"], 2)
         with self.assertRaises(self.modul.BotError):
             self.bot.apply("alt", [])
@@ -389,21 +393,24 @@ class Anwenden(Fall):
         self.app.einstellungen.aendern({"mailbot_archivieren": True})
         self.ja()
         self.assertEqual(self.labels(ids["rechnung"]), {"Haus", "Jarvis/Rechnungen"})
-        for bleibt in ("kunde", "privat", "gelesen"):
-            self.assertIn("\\Inbox", self.labels(ids[bleibt]))
+        for weg in ("kunde", "privat", "gelesen", "sonst"):               # Posteingang leer: all of them
+            self.assertNotIn("\\Inbox", self.labels(ids[weg]), weg)
+        self.assertEqual(self.gmail.in_ordner("INBOX"), {})
         self.bot.undo(self.bot.status()["last"]["id"])
         self.assertEqual(self.labels(ids["rechnung"]), {"\\Inbox", "Haus"})
+        self.assertEqual(self.labels(ids["sonst"]), {"\\Inbox"})
 
     def test_abgewaehlter_absender_bleibt(self):
         ids = self.postfach()
         self.ja(ohne=["news@supershop.example", "oma@familie.example"])
         self.assertFalse(self.gmail.mails[ids["werbung"]]["trash"])
-        self.assertEqual(self.labels(ids["werbung"]), {"\\Inbox"})
+        self.assertEqual(self.labels(ids["werbung"]), {"\\Inbox", "Jarvis/Newsletter"})
         self.assertEqual((self.bot.rules, self.bot.kept), ({}, ["news@supershop.example"]))
         self.assertIn("Jarvis/Privat", self.labels(ids["privat"]))        # unticking only concerns advertising
         neu = self.gmail.neu(SHOP, SALE, "Jetzt shoppen", abmelden=True)
         self.vorschau()
-        self.assertEqual([e["action"] for e in self.bot.plan["mails"] if e["msgid"] == neu], ["none"])
+        self.assertEqual([(e["action"], e["label"]) for e in self.bot.plan["mails"] if e["msgid"] == neu],
+                         [("label", "Jarvis/Newsletter")])
 
     def test_nein_aendert_nichts(self):
         self.postfach()
@@ -447,7 +454,7 @@ class Anwenden(Fall):
         self.assertEqual({k: (set(m["labels"]) - {"\\Draft"}, m["trash"]) for k, m in self.gmail.mails.items()},
                          {k: (l - {"\\Draft"}, t) for k, (l, t) in vorher.items()})
         self.assertIn("2 aus dem Papierkorb", text)
-        self.assertIn("5 Ordner-Zuordnungen", text)
+        self.assertIn("6 Ordner-Zuordnungen", text)
         self.assertIn("Jarvis/Werbefilter", text)
         self.assertEqual((self.bot.rules, self.bot.kept), ({}, ["news@supershop.example"]))
         self.assertIsNone(self.bot.status()["last"])
@@ -549,11 +556,11 @@ class Automatik(Fall):
         self.bot.tick()
         self.bot.discard(self.bot.status()["plan"]["id"])
         self.assertIn("deals@reise.example", self.bot.kept)
-        self.gefragt.clear()
         self.uhr.t += 3600
         self.bot.tick()
-        self.assertEqual(self.gefragt, [])
         self.assertFalse(self.gmail.mails[neu]["trash"])
+        self.assertIn("Jarvis/Newsletter", self.gmail.mails[neu]["labels"])   # filed, not left in the inbox
+        self.assertIsNone(self.bot.plan)
 
     def test_neue_absender_ohne_frage_wenn_erlaubt(self):
         self.bestaetigt()
@@ -712,6 +719,305 @@ class Wege(Fall):
         self.app.einstellungen.aendern({"anbieter": "openai", "modell": "gpt-test"})
         self.ki.antworten["/v1/chat/completions"] = "Das kann ich nicht."
         self.assertNotIn("mailbot_zeigen", json.dumps(self.chat("Räum mein Postfach auf")))
+
+
+# ------------------------------------------------------------------------------------------- tidier: the three additions
+CHECK_RAW = postfach.utf7(einordnen.CHECK)
+ALI = "AliExpress <promo@ali.example>"
+
+
+class WiederholteWerbung(unittest.TestCase):
+    def test_regel(self):
+        drei = [mail(unsubscribe=False, subject="Ryzen-CPU %d" % i) for i in range(3)]
+        self.assertTrue(einordnen.repeat_advertiser(drei, False))
+        self.assertFalse(einordnen.repeat_advertiser(drei[:2], False))
+        self.assertFalse(einordnen.repeat_advertiser(drei, True))
+        self.assertFalse(einordnen.repeat_advertiser(drei, None))                      # not checkable: no
+        for anders in (dict(flags=["\\Seen"]), dict(flags=["\\Answered"]), dict(flags=["\\Flagged"]),
+                       dict(labels=["Verein"]), dict(subject="Deine Bestellung")):
+            self.assertFalse(einordnen.repeat_advertiser(drei[:2] + [dict(drei[2], **anders)], False), anders)
+
+    def test_schutz_beim_werbung_knopf(self):
+        self.assertEqual(einordnen.review_guard(mail(subject="Ryzen-CPU")), "")
+        self.assertEqual(einordnen.review_guard(mail(subject="Ryzen-CPU", flags=["\\Seen"])), "")   # opened is fine
+        for anders in (dict(subject="Ihre Rechnung"), dict(flags=["\\Flagged"]), dict(flags=["\\Answered"])):
+            self.assertTrue(einordnen.review_guard(mail(**anders)), anders)
+
+
+class Wiederholer(Fall):
+    def werber(self, n=3, **kw):
+        ids = [self.gmail.neu(ALI, "Ryzen-CPU Nummer %d" % i, "0 Käufer waren begeistert", **kw) for i in range(n)]
+        self.urteile = {"Ryzen": ("werbung", False)}
+        return ids
+
+    def test_wird_vorgeschlagen_nicht_geloescht(self):
+        ids = self.werber()
+        p = self.vorschau()
+        self.assertEqual(self.veraendert(), [])
+        self.assertEqual([(s["address"], s["count"], s["repeat"], s["new_rule"]) for s in p["senders"]],
+                         [("promo@ali.example", 3, True, True)])
+        e = next(x for x in self.bot.plan["mails"] if x["msgid"] == ids[0])
+        self.assertIn("wiederholter Werbe-Absender", e["reason"])
+        self.bot.apply(p["id"], [])
+        self.assertTrue(all(self.gmail.mails[i]["trash"] for i in ids))
+        self.assertIn("promo@ali.example", self.bot.rules)
+
+    def test_harte_regeln_bleiben(self):
+        for wie in ("zwei", "geoeffnet", "geschrieben", "rechnung"):
+            self.gmail.leeren()
+            ids = self.werber(2 if wie == "zwei" else 3)
+            if wie == "geoeffnet":
+                self.gmail.mails[ids[1]]["flags"].add("\\Seen")
+            if wie == "geschrieben":
+                self.gmail.neu("Ich <ich@gmail.com>", "Frage", an="promo@ali.example", labels=("\\Sent",))
+            if wie == "rechnung":
+                self.gmail.neu(ALI, "Ryzen-CPU: deine Bestellung", "0 Käufer")
+            p = self.vorschau()
+            self.assertEqual(p["trash"], 0, wie)
+            self.assertTrue(all(e["action"] != "trash" for e in self.bot.plan["mails"]), wie)
+            self.bot.discard(p["id"])
+
+    def test_automatik_schlaegt_nur_vor_auch_ohne_frage_modus(self):
+        self.gmail.neu("Info <info@verein.example>", "Newsletter")
+        self.urteile = {"Newsletter": ("newsletter", True)}
+        self.bot.apply(self.vorschau()["id"], [])
+        self.app.einstellungen.aendern({"mailbot_auto_neu": True})
+        ids = self.werber()
+        self.uhr.t += 3600
+        self.assertTrue(self.bot.tick())
+        self.assertFalse(any(self.gmail.mails[i]["trash"] for i in ids))
+        self.assertNotIn("promo@ali.example", self.bot.rules)
+        p = self.bot.status()["plan"]
+        self.assertEqual((p["kind"], p["trash"], p["senders"][0]["repeat"]), ("proposal", 3, True))
+
+    def test_gruende_werden_gespeichert(self):
+        self.postfach()
+        self.bot.apply(self.vorschau()["id"], [])
+        with open(os.path.join(self.daten, "mailbot.json"), encoding="utf-8") as f:
+            runs = json.load(f)["runs"]
+        gruende = {m["subject"]: m["reason"] for m in runs[-1]["mails"]}
+        gelesen = next(v for k, v in gruende.items() if k.startswith("30 % Rabatt"))   # 8-bit header in the fake
+        self.assertTrue(gelesen.startswith("vielleicht Werbung"))
+        self.assertTrue(gruende[SALE])
+        self.assertIn("reason", self.bot.status()["today"]["mails"][0])
+
+
+class Pruefliste(Fall):
+    def ordner(self):
+        g = self.gmail
+        lab = ("\\Inbox", CHECK_RAW)
+        ids = {"ali": [g.neu(ALI, "Ryzen-CPU %d" % i, labels=lab) for i in range(3)],
+               "ali_rechnung": g.neu(ALI, "Ihre Rechnung", labels=lab),
+               "lmx": [g.neu("LMX Lighting <info@lmx.example>", "Neue Scheinwerfer", labels=lab) for _ in range(2)],
+               "rocket": g.neu("Team Rocket <hi@rocket.example>", "Wir sind zurück", labels=lab),
+               "ali_eingang": g.neu(ALI, "Nicht in Prüfen")}
+        return ids
+
+    def liste(self):
+        self.assertEqual(self.bot.start_review(), "")
+        self.ruhe()
+        return self.bot.status()["review"]
+
+    def labels(self, msgid):
+        return self.gmail.mails[msgid]["labels"]
+
+    def test_liste_nach_absender_aendert_nichts(self):
+        self.ordner()
+        v = self.liste()
+        self.assertEqual(self.veraendert(), [])
+        self.assertEqual([(s["address"], s["count"], s["guarded"]) for s in v["senders"]],
+                         [("promo@ali.example", 4, 1), ("info@lmx.example", 2, 0), ("hi@rocket.example", 1, 0)])
+        self.assertEqual((v["total"], v["count"]), (7, 3))
+        ali = v["senders"][0]
+        self.assertEqual(len(ali["subjects"]), 3)
+        self.assertIn("nicht gespeichert", ali["reason"])
+        self.assertNotIn("msgid", json.dumps(v))
+
+    def test_grund_aus_einem_lauf(self):
+        self.postfach()
+        self.bot.apply(self.vorschau()["id"], [])
+        s = next(x for x in self.liste()["senders"] if x["address"] == "alt@oft-gelesen.example")
+        self.assertTrue(s["reason"].startswith("vielleicht Werbung"))
+
+    def test_werbung_papierkorb_regel_und_zurueck(self):
+        ids = self.ordner()
+        vorher = {k: (set(m["labels"]), m["trash"]) for k, m in self.gmail.mails.items()}
+        self.liste()
+        text = self.bot.review_act("promo@ali.example", "ads")
+        self.assertIn("3 Mails von AliExpress in den Papierkorb", text)
+        self.assertIn("1 Mail bleibt", text)
+        self.assertTrue(all(self.gmail.mails[i]["trash"] for i in ids["ali"]))
+        self.assertFalse(self.gmail.mails[ids["ali_rechnung"]]["trash"])
+        self.assertFalse(self.gmail.mails[ids["ali_eingang"]]["trash"])            # not in „Prüfen“: untouched
+        self.assertIn("promo@ali.example", self.bot.rules)
+        rest = self.bot.status()["review"]["senders"]                              # the protected one stays listed
+        self.assertEqual([(s["address"], s["count"]) for s in rest],
+                         [("promo@ali.example", 1), ("info@lmx.example", 2), ("hi@rocket.example", 1)])
+        self.assertEqual(rest[0]["subjects"], ["Ihre Rechnung"])
+        last = self.bot.status()["last"]
+        self.assertEqual((last["kind"], last["trashed"], last["rules"]), ("Prüfen: Werbung", 3, 1))
+        self.bot.undo(last["id"])
+        self.assertEqual({k: (set(m["labels"]), m["trash"]) for k, m in self.gmail.mails.items()}, vorher)
+        self.assertEqual((self.bot.rules, self.bot.kept), ({}, ["promo@ali.example"]))
+
+    def test_behalten_und_zurueck(self):
+        ids = self.ordner()
+        self.bot.rules["info@lmx.example"] = {"since": 0, "run": "x"}
+        self.liste()
+        self.assertIn("2 Mails aus „Prüfen“", self.bot.review_act("info@lmx.example", "keep"))
+        for i in ids["lmx"]:
+            self.assertEqual(self.labels(i), {"\\Inbox"})
+        self.assertEqual((self.bot.kept, self.bot.rules), (["info@lmx.example"], {}))
+        last = self.bot.status()["last"]
+        self.assertEqual(last["kept"], 2)
+        text = self.bot.undo(last["id"])
+        self.assertIn("2 Mails liegen wieder", text)
+        for i in ids["lmx"]:
+            self.assertEqual(self.labels(i), {"\\Inbox", CHECK_RAW})
+        self.assertEqual(self.bot.kept, [])
+
+    def test_in_ordner_und_zurueck(self):
+        ids = self.ordner()
+        self.liste()
+        with self.assertRaises(self.modul.BotError):
+            self.bot.review_act("hi@rocket.example", "folder", "Jarvis/Gibt es nicht")
+        self.bot.review_act("hi@rocket.example", "folder", "Jarvis/Newsletter")
+        self.assertEqual(self.labels(ids["rocket"]), {"\\Inbox", "Jarvis/Newsletter"})
+        self.bot.undo(self.bot.status()["last"]["id"])
+        self.assertEqual(self.labels(ids["rocket"]), {"\\Inbox", CHECK_RAW})
+
+    def test_zwischendurch_selbst_sortiert(self):
+        ids = self.ordner()
+        self.liste()
+        self.labels(ids["lmx"][0]).discard(CHECK_RAW)
+        self.assertIn("1 Mail habe ich nicht mehr", self.bot.review_act("info@lmx.example", "ads"))
+        self.assertFalse(self.gmail.mails[ids["lmx"][0]]["trash"])
+        self.assertTrue(self.gmail.mails[ids["lmx"][1]]["trash"])
+        with self.assertRaises(self.modul.BotError):                              # gone from the list
+            self.bot.review_act("info@lmx.example", "ads")
+        with self.assertRaises(self.modul.BotError):
+            self.bot.review_act("hi@rocket.example", "loeschen")
+
+    def test_leerer_ordner(self):
+        v = self.liste()
+        self.assertEqual((v["total"], v["senders"]), (0, []))
+
+
+class AusDemPosteingang(Fall):
+    def postfach_sortiert(self):
+        g = self.gmail
+        return {"rechnung": g.neu("Strom <r@strom.example>", "Rechnung", labels=("\\Inbox", "Jarvis/Rechnungen", "Haus")),
+                "behoerde": g.neu("Amt <a@amt.example>", "Bescheid",
+                                  labels=("\\Inbox", postfach.utf7("Jarvis/Behörden & Verträge"))),
+                "privat": g.neu("Oma <oma@familie.example>", "Hallo", labels=("\\Inbox", "Jarvis/Privat")),
+                "pruefen": g.neu(ALI, "Ryzen", labels=("\\Inbox", CHECK_RAW)),
+                "beides": g.neu("Shop <s@shop.example>", "Rechnung?", labels=("\\Inbox", "Jarvis/Rechnungen", CHECK_RAW)),
+                "frei": g.neu("X <x@x.example>", "Nichts")}
+
+    def test_nur_wenn_eingeschaltet(self):
+        self.assertFalse(self.bot.status()["backfill"])
+        with self.assertRaises(self.modul.BotError):
+            self.bot.backfill()
+        self.assertEqual(self.gmail.befehle, [])
+
+    def test_einmal_und_zurueck(self):
+        ids = self.postfach_sortiert()
+        vorher = {k: set(m["labels"]) for k, m in self.gmail.mails.items()}
+        self.app.einstellungen.aendern({"mailbot_archivieren": True})
+        self.assertTrue(self.bot.status()["backfill"])
+        self.assertIn("5 Mails aus dem Posteingang", self.bot.backfill())
+        m = self.gmail.mails
+        self.assertEqual(m[ids["rechnung"]]["labels"], {"Jarvis/Rechnungen", "Haus"})
+        for weg in ("behoerde", "privat", "pruefen", "beides"):
+            self.assertEqual(m[ids[weg]]["labels"], vorher[ids[weg]] - {"\\Inbox"}, weg)
+        self.assertEqual(m[ids["frei"]]["labels"], {"\\Inbox"})             # no folder of the bot: not touched
+        s = self.bot.status()
+        self.assertFalse(s["backfill"])
+        self.assertEqual((s["last"]["kind"], s["last"]["archived"]), ("aus dem Posteingang", 5))
+        self.assertTrue(all(x["target"].startswith("aus dem Posteingang") for x in s["today"]["mails"]))
+        self.assertIn("5 Mails liegen wieder", self.bot.undo(s["last"]["id"]))
+        self.assertEqual({k: set(x["labels"]) for k, x in m.items()}, vorher)
+        self.assertTrue(self.bot.status()["backfill"])                            # offered again
+
+
+class NeueWege(Fall):
+    def test_routen(self):
+        base = "/api/plugin/mailbot/"
+        self.gmail.neu(ALI, "Ryzen", labels=("\\Inbox", CHECK_RAW))
+        self.assertEqual(self.post(base + "pruefliste", {})[0], 200)
+        self.ruhe()
+        s, _, j = self.get(base + "status")
+        self.assertEqual(j["review"]["senders"][0]["address"], "promo@ali.example")
+        self.assertIn("Jarvis/Newsletter", j["folders"])
+        self.assertEqual(self.post(base + "pruefliste/entscheiden", {"adresse": "promo@ali.example"})[0], 409)
+        self.assertEqual(self.post(base + "pruefliste/entscheiden", {"adresse": "promo@ali.example",
+                                                                     "wahl": "folder", "ordner": 5})[0], 409)
+        s, _, j = self.post(base + "pruefliste/entscheiden", {"adresse": "promo@ali.example", "wahl": "keep"})
+        self.assertEqual(s, 200, j)
+        self.assertEqual(self.post(base + "aus_posteingang", {})[0], 409)          # switched off in this test
+        self.app.einstellungen.aendern({"mailbot_archivieren": True})
+        self.assertEqual(self.post(base + "aus_posteingang", {})[0], 200)
+
+
+
+class PosteingangLeer(Fall):
+    """Inbox zero: the whole inbox in stages, nothing stays in it."""
+    def setUp(self):
+        super().setUp()
+        self.app.einstellungen.aendern({"mailbot_archivieren": True, "mailbot_anzahl": 20})
+
+    def test_ganzer_posteingang_in_etappen(self):
+        ids = [self.gmail.neu("a%d@x.example" % i, "Nummer %d" % i) for i in range(25)]
+        p = self.vorschau()
+        self.assertEqual(p["checked"], 20)
+        self.assertEqual(self.bot.plan["remaining"], 5)
+        text = self.bot.apply(p["id"], [])
+        self.assertIn("warten noch 5 Mails", text)
+        self.assertEqual(self.bot.last_auto, 0)                    # the next stage starts with the next tick
+        self.assertEqual(len(self.gmail.in_ordner("INBOX")), 5)
+        self.assertTrue(self.bot.tick())
+        self.assertEqual(self.gmail.in_ordner("INBOX"), {})
+        self.assertTrue(all(einordnen.OTHER in self.gmail.mails[i]["labels"] for i in ids))
+        self.assertNotEqual(self.bot.last_auto, 0)
+        self.assertFalse(self.bot.tick())                          # done: the usual distance again
+
+    def test_ohne_automatik_bittet_er_um_den_naechsten_klick(self):
+        self.app.einstellungen.aendern({"mailbot_automatik": "0"})
+        for i in range(25):
+            self.gmail.neu("a%d@x.example" % i, "Nummer %d" % i)
+        self.assertIn("Postfach prüfen", self.bot.apply(self.vorschau()["id"], []))
+        self.assertNotEqual(self.bot.last_auto, 0)
+        self.assertEqual(self.vorschau()["checked"], 5)
+
+    def test_eigene_mails_und_schon_sortierte(self):
+        selbst = self.gmail.neu("Ich <ich@gmail.com>", "Notiz an mich")
+        alt = self.gmail.neu("Alt <alt@x.example>", "Schon da", labels=("\\Inbox", "Jarvis/Privat"))
+        p = self.vorschau()
+        e = next(x for x in self.bot.plan["mails"] if x["msgid"] == selbst)
+        self.assertEqual((e["label"], e["reason"]), ("Jarvis/Privat", "von dir selbst"))
+        self.assertNotIn("Notiz an mich", [m["subject"] for m in self.gefragt])
+        self.assertIn("aus dem Posteingang genommen: 1 Mail", self.bot.apply(p["id"], []))
+        self.assertEqual(self.gmail.in_ordner("INBOX"), {})
+        self.assertEqual(self.gmail.mails[alt]["labels"], {"Jarvis/Privat"})
+        self.bot.undo(self.bot.status()["last"]["id"])
+        self.assertEqual(self.gmail.mails[alt]["labels"], {"\\Inbox", "Jarvis/Privat"})
+        self.assertEqual(self.gmail.mails[selbst]["labels"], {"\\Inbox"})
+
+    def test_pruefen_ausserhalb_des_posteingangs(self):
+        lab = (CHECK_RAW,)                                          # already out of the inbox
+        ali = [self.gmail.neu(ALI, "Ryzen %d" % i, labels=lab) for i in range(2)]
+        oma = self.gmail.neu("Oma <oma@familie.example>", "Hallo", labels=lab)
+        self.assertEqual(self.bot.start_review(), "")
+        self.ruhe()
+        self.bot.review_act("promo@ali.example", "ads")
+        self.bot.undo(self.bot.status()["last"]["id"])
+        for i in ali:                                               # back in „Prüfen“, not in the inbox
+            self.assertEqual(self.gmail.mails[i]["labels"], {CHECK_RAW})
+        self.assertIn("Sonstiges", self.bot.review_act("oma@familie.example", "keep"))
+        self.assertEqual(self.gmail.mails[oma]["labels"], {einordnen.OTHER})   # still findable
+        self.assertEqual(self.bot.status()["last"]["kept"], 1)
+        self.bot.undo(self.bot.status()["last"]["id"])
+        self.assertEqual(self.gmail.mails[oma]["labels"], {CHECK_RAW})
 
 
 if __name__ == "__main__":

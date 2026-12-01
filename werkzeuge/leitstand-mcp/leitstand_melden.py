@@ -8,7 +8,7 @@ Used by leitstand_mcp.py (the MCP server) and on the command line by hooks:
   python leitstand_melden.py codex  '<json>'                 (Codex "notify": event JSON as last argument)
   python leitstand_melden.py melde  --werkzeug opencode --art wartet --text "Freigabe nötig" [--ort DIR]
   python leitstand_melden.py einrichten codex                (asks for the key, stores it for this user)
-  python leitstand_melden.py test   --werkzeug codex         (sends one test report)
+  python leitstand_melden.py test   --werkzeug codex         (checks key and way; the Leitstand only confirms it)
 
 Only the Python standard library. Reports go only to http://127.0.0.1 / localhost / [::1]. If the Leitstand is not
 reachable, the report is buffered in a file and sent with the next successful report. The key never goes into the
@@ -28,7 +28,7 @@ import uuid
 VERSION = "0.1.0"
 STANDARD_URL = "http://127.0.0.1:5050/api/plugin/leitstand/meldung"
 ARTEN = ("start", "fortschritt", "pruefung", "entscheidung", "naechster_schritt", "wartet", "ende",
-         "weiter", "runde", "schluss")
+         "weiter", "runde", "schluss", "test")
 LOKAL = ("127.0.0.1", "localhost", "::1")
 PUFFER_MAX = 1000                # reports kept while the Leitstand is unreachable
 PUFFER_TAGE = 3                  # older buffered reports are dropped
@@ -270,6 +270,13 @@ def codex_notify(ereignis, werkzeug):
     return meldung("runde", werkzeug, sitzung, {}, _projekt(ort), ort, quelle="hook")
 
 
+def _testmeldung_weg(ident):
+    teil = _beanspruchen()
+    if teil:
+        _zurueck([n for n in _lesen(teil) if n.get("id") != ident])
+        _weg(teil)
+
+
 def _json_lesen(text):
     try:
         e = json.loads(text or "{}")
@@ -288,14 +295,14 @@ def main(argv=None):
     c.add_argument("json", nargs="?", default="{}")
     m = sub.add_parser("melde", help="eine Meldung von Hand")
     m.add_argument("--werkzeug", default=None)
-    m.add_argument("--art", required=True, choices=ARTEN)
+    m.add_argument("--art", required=True, choices=[x for x in ARTEN if x != "test"])
     m.add_argument("--text", default="")
     m.add_argument("--sitzung", default=None)
     m.add_argument("--ort", default=None)
     m.add_argument("--projekt", default="")
     e = sub.add_parser("einrichten", help="Schlüssel für ein Werkzeug speichern (fragt danach)")
     e.add_argument("werkzeug")
-    t = sub.add_parser("test", help="eine Testmeldung schicken")
+    t = sub.add_parser("test", help="Schlüssel und Weg prüfen (der Leitstand bestätigt nur, zeigt nichts an)")
     t.add_argument("--werkzeug", default=None)
     a = p.parse_args(argv)
 
@@ -320,9 +327,11 @@ def main(argv=None):
         wartezeit = 3.0
     else:
         w = werkzeug_name(a.werkzeug)
-        n = meldung("fortschritt", w, "test-" + uuid.uuid4().hex[:6], {"text": "Testmeldung von leitstand_melden"},
-                    "Leitstand-Test", "", quelle="cli")
+        n = meldung("test", w, "pruefung", {}, "", "", quelle="cli")
         ergebnis = senden(n)
+        if ergebnis == "gepuffert":                  # a test is not worth sending later
+            _testmeldung_weg(n["id"])
+            ergebnis = "Leitstand nicht erreichbar (läuft Jarvis? Plugin an?)."
         print(ergebnis)
         return 0 if ergebnis == "ok" else 1
     if n is not None:

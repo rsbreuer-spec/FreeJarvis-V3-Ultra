@@ -24,7 +24,8 @@ Das Paket ist kein Teil von Project FreeJarvis und hängt nicht davon ab; Empfä
 
    Er landet in `%APPDATA%\leitstand-mcp\konfig.json`, **nie in einem Projekt**. Darum steht in den Beispielen kein
    Schlüssel; die Konfigurationen dürfen in Git. (Notfalls geht auch die Umgebungsvariable `LEITSTAND_TOKEN`.)
-3. Prüfen: `python …\leitstand_melden.py test --werkzeug claude-code` → `ok`.
+3. Prüfen: `python …\leitstand_melden.py test --werkzeug claude-code` → `ok`. Der Leitstand bestätigt die
+   Testmeldung nur, angezeigt oder gespeichert wird nichts.
 
 Namen: `claude-code`, `claude-desktop`, `codex`, `opencode`, `antigravity`, `gemini-cli` (eigene gehen auch).
 
@@ -32,6 +33,9 @@ Namen: `claude-code`, `claude-desktop`, `codex`, `opencode`, `antigravity`, `gem
 
 Pfade in `beispiele/` zeigen auf diesen Ordner. Hooks melden verlässlich „läuft / wartet / fertig“, auch wenn das
 Modell selbst nichts meldet. Der MCP-Server liefert den Inhalt (Aufgabe, Prüfungen, Entscheidungen, nächste Schritte).
+Unter Claude Code melden MCP-Server und Hooks dieselbe Session-ID (`CLAUDE_CODE_SESSION_ID`), daher wird daraus eine
+Session. Der Jarvis-Leitstand findet Claude-Code-Sessions außerdem ohne Meldung in `~/.claude/projects`. Dort liest er
+nur Ordner, Zeit und Titel, nie Inhalte.
 
 | Werkzeug | MCP | Automatischer Puls (Hooks) |
 |---|---|---|
@@ -107,5 +111,6 @@ X-Jarvis: 1   X-Leitstand: 1
 Arten und `daten`: `start` {aufgabe, werkzeug}, `fortschritt` {text}, `pruefung` {art, ergebnis, details},
 `entscheidung` {frage, optionen}, `naechster_schritt` {text}, `wartet` {grund}, `ende` {zusammenfassung, status}
 und aus Hooks `weiter` (du hast geantwortet), `runde` (Antwort fertig), `schluss` {grund} (Sitzung zu).
+`test` (Befehl `test`) prüft nur Schlüssel und Weg: Antwort `{"ok": true, "test": true}`, nichts wird gespeichert.
 Antworten: 2xx angenommen · 401 Schlüssel falsch · 400/413 ungültig (wird verworfen) · 429/5xx/keine Verbindung →
 Puffer. `id` macht doppelt gesendete Meldungen erkennbar.

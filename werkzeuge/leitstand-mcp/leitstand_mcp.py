@@ -4,7 +4,8 @@
 Leitstand what it is doing. Reports only: the Leitstand never sends anything back to the agent.
 
 Start: python leitstand_mcp.py      Environment: LEITSTAND_WERKZEUG (e.g. claude-code), optional LEITSTAND_PROJEKT,
-LEITSTAND_URL, LEITSTAND_TOKEN (better: the key file, see README). Only the Python standard library.
+LEITSTAND_URL, LEITSTAND_TOKEN (better: the key file, see README). CLAUDE_CODE_SESSION_ID (set by Claude Code) becomes
+the session of the reports. Only the Python standard library.
 """
 import importlib.util
 import json
@@ -54,7 +55,10 @@ NACH_NAME = {w[0]: w for w in WERKZEUGE}
 class Sitzung(object):
     def __init__(self):
         self.werkzeug = melden.werkzeug_name()
-        self.sitzung = "mcp-" + uuid.uuid4().hex[:12]
+        # Claude Code gives its MCP servers the session id: then MCP and hook reports land in the same session
+        sid = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
+        gueltig = 0 < len(sid) <= 80 and all(c.isalnum() or c in "._:-" for c in sid)
+        self.sitzung = sid if gueltig else "mcp-" + uuid.uuid4().hex[:12]
         self.ort = os.getcwd()
         self.projekt = os.environ.get("LEITSTAND_PROJEKT") or melden._projekt(self.ort)
 

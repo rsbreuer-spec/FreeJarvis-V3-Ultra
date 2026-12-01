@@ -1,6 +1,7 @@
 /* Run by test_leitstand.py with node: the Leitstand in the Zentrale (plugins/leitstand/web/leitstand.js) on a tiny fake
-   page. Dock entry with counter, project cards (needs-you first is the server's job; the filter here), decisions
-   highlighted, tool bots that come and go, and every text only as textContent. */
+   page. Dock entry with counter, the strip „Hier wirst du gebraucht“, project cards with sessions as rows, older
+   sessions and resting projects folded, search, tool bots that come and go, the reason when nothing is to be seen,
+   and every text only as textContent. */
 "use strict";
 const assert = require("assert");
 const fs = require("fs");
@@ -46,14 +47,14 @@ function matches(e, sel) {
 }
 function findText(root, t) { return root.all().filter((e) => e.attrs && e._text === t); }
 
-const projekt = (name, mehr) => Object.assign({ name, braucht_dich: false, aktiv: false, zeit: "10:00", werkzeuge: [],
-  entscheidungen: [], pruefungen: [], verlauf: [], frueher: null }, mehr);
-const werkzeug = (id, zustand, mehr) => Object.assign({ id, werkzeug: "claude-code", name: "Claude Code", bezeichnung: "",
-  zustand, zustand_text: zustand, aufgabe: "Aufgabe " + id, text: "", grund: "", naechste: [], zusammenfassung: "",
-  seit: "09:00", zuletzt: "10:00" }, mehr);
+const projekt = (name, mehr) => Object.assign({ name, braucht_dich: false, aktiv: false, ruhig: false, zeit: "vor 3 min",
+  sitzungen: [], aeltere: [], entscheidungen: [], pruefungen: [], verlauf: [], frueher: null }, mehr);
+const sitzung = (id, zustand, mehr) => Object.assign({ id, werkzeug: "claude-code", name: "Claude Code", titel: "Titel " + id,
+  eigener_titel: true, bezeichnung: "", zustand, zustand_text: zustand, aufgabe: "", text: "", grund: "", naechste: [],
+  zusammenfassung: "", seit: "09:00", zuletzt: "vor 2 min", gemeldet: false }, mehr);
 const BOESE = "<img src=x onerror=alert(1)>";
 const status = (projekte, mehr) => Object.assign({ ok: true, an: true, bots: false, stand: Math.random(), offen: 0, wartend: 0,
-  arbeitend: 0, verbunden: true, projekte }, mehr);
+  arbeitend: 0, verbunden: true, gebraucht: [], hinweis: null, projekte }, mehr);
 
 (async () => {
   const dock = new El("nav", { class: "dock" });
@@ -90,61 +91,88 @@ const status = (projekte, mehr) => Object.assign({ ok: true, an: true, bots: fal
   assert.deepStrictEqual(page.shown, ["leitstand"]);
   assert.strictEqual(JSON.stringify(page.neben), JSON.stringify({ x: 624, y: 168, r: 24 }), "opens beside the dock entry, high up");
 
-  // news: decisions and a waiting tool count, highest first is the server's order
+  // news: a waiting session and an open decision; the order is the server's
   page.reply = status([
-    projekt("Shop", { braucht_dich: true, aktiv: true, werkzeuge: [werkzeug("a", "wartet", { grund: "Freigabe für Bash" }), werkzeug("b", "arbeitet", { werkzeug: "codex", name: "Codex" })],
-      entscheidungen: [{ id: "e1", werkzeug: "Codex", frage: BOESE, optionen: ["Ja", "Nein"], zeit: "10:01" }],
+    projekt("Shop", { braucht_dich: true, aktiv: true,
+      sitzungen: [sitzung("claude-code/a", "wartet", { titel: BOESE, grund: "Freigabe für Bash" }),
+        sitzung("codex/b", "arbeitet", { werkzeug: "codex", name: "Codex", eigener_titel: false, titel: "Session seit 08:10", aufgabe: "Login reparieren", naechste: ["Tests schreiben"] }),
+        sitzung("claude-code/c", "aktiv")],
+      aeltere: [sitzung("claude-code/alt", "ruht", { titel: "Alte Session" })],
       pruefungen: [{ art: "Tests", einig: false, zeit: "10:02", eintraege: [{ werkzeug: "Claude Code", ergebnis: "bestanden", details: "812 grün", zeit: "10:02" }, { werkzeug: "Codex", ergebnis: "fehlgeschlagen", details: "", zeit: "10:03" }] }] }),
-    projekt("Ruhig", { werkzeuge: [werkzeug("c", "fertig", { zusammenfassung: "Erledigt." })] }),
-  ], { offen: 1, wartend: 1, arbeitend: 1, bots: true });
+    projekt("Ruhig", { sitzungen: [sitzung("claude-code/d", "fertig", { zusammenfassung: "Erledigt." })] }),
+    projekt("Uralt", { ruhig: true, aeltere: [sitzung("claude-code/e", "ruht")] }),
+  ], { offen: 1, wartend: 1, arbeitend: 2, bots: true, gebraucht: [
+    { art: "wartet", projekt: "Shop", titel: BOESE, sitzung: "claude-code/a", zeit: "10:00", werkzeug: "Claude Code", grund: "Freigabe für Bash" },
+    { art: "entscheidung", projekt: "Shop", titel: "Session seit 08:10", sitzung: "codex/b", zeit: "10:01", id: "e1", werkzeug: "Codex", frage: "Merge nach main?", optionen: ["Ja", "Nein"] }] });
   await page.timer(); await tick();
   const zahl = knopf.querySelector(".ls-zahl");
   assert(!zahl.hidden);
   assert.strictEqual(zahl.textContent, "2");
   assert(/1 offene Entscheidungen, 1 warten auf dich/.test(knopf.getAttribute("aria-label")));
 
-  // bots: the working and the waiting tool, a dot only on the waiting one
-  assert.deepStrictEqual(page.bots.map((b) => b.o.id).sort(), ["plugin:leitstand:a", "plugin:leitstand:b"]);
-  const wartend = page.bots.find((b) => b.o.id === "plugin:leitstand:a");
-  assert.strictEqual(wartend.s.punkt, "#ffc65d");
-  assert.strictEqual(page.bots.find((b) => b.o.id === "plugin:leitstand:b").s.punkt, "");
+  // bots: working, active and waiting sessions, a dot only on the waiting one
+  assert.deepStrictEqual(page.bots.map((b) => b.o.id).sort(), ["plugin:leitstand:claude-code/a", "plugin:leitstand:claude-code/c", "plugin:leitstand:codex/b"]);
+  assert.strictEqual(page.bots.find((b) => b.o.id === "plugin:leitstand:claude-code/a").s.punkt, "#ffc65d");
+  assert.strictEqual(page.bots.find((b) => b.o.id === "plugin:leitstand:codex/b").s.punkt, "");
 
-  // window: cards, the decision highlighted, foreign text only as text
+  // window: the strip first, then the cards; foreign text only as text
   const box = new El("div"), ctl = new AbortController();
   page.widgets.leitstand.fn(box, { signal: ctl.signal, jede() {} });
   await tick();
-  const karten = box.querySelectorAll(".ls-projekt");
-  assert.strictEqual(karten.length, 2);
+  const strip = box.querySelector(".ls-gebraucht");
+  assert(!strip.hidden);
+  assert(box.children.indexOf(strip) < box.children.indexOf(box.querySelector(".ls-projekte")), "the strip above the cards");
+  assert.strictEqual(strip.querySelectorAll(".ls-bedarf").length, 2);
+  assert(strip.textContent.includes("Hier wirst du gebraucht"));
+  assert(strip.textContent.includes("Freigabe für Bash") && strip.textContent.includes("Merge nach main?"));
+  const karten = box.querySelector(".ls-projekte").children;
+  assert.deepStrictEqual(karten.map((k) => k.querySelector("h3").textContent), ["Shop", "Ruhig"], "resting projects not among the cards");
   assert(karten[0].classList.contains("dich"));
-  const frage = findText(box, BOESE);
-  assert.strictEqual(frage.length, 1, "the question as plain text");
-  assert.strictEqual(frage[0].tag, "p");
+  const zeilen = karten[0].querySelector(".ls-sitzungen").children;
+  assert.strictEqual(zeilen.length, 3, "one row per session");
+  assert(zeilen[0].classList.contains("z-wartet"));
+  const titel = findText(box, BOESE).filter((e) => e.tag === "strong" && e.classList.contains("ls-titel"));
+  assert.strictEqual(titel.length, 1, "the title as plain text");
+  const codex = zeilen[1];
+  assert(codex.querySelector(".ls-titel").classList.contains("leise"), "a made-up title looks quieter");
+  assert(codex.textContent.includes("Login reparieren") && codex.textContent.includes("Nächster Schritt: Tests schreiben"));
+  assert(codex.textContent.includes("seit 09:00 · vor 2 min"));
+  assert(codex.querySelector(".ls-wer").textContent.includes("Codex"), "other tools are named");
+  assert(!zeilen[2].querySelector(".ls-wer"), "Claude Code without a label");
   assert(box.textContent.includes("uneinig"));
-  assert(box.textContent.includes("Freigabe für Bash"));
   assert(box.textContent.includes("Erledigt."));
+  const alt = karten[0].querySelector(".ls-aeltere");
+  assert(alt.textContent.includes("ältere (1)") && alt.textContent.includes("Alte Session"));
+  const ruhend = box.querySelector(".ls-ruhend");
+  assert(ruhend.textContent.includes("Ruhende Projekte (1)") && ruhend.textContent.includes("Uralt"));
 
-  // filter „Braucht dich“ hides the quiet project and is remembered
-  const dich = box.querySelector('button[data-filter="dich"]');
-  await dich.click();
-  assert.strictEqual(box.querySelectorAll(".ls-projekt").length, 1);
-  assert.strictEqual(store.get("leitstand-filter"), "dich");
+  // search: by project name or session title
+  const feld = box.querySelector("input");
+  feld.value = "alte session";
+  for (const fn of feld.listeners.input) fn();
+  assert.deepStrictEqual(box.querySelector(".ls-projekte").children.map((k) => k.querySelector("h3").textContent), ["Shop"]);
+  feld.value = "";
+  for (const fn of feld.listeners.input) fn();
 
   // „Erledigt“ only changes the display
-  const fertig = karten[0].querySelector(".ls-entscheidung").querySelectorAll("button")[0];
+  const fertig = strip.querySelectorAll(".ls-bedarf")[1].querySelectorAll("button")[0];
+  assert.strictEqual(strip.querySelectorAll(".ls-bedarf")[0].querySelectorAll("button").length, 0, "nothing to click for a waiting session");
   await fertig.click(); await tick();
   assert(page.calls.some(([p, d]) => p === "/api/plugin/leitstand/erledigt" && d.id === "e1"));
 
-  // tools that stopped working leave the orb
-  page.reply = status([projekt("Shop", { werkzeuge: [werkzeug("a", "fertig")] })], { bots: true });
+  // sessions that stopped working leave the orb; nobody waits: no strip
+  page.reply = status([projekt("Shop", { sitzungen: [sitzung("claude-code/a", "fertig")] })], { bots: true });
   await page.timer(); await tick();
-  assert.deepStrictEqual(page.removed.sort(), ["plugin:leitstand:a", "plugin:leitstand:b"]);
+  assert.deepStrictEqual(page.removed.sort(), ["plugin:leitstand:claude-code/a", "plugin:leitstand:claude-code/c", "plugin:leitstand:codex/b"]);
   assert(knopf.querySelector(".ls-zahl").hidden);
+  assert(box.querySelector(".ls-gebraucht").hidden);
 
-  // nothing connected yet: the way to the keys
-  page.reply = status([], { verbunden: false });
+  // nothing to see: the server's concrete reason
+  page.reply = status([], { verbunden: false, hinweis: "Claude-Code-Sessions: Den Ordner ~/.claude/projects gibt es nicht." });
   await page.timer(); await tick();
-  await box.querySelector('button[data-filter="alle"]').click();
-  assert(box.querySelector(".ls-leer").textContent.includes("Einstellungen → Leitstand"));
+  const leer = box.querySelector(".ls-leer");
+  assert(!leer.hidden);
+  assert(leer.textContent.includes("Den Ordner ~/.claude/projects gibt es nicht."));
   ctl.abort();
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });

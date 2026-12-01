@@ -127,8 +127,13 @@
           ul.appendChild(li);
         }
         card.append(ul, J.el("small", {}, r.archive
-          ? "Rechnungen, Newsletter, Bestellungen und Behörden verlassen dabei den Posteingang."
+          ? "Alle einsortierten Mails verlassen dabei den Posteingang, auch Privates, Geschäftliches und „Prüfen“."
           : "Sortierte Mails bleiben auch im Posteingang."));
+      }
+      if (p.remaining) {
+        card.appendChild(J.el("small", { class: "mb-rest" }, "Das ist ein Durchgang mit den neuesten Mails. Danach warten noch "
+          + count(p.remaining, "Mail", "Mails") + (r.automatic ? " – die mache ich danach von selbst im Hintergrund."
+            : " – dafür klickst du danach wieder auf „Postfach prüfen“.")));
       }
       if (!unticked.has(p.id)) unticked.set(p.id, new Set());
       const keep = unticked.get(p.id);
@@ -141,7 +146,8 @@
           tick.addEventListener("change", () => { if (tick.checked) keep.delete(s.address); else keep.add(s.address); });
           const text = J.el("span");
           text.append(J.el("b", {}, s.name || s.address), J.el("small", {}, s.address + " · " + count(s.count, "Mail", "Mails")
-            + (s.new_rule ? " · neue Regel" : s.old_rule ? " · hat schon eine Regel" : " · ohne Regel")),
+            + (s.new_rule ? " · neue Regel" : s.old_rule ? " · hat schon eine Regel" : " · ohne Regel")
+            + (s.repeat ? " · schickt immer wieder Werbung" : "")),
           J.el("small", { class: "mb-betreff" }, s.subjects.join(" · ")));
           row.append(tick, text);
           list.appendChild(row);
@@ -173,9 +179,13 @@
         parts.push(d);
       }
       if (r.last) {
-        const row = J.el("div", { class: "mb-letzter" });
-        row.append(J.el("small", {}, "Letzter Lauf (" + r.last.time + ", " + r.last.kind + "): " + r.last.sorted + " einsortiert, "
-          + r.last.trashed + " in den Papierkorb, " + count(r.last.rules, "Regel", "Regeln") + "."),
+        const row = J.el("div", { class: "mb-letzter" }), l = r.last, done = [];
+        if (l.sorted || (!l.trashed && !l.archived && !l.kept)) done.push(l.sorted + " einsortiert");
+        if (l.trashed) done.push(l.trashed + " in den Papierkorb");
+        if (l.archived) done.push(l.archived + " aus dem Posteingang");
+        if (l.kept) done.push(l.kept + " behalten");
+        done.push(count(l.rules, "Regel", "Regeln"));
+        row.append(J.el("small", {}, "Letzter Lauf (" + l.time + ", " + l.kind + "): " + done.join(", ") + "."),
         button("Rückgängig", "leer", (b) => { b.textContent = "Läuft …"; return send("rueckgaengig", { id: r.last.id }); }));
         parts.push(row);
       }
@@ -211,15 +221,78 @@
       return parts;
     }
 
+    // The folder „Prüfen“ by sender: one decision per sender instead of one per mail.
+    let reviewAsked = false;
+    function reviewCard(r) {
+      const v = r.review, card = J.el("article", { class: "mb-plan mb-pruefen" });
+      if (!v) {
+        card.append(J.el("strong", {}, "Zu prüfen"),
+          J.el("p", {}, "Ich sehe mir die Mails in „Jarvis/Prüfen“ an und zeige sie dir nach Absender. Dabei ändere ich nichts."),
+          button("„Prüfen“ ansehen", "", () => send("pruefliste", {}, true)));
+        return card;
+      }
+      card.appendChild(J.el("strong", {}, "Zu prüfen: " + count(v.total, "Mail", "Mails") + " von "
+        + count(v.count, "Absender", "Absendern") + " (Stand " + v.time + ")"));
+      if (!v.senders.length) {
+        card.appendChild(J.el("p", {}, "In „Prüfen“ liegt nichts mehr." + (v.unknown ? " " + count(v.unknown, "Mail", "Mails")
+          + " ohne lesbare Absender-Adresse – die siehst du dir in Gmail an." : "")));
+      } else {
+        card.appendChild(J.el("small", {}, "Werbung: alle Mails des Absenders aus „Prüfen“ in den Papierkorb, dazu eine Regel. "
+          + "Behalten: raus aus „Prüfen“, nie wieder Werbung. Beides lässt sich unter „Letzter Lauf“ zurücknehmen."));
+        const list = J.el("div", { class: "mb-absender mb-pz-liste" });
+        for (const s of v.senders) {
+          const row = J.el("div", { class: "mb-pz" }), text = J.el("span");
+          text.append(J.el("b", {}, s.name || s.address), J.el("small", {}, s.address + " · " + count(s.count, "Mail", "Mails")),
+            J.el("small", { class: "mb-betreff" }, s.subjects.join(" · ")),
+            J.el("small", { class: "mb-grund" }, "Grund: " + s.reason
+              + (s.guarded ? " · " + count(s.guarded, "Mail bleibt", "Mails bleiben") + " auch bei „Werbung“ (Rechnung, Konto, markiert …)" : "")));
+          const pick = J.el("select", { class: "mb-pz-ordner", "aria-label": "In Ordner legen" });
+          pick.appendChild(J.el("option", { value: "" }, "In Ordner …"));
+          for (const f of r.folders) pick.appendChild(J.el("option", { value: f }, f.replace(/^Jarvis\//, "")));
+          pick.addEventListener("change", async () => {
+            if (!pick.value) return;
+            box.querySelectorAll("button, select").forEach((x) => { x.disabled = true; });
+            try { await send("pruefliste/entscheiden", { adresse: s.address, wahl: "folder", ordner: pick.value }); } finally {
+              box.querySelectorAll("button, select").forEach((x) => { x.disabled = false; });
+              shown = "";
+              await load();
+              loop();
+            }
+          });
+          const keys = J.el("div", { class: "mb-pz-knoepfe" });
+          keys.append(button("Werbung", "", (b) => { b.textContent = "Läuft …"; return send("pruefliste/entscheiden", { adresse: s.address, wahl: "ads" }); }),
+            button("Behalten", "leer", () => send("pruefliste/entscheiden", { adresse: s.address, wahl: "keep" })), pick);
+          row.append(text, keys);
+          list.appendChild(row);
+        }
+        card.appendChild(list);
+        if (v.more) card.appendChild(J.el("small", {}, "… und " + count(v.more, "weiterer Absender", "weitere Absender") + " nach dieser Liste."));
+        if (v.unknown) card.appendChild(J.el("small", {}, count(v.unknown, "Mail", "Mails") + " ohne lesbare Absender-Adresse fehlen hier."));
+      }
+      card.appendChild(button("Neu laden", "leer", () => send("pruefliste", {}, true)));
+      return card;
+    }
+
+    // Once: mails sorted before the switch was on leave the inbox too.
+    function backfillCard() {
+      const card = J.el("article", { class: "mb-plan" });
+      card.append(J.el("strong", {}, "Posteingang nachträglich leeren"),
+        J.el("p", {}, "Mails, die ich schon früher in einen Ordner „Jarvis/…“ sortiert habe, liegen noch im Posteingang. "
+          + "Ich nehme sie heraus, sie bleiben in ihren Ordnern. Mails ohne Ordner arbeite ich mit „Postfach prüfen“ ab. "
+          + "Lässt sich zurücknehmen."),
+        button("Bereits sortierte Mails aus dem Posteingang nehmen", "", (b) => { b.textContent = "Läuft …"; return send("aus_posteingang"); }));
+      return card;
+    }
+
     // How the bot is set up right now, with a way to change it.
     function setup(r) {
       const d = folded("einstellung", "So ist er eingestellt"), ul = J.el("ul", { class: "mb-einstellung" });
       const row = (name, value) => { const li = J.el("li"); li.append(J.el("span", {}, name), J.el("b", {}, value)); ul.appendChild(li); };
       row("Von selbst aufräumen", !r.automatic ? "nie, nur auf Zuruf"
         : (AUTOMATIC[r.automatic] || "regelmäßig") + (r.confirmed ? "" : " (erst nach einem „Ja, machen“)"));
-      row("Mails ansehen", "die neuesten " + r.count);
+      row("Mails ansehen", "ganzer Posteingang, je Durchgang " + r.count);
       row("Werbung neuer Absender", r.auto_new ? "ohne Frage entfernen" : "erst vorschlagen");
-      row("Sortierte Mails", r.archive ? "aus dem Posteingang nehmen" : "bleiben im Posteingang");
+      row("Posteingang", r.archive ? "leer halten: alles wird wegsortiert" : "sortierte Mails bleiben darin");
       row("Geschäftlich erkannt an", r.business || "–");
       d.append(ul, J.el("small", {}, "Er sendet nie, löscht nie endgültig und gibt deine Mails keiner Cloud-KI. "),
         J.el("a", { class: "knopf klein leer", href: "/einstellungen.html#mailbot" }, "Einstellungen ändern"));
@@ -240,7 +313,7 @@
         if (p.cancel) top.appendChild(button("Abbrechen", "leer", () => send("abbrechen", {}, true)));
       }
       const now = JSON.stringify([r.blocked, !!r.progress, r.plan, r.today, r.last, r.rules, r.kept, r.note, r.archive, r.confirmed, r.automatic,
-        r.count, r.auto_new, r.business]);
+        r.count, r.auto_new, r.business, r.review, r.backfill]);
       if (now === shown) return;                              // unchanged: ticks, scrolling and focus stay
       shown = now;
       const parts = [];
@@ -248,6 +321,14 @@
       if (r.note) parts.push(J.el("p", { class: "mb-hinweis" }, r.note));
       if (r.plan && !r.progress) parts.push(planCard(r));
       if (!r.progress && !r.plan && !r.blocked) parts.push(button("Postfach prüfen", "", () => send("pruefen", {}, true)));
+      if (!r.progress && !r.blocked) {
+        if (r.backfill) parts.push(backfillCard());
+        parts.push(reviewCard(r));
+        if (!r.review && !reviewAsked && !r.plan) {           // read „Prüfen“ once when the window opens; changes nothing
+          reviewAsked = true;
+          J.api(BASE + "pruefliste", {}).then(() => { load(); loop(); });
+        }
+      }
       parts.push(...report(r), ...rules(r), setup(r));
       main.replaceChildren(...parts);
     }

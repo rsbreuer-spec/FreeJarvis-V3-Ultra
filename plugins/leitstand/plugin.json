@@ -1,9 +1,9 @@
 {
   "id": "leitstand",
   "name": "Leitstand",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "autor": "rsbreuer-spec",
-  "beschreibung": "Deine Coding-Werkzeuge (Claude Code, Codex, OpenCode, Antigravity, Gemini CLI) melden, woran sie arbeiten, was sie geprüft haben und wo du entscheiden musst. Jarvis zeigt das je Projekt an und fasst es zusammen. Er schickt den Werkzeugen nie etwas. Melde-Teil: werkzeuge/leitstand-mcp.",
+  "beschreibung": "Zeigt je Projekt deine Coding-Sessions: Claude Code findet Jarvis selbst (nur Ordner, Zeit und Titel, nie Inhalte). Dazu melden die Werkzeuge (Claude Code, Codex, OpenCode, Antigravity, Gemini CLI), woran sie arbeiten, was sie geprüft haben und wo du entscheiden musst. Er schickt den Werkzeugen nie etwas. Melde-Teil: werkzeuge/leitstand-mcp.",
   "mindest_version": "3.0.0",
   "zentrale": ["leitstand.js"],
   "geraet_nutzung": ["/api/plugin/leitstand/erledigt"],
