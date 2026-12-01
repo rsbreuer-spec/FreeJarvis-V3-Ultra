@@ -185,7 +185,16 @@
       return chat().fragen(zuruf.stimme ? zuruf.rest : text, { signal, zwischen });
     };
     // A call silences everything the classic chat would say out loud
-    L.on("zustand", (x) => { if (x === "verbinden") chat().still(); });
+    L.on("zustand", (x) => {
+      if (x !== "verbinden") return;
+      chat().still();
+      if (window.JarvisWach) window.JarvisWach.pruefen("anruf");          // the chosen model may be asleep (wach.js)
+    });
+    // hung up while the chosen model was still thinking: its answer comes anyway, in the chosen voice
+    L.on("spaet", (x) => {
+      log("spaet", { zeichen: x.text.length });
+      if (window.JarvisStimme) window.JarvisStimme.sagen(x.text, { gewaehlt: true });
+    });
     J.mikroErsatz = {                                      // the microphone button below the chat (app/stimme.js)
       an: () => L.aktiv() || (modus === "gemini_live" && !ausfall),
       laeuft: () => L.aktiv(),

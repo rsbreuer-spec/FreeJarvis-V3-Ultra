@@ -1,0 +1,6 @@
+{
+  "leitstand": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "python \"E:/Claude Code/Eigene Projekte/FreeJarvisV3Ultra/werkzeuge/leitstand-mcp/leitstand_melden.py\" hook --werkzeug antigravity", "timeout": 10 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "python \"E:/Claude Code/Eigene Projekte/FreeJarvisV3Ultra/werkzeuge/leitstand-mcp/leitstand_melden.py\" hook --werkzeug antigravity", "timeout": 10 }] }]
+  }
+}

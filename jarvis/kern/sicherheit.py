@@ -31,8 +31,8 @@ LOKALE_NAMEN = ("localhost", "127.0.0.1", "[::1]")
 # Inline-Skripte sind verboten: Selbst wenn irgendwo Text als HTML landet, läuft darin kein Skript.
 # (2.1 brauchte noch 'unsafe-inline'. Die Oberflächen werden beim Umzug darauf umgestellt.)
 # 'wasm-unsafe-eval' erlaubt nur das Übersetzen von WebAssembly (für die Handerkennung), kein eval() für JavaScript.
-# img-src: zusätzlich nur die Kartenkacheln von OpenStreetMap (Weltkarte). Senden (connect-src) weiter nur an Jarvis.
-CSP = ("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; "
+# Fremde Ziele gibt es nur je Seite (CONNECT_SEITEN, CONNECT_ERLAUBT), nie für alle: die Weltkarte lädt so ihre Kacheln.
+CSP = ("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
        "media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; "
        "frame-src 'none'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
@@ -50,9 +50,9 @@ SCHUTZ_KOPF = (
 # Plugins may allow extra connect-src targets for their own pages only: {"/plugins/<id>/": ("wss://…",)}.
 # Registered in the plugin's einrichten(), so it only applies while the plugin is active.
 CONNECT_ERLAUBT = {}
-# Single core pages a plugin extends (plugin.json "zentrale"): {"/exact/path": function() -> targets}. The path must
-# match exactly, never as a prefix ("/" would cover everything). The function is asked on every request and returns
-# nothing once the plugin is switched off.
+# Single core files a plugin (plugin.json "zentrale") or the world map module extends: {"/exact/path": function() ->
+# targets}. The path must match exactly, never as a prefix ("/" would cover everything). The function is asked on every
+# request and returns nothing once the plugin is switched off (map: with "Strikt lokal").
 CONNECT_SEITEN = {}
 
 

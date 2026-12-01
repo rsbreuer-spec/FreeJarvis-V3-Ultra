@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "leitstand": {
+      "command": "python",
+      "args": ["E:/Claude Code/Eigene Projekte/FreeJarvisV3Ultra/werkzeuge/leitstand-mcp/leitstand_mcp.py"],
+      "env": { "LEITSTAND_WERKZEUG": "gemini-cli" },
+      "timeout": 30000
+    }
+  },
+  "hooks": {
+    "SessionStart": [{ "matcher": "*", "hooks": [{ "name": "leitstand-start", "type": "command", "command": "python \"E:/Claude Code/Eigene Projekte/FreeJarvisV3Ultra/werkzeuge/leitstand-mcp/leitstand_melden.py\" hook --werkzeug gemini-cli", "timeout": 5000 }] }],
+    "BeforeAgent": [{ "matcher": "*", "hooks": [{ "name": "leitstand-weiter", "type": "command", "command": "python \"E:/Claude Code/Eigene Projekte/FreeJarvisV3Ultra/werkzeuge/leitstand-mcp/leitstand_melden.py\" hook --werkzeug gemini-cli", "timeout": 5000 }] }],
+    "AfterAgent": [{ "matcher": "*", "hooks": [{ "name": "leitstand-runde", "type": "command", "command": "python \"E:/Claude Code/Eigene Projekte/FreeJarvisV3Ultra/werkzeuge/leitstand-mcp/leitstand_melden.py\" hook --werkzeug gemini-cli", "timeout": 5000 }] }],
+    "Notification": [{ "matcher": "*", "hooks": [{ "name": "leitstand-wartet", "type": "command", "command": "python \"E:/Claude Code/Eigene Projekte/FreeJarvisV3Ultra/werkzeuge/leitstand-mcp/leitstand_melden.py\" hook --werkzeug gemini-cli", "timeout": 5000 }] }],
+    "SessionEnd": [{ "matcher": "*", "hooks": [{ "name": "leitstand-ende", "type": "command", "command": "python \"E:/Claude Code/Eigene Projekte/FreeJarvisV3Ultra/werkzeuge/leitstand-mcp/leitstand_melden.py\" hook --werkzeug gemini-cli", "timeout": 5000 }] }]
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "python \"E:/Claude Code/Eigene Projekte/FreeJarvisV3Ultra/werkzeuge/leitstand-mcp/leitstand_melden.py\" hook --werkzeug claude-code", "timeout": 10 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "python \"E:/Claude Code/Eigene Projekte/FreeJarvisV3Ultra/werkzeuge/leitstand-mcp/leitstand_melden.py\" hook --werkzeug claude-code", "async": true }] }],
+    "Notification": [{ "matcher": "permission_prompt|idle_prompt|agent_needs_input", "hooks": [{ "type": "command", "command": "python \"E:/Claude Code/Eigene Projekte/FreeJarvisV3Ultra/werkzeuge/leitstand-mcp/leitstand_melden.py\" hook --werkzeug claude-code", "async": true }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "python \"E:/Claude Code/Eigene Projekte/FreeJarvisV3Ultra/werkzeuge/leitstand-mcp/leitstand_melden.py\" hook --werkzeug claude-code", "async": true }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "python \"E:/Claude Code/Eigene Projekte/FreeJarvisV3Ultra/werkzeuge/leitstand-mcp/leitstand_melden.py\" hook --werkzeug claude-code", "timeout": 5 }] }]
+  }
+}

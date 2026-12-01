@@ -285,11 +285,12 @@ class GeraetePluginTest(HeimnetzBasis):
         offen = "connect-src 'self' wss://generativelanguage.googleapis.com;"
         for pfad in ("/", "/?x=1", "/index.html"):
             self.assertIn(offen, self.csp(pfad, handy), pfad)
-        andere = ("/einstellungen.html", "/einrichtung.html", "/gehirn.html", "/studio.html", "/welt.html",
+        andere = ("/einstellungen.html", "/einrichtung.html", "/gehirn.html", "/studio.html",
                   "/lizenz.html", "/koppeln.html", "/kern/chat.js", "/app/shell.js", "/api/status", "/nix.html",
                   "/plugins/anwesenheit/web/waechter.js")
         for pfad in andere:
             self.assertIn("connect-src 'self';", self.csp(pfad, handy), pfad)
+        self.assertNotIn("googleapis", self.csp("/welt.html", handy))     # the map page has its own, other targets
         try:
             self.schalten("geminilive", False)
             for pfad in ("/", "/index.html"):

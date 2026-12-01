@@ -227,9 +227,11 @@ registrieren(Werkzeug("arbeit_schreiben","Schreibt eine Textdatei in den Arbeits
 registrieren(Werkzeug("arbeit_lesen", "Liest eine Datei aus dem Arbeitsordner der Mission.",
                       {"datei": "Dateiname"}, _arbeit_lesen, "lesen", pflicht=("datei",)))
 registrieren(Werkzeug("arbeit_liste", "Zeigt die Dateien im Arbeitsordner der Mission.", {}, _arbeit_liste, "lesen"))
-registrieren(Werkzeug("wetter", "Wetter jetzt oder Vorhersage (bis 7 Tage) für den Wohnort oder einen anderen Ort.",
+registrieren(Werkzeug("wetter", "Für JEDE Frage nach Wetter, Regen, Schnee, Temperatur, Wind oder Vorhersage (heute "
+                      "bis 7 Tage, jeder Ort), nie websuche. Liefert je Tag Regenwahrscheinlichkeit und Niederschlagsmenge.",
                       {"ort": "nur wenn nach einem anderen Ort gefragt wird, z. B. München",
-                       "tag": "leer = jetzt; sonst morgen, übermorgen oder ein Wochentag"}, _wetter, "lesen",
+                       "tag": "leer = jetzt; morgen, übermorgen, ein Wochentag; woche = die nächsten Tage; wochenende"},
+                      _wetter, "lesen",
                       verfuegbar=lambda k: "wetter" in k.app.dienste and not k.s.get("strikt_lokal")))
 registrieren(Werkzeug("systemwerte", "CPU, Arbeitsspeicher, Festplatte, Laufzeit dieses PCs.", {}, _system, "lesen"))
 registrieren(Werkzeug("gedaechtnis_lesen", "Was Jarvis sich über den Nutzer gemerkt hat.",
@@ -237,7 +239,7 @@ registrieren(Werkzeug("gedaechtnis_lesen", "Was Jarvis sich über den Nutzer gem
                       _gedaechtnis, "lesen", nur_lokal=True, verfuegbar=lambda k: "gedaechtnis" in k.app.dienste and
                       (not k.cloud or k.s.get("gedaechtnis_cloud"))))
 registrieren(Werkzeug("websuche", "Sucht aktuell im Internet (Preise, Nachrichten, Öffnungszeiten, Fakten) und liefert "
-                      "Treffer mit Quellen.", {"begriff": "wenige Suchbegriffe"}, _websuche, "aussen",
+                      "Treffer mit Quellen. Nicht für Wetter oder Vorhersagen: dafür das Werkzeug wetter.", {"begriff": "wenige Suchbegriffe"}, _websuche, "aussen",
                       pflicht=("begriff",), fremd=True,
                       verfuegbar=lambda k: "websuche" in k.app.dienste and k.app.dienste["websuche"].an(k.s)
                       and not k.privat))

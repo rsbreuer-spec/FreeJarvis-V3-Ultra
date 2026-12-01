@@ -138,7 +138,7 @@ class ImBrowser(unittest.TestCase):
         r = subprocess.run([NODE, os.path.join(WURZEL, "tests", "weckruf.js")], capture_output=True, timeout=120)
         ausgabe = (r.stdout + r.stderr).decode("utf-8", "replace")
         self.assertEqual(r.returncode, 0, ausgabe)
-        self.assertEqual(ausgabe.count("ok: "), 8, ausgabe)
+        self.assertEqual(ausgabe.count("ok: "), 9, ausgabe)
 
 
 if __name__ == "__main__":

@@ -64,11 +64,14 @@ def system(s, gedaechtnis_text=None, kontext=(), jetzt=None, team=(), delegieren
         p.append("Zusätzliche Anweisungen deines Nutzers zu deiner Persönlichkeit: " + persona)
     p.append("Behaupte nie, dass du etwas ausgeführt hast, wenn es unten nicht als erledigt steht.")
     if suche == "claude":
-        p.append("Du kannst das Web durchsuchen. Nutze es für aktuelle Fragen und nenne die Quelle in Worten.")
+        p.append("Du kannst das Web durchsuchen. Nutze es für aktuelle Fragen und nenne die Quelle in Worten. Für Wetter "
+                 "nie suchen: Wetterdaten bekommst du vom Programm.")
     elif suche == "marke":
         p.append("Du kannst eine Websuche anfordern. Brauchst du für die Antwort aktuelle Informationen aus dem Internet, "
                  "antworte mit GENAU einer Zeile und sonst nichts: [suche: wenige Suchbegriffe]. Danach bekommst du die "
-                 "Suchergebnisse. Für Smalltalk und Allgemeinwissen suchst du nicht.")
+                 "Suchergebnisse. Für Smalltalk und Allgemeinwissen suchst du nicht. Für Wetter nie Webseiten suchen: "
+                 "Stehen unten keine Wetterdaten, fordere genau [suche: Wetter ORT] an, dann liefert das Programm die "
+                 "Vorhersage selbst.")
     else:
         p.append("Du hast keinen Internetzugang. Für aktuelle Ereignisse sag ehrlich, dass dein Wissen einen Stand hat.")
     if gedaechtnis_text is None:
@@ -118,8 +121,8 @@ def teilen(nachrichten, n=20):
     for m in nachrichten or []:
         rolle = "assistant" if m.get("rolle") == "assistant" else "user"
         text = str(m.get("text") or "").strip()[:6000]
-        if not text:
-            continue
+        if not text or (rolle == "assistant" and m.get("unvollstaendig") and len(text) < 40):
+            continue                # e.g. "Ja," cut off by hanging up: a small local model repeats it as its answer
         eigen = "%s|%s|%s" % (rolle, m.get("zeit"), text)
         marke = hashlib.sha256((davor + "\n" + eigen).encode("utf-8", "replace")).hexdigest()[:16]
         davor = eigen

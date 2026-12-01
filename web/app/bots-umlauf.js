@@ -73,14 +73,15 @@
   }
 
   /* A bot of a plugin. o: {id: "plugin:<name>", name, rolle, farbe, form, abzeichen, klick({x, y, r})}. Returns
-     {setzen({zeile, punkt})}: zeile is the status in its card, punkt the colour of the dot for news ("" = none). */
+     {setzen({zeile, punkt}), entfernen()}: zeile is the status in its card, punkt the colour of the dot for news ("" = none). */
   J.botAnmelden = function (o) {
     let b = B.liste.find((x) => x.id === o.id);
     if (!b) { b = neuerBot(o.id, Math.PI * 0.75, 1.2, 0); B.liste.push(b); }
     b.plugin = { klick: o.klick, abzeichen: o.abzeichen || "Plugin", zeile: "", punkt: "" };
     b.cfg = { id: o.id, name: o.name, rolle: o.rolle, farbe: o.farbe, form: o.form };
     b.rgb = F.rgbOf(o.farbe); b.weg = false; b.kipp = 0;
-    return { setzen: (s) => { Object.assign(b.plugin, s); } };
+    // entfernen(): the bot fades out (e.g. a tool of the Leitstand that stopped working); botAnmelden brings it back
+    return { setzen: (s) => { Object.assign(b.plugin, s); }, entfernen: () => { b.weg = true; } };
   };
 
   function treffer(x, y) {

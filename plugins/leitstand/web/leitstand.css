@@ -1,0 +1,76 @@
+/* Leitstand plugin: the window in the Zentrale (container "fenster", app/zentrale.css) and its dock entry. */
+.dock > .dock-leitstand .ls-zahl { position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: var(--warn); color: #1a1200; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; pointer-events: none; }
+.dock > .dock-leitstand .ls-zahl[hidden] { display: none; }
+
+.w-leitstand .ls-zaehler { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.w-leitstand .ls-chip { display: inline-flex; align-items: baseline; gap: 5px; padding: 3px 9px; border: 1px solid var(--rand); border-radius: 999px; background: var(--flaeche-2); }
+.w-leitstand .ls-chip b { font-size: 15px; font-variant-numeric: tabular-nums; }
+.w-leitstand .ls-chip.warn { border-color: var(--warn); }
+.w-leitstand .ls-chip.warn b { color: var(--warn); }
+.w-leitstand .ls-leiste { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+.w-leitstand .ls-filter { display: flex; gap: 4px; }
+.kachel .w-leitstand .ls-filter .knopf.klein { width: auto; }
+.w-leitstand .ls-filter [aria-pressed="true"] { border-color: var(--akzent-mittel); background: var(--akzent-weich); color: var(--akzent-glanz); }
+.w-leitstand .ls-leiste input { flex: 1 1 120px; min-width: 0; }
+.w-leitstand .ls-leer[hidden] { display: none; }
+
+.w-leitstand .ls-projekte { display: grid; gap: 10px; align-items: start; }
+@container fenster (min-width: 560px) { .w-leitstand .ls-projekte { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); } }
+.w-leitstand .ls-projekt { border: 1px solid var(--rand); border-radius: 10px; padding: 10px 12px; background: var(--flaeche-2); min-width: 0; }
+.w-leitstand .ls-projekt.dich { border-color: var(--warn); box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 30%, transparent); }
+.w-leitstand .ls-projekt h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.w-leitstand .ls-projekt.dich > header small { color: var(--warn); font-weight: 700; }
+.w-leitstand .ls-kopfzeile { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.w-leitstand .ls-kopfzeile small, .w-leitstand .ls-zustand { white-space: nowrap; font-size: 12px; }
+.w-leitstand p { margin: 3px 0 0; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.w-leitstand .ls-teil { margin-top: 10px; }
+.w-leitstand h4 { margin: 0 0 4px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--leise); }
+
+/* decisions for the user: the loudest thing in the card */
+.w-leitstand .ls-entscheidung { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--warn); border-left-width: 3px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 9%, transparent); }
+.w-leitstand .ls-entscheidung strong { display: inline-flex; align-items: center; gap: 5px; color: var(--warn); font-size: 13px; }
+.w-leitstand .ls-entscheidung .ic { width: 15px; height: 15px; }
+.w-leitstand .ls-entscheidung > small { display: block; margin-top: 6px; font-size: 11px; }
+.w-leitstand .ls-entscheidung .knopf { margin-top: 6px; }
+.kachel .w-leitstand .ls-entscheidung .knopf.klein { width: auto; }
+.w-leitstand .ls-optionen { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; }
+.w-leitstand .ls-optionen li { padding: 2px 8px; border: 1px solid var(--rand-stark); border-radius: 6px; font-size: 12px; }
+
+.w-leitstand .ls-werkzeug { padding: 6px 0; border-top: 1px solid var(--rand); }
+.w-leitstand .ls-werkzeug:first-of-type { border-top: 0; }
+.w-leitstand .ls-werkzeug strong { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
+.w-leitstand .ls-punkt { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.w-leitstand .ls-werkzeug > small { display: block; margin-top: 2px; font-size: 11px; }
+.w-leitstand .ls-aufgabe { color: var(--text); font-weight: 500; }
+.w-leitstand .ls-grund { color: var(--warn); }
+.w-leitstand .ls-ergebnis { color: var(--leise); }
+.w-leitstand .ls-zustand { padding: 1px 7px; border-radius: 6px; border: 1px solid var(--rand); }
+.w-leitstand .z-arbeitet .ls-zustand { border-color: var(--akzent-mittel); color: var(--akzent-glanz); }
+.w-leitstand .z-wartet .ls-zustand { border-color: var(--warn); color: var(--warn); }
+.w-leitstand .z-fehler .ls-zustand { border-color: var(--gefahr); color: var(--gefahr); }
+.w-leitstand .z-still .ls-zustand, .w-leitstand .z-beendet .ls-zustand { color: var(--leise); }
+
+.w-leitstand .ls-pruefung + .ls-pruefung { margin-top: 6px; }
+.w-leitstand .ls-pruefung strong { font-size: 13px; }
+.w-leitstand .ls-einig { font-size: 11px; padding: 1px 7px; border-radius: 6px; white-space: nowrap; }
+.w-leitstand .ls-einig.ja { border: 1px solid var(--akzent-mittel); color: var(--akzent-glanz); }
+.w-leitstand .ls-einig.nein { border: 1px solid var(--warn); color: var(--warn); font-weight: 700; }
+.kachel .w-leitstand ul { list-style: none; margin: 2px 0 0; padding: 0; font-size: 12px; }
+.w-leitstand .ls-pruefung li, .w-leitstand .ls-naechste li { display: flex; justify-content: space-between; gap: 8px; padding: 1px 0; }
+.w-leitstand .ls-pruefung li span { display: inline-flex; align-items: center; gap: 4px; }
+.w-leitstand .ls-pruefung li .ic { width: 13px; height: 13px; }
+.w-leitstand .ls-pruefung li small, .w-leitstand .ls-naechste li small { color: var(--leise); text-align: right; overflow-wrap: anywhere; }
+.w-leitstand .e-bestanden .ic { color: var(--akzent-glanz); }
+.w-leitstand .e-fehlgeschlagen { color: var(--gefahr); }
+.w-leitstand .e-hinweise .ic { color: var(--warn); }
+.w-leitstand .ls-naechste li span { overflow-wrap: anywhere; }
+.w-leitstand .ls-naechste li small { flex: none; }
+
+.w-leitstand .ls-verlauf { margin-top: 10px; font-size: 12px; }
+.w-leitstand .ls-verlauf summary { cursor: pointer; color: var(--leise); }
+.w-leitstand .ls-verlauf li { display: flex; gap: 8px; padding: 2px 0; }
+.w-leitstand .ls-verlauf li small { flex: none; font-variant-numeric: tabular-nums; color: var(--leise); }
+.w-leitstand .ls-verlauf li span { overflow-wrap: anywhere; }
+@media (min-width: 900px) {
+  #w-leitstand:not(.fest) { max-height: calc(100vh - 180px); }
+}

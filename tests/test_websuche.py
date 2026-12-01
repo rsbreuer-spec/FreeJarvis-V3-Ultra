@@ -342,7 +342,11 @@ class SuchTest(ChatBasis):
         self.assertFalse(fremd)
         self.assertTrue(text.startswith("WEBSUCHE fehlgeschlagen"))
         self.assertIn("HTTP 429", text)
-        self.assertIn("kein Tavily-Schlüssel", text)
+        weg = "Einstellungen → Websuche → „Tavily: Zugangsschlüssel“"
+        self.assertEqual(websuche.TAVILY_WEG, weg)
+        self.assertIn("fehlt der Tavily-Schlüssel: " + weg, text)
+        self.assertIn("Nenn ihm genau diesen Weg", text)
+        self.assertIn(weg, self.ereignisse[-1]["text"])
         self.assertIn("Für OpenRouter ist kein Schlüssel", text)
 
     def test_beide_dienste_fehlen(self):

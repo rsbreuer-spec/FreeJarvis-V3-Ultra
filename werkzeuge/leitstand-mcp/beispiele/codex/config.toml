@@ -1,0 +1,19 @@
+# Auszug für ~/.codex/config.toml (oder .codex/config.toml in einem vertrauenswürdigen Projekt)
+# Wichtig: "notify" muss oben stehen, vor der ersten [Tabelle].
+notify = ["python", "E:/Claude Code/Eigene Projekte/FreeJarvisV3Ultra/werkzeuge/leitstand-mcp/leitstand_melden.py", "codex"]
+
+[mcp_servers.leitstand]
+command = "python"
+args = ["E:/Claude Code/Eigene Projekte/FreeJarvisV3Ultra/werkzeuge/leitstand-mcp/leitstand_mcp.py"]
+
+[mcp_servers.leitstand.env]
+LEITSTAND_WERKZEUG = "codex"
+
+# Optional statt "notify": die Codex-Hooks (stdin-JSON wie bei Claude Code). Danach in Codex /hooks öffnen und
+# die Hooks als vertrauenswürdig markieren.
+# [[hooks.SessionStart]]
+# [[hooks.SessionStart.hooks]]
+# type = "command"
+# command = "python \"E:/Claude Code/Eigene Projekte/FreeJarvisV3Ultra/werkzeuge/leitstand-mcp/leitstand_melden.py\" hook --werkzeug codex"
+# timeout = 10
+# (gleich für UserPromptSubmit, PermissionRequest, Stop; SessionEnd mit timeout = 3)

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "leitstand": {
+      "type": "local",
+      "command": ["python", "E:/Claude Code/Eigene Projekte/FreeJarvisV3Ultra/werkzeuge/leitstand-mcp/leitstand_mcp.py"],
+      "enabled": true,
+      "environment": { "LEITSTAND_WERKZEUG": "opencode" }
+    }
+  }
+}

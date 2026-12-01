@@ -1,0 +1,9 @@
+{
+  "id": "mailbot",
+  "name": "Mail-Bot",
+  "version": "0.1.0",
+  "autor": "rsbreuer-spec",
+  "beschreibung": "Räumt dein Gmail-Postfach auf: sortiert Mails in Ordner „Jarvis/…“, legt offensichtliche Werbung in den Papierkorb und merkt sich Regeln für die Werbe-Absender. Erst Vorschau, geändert wird nach deinem „Ja, machen“. Die Einordnung macht nur die lokale KI. Er sendet nie, löscht nie endgültig und legt keine Weiterleitung an.",
+  "mindest_version": "3.0.0",
+  "zentrale": ["mailbot.js"]
+}

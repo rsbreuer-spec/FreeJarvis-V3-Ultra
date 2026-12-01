@@ -85,6 +85,9 @@ class Filter(object):
             j = self.puffer.find("]")
             if j < 0:
                 grenze = 4500 if self.puffer[:5].lower() == "[bot:" else 300    # Bot-Aufgaben dürfen lang sein
+                if ende and "\n" not in self.puffer.strip() and any(rx.match(self.puffer.strip() + "]") for rx in MARKEN.values()):
+                    self.puffer = self.puffer.strip() + "]"      # the answer ended before "]" (seen with Bonsai)
+                    continue
                 if ende or len(self.puffer) > grenze:
                     out.append(self.puffer)
                     self.puffer = ""

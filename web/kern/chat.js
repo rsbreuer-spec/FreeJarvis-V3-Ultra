@@ -110,6 +110,14 @@
       $("nachrichten").appendChild(fig);
     }
     else if (e.typ === "faehigkeit") hinweis("Fähigkeit: " + e.name);
+    else if (e.typ === "karte_flug") {
+      const box = hinweis("Weltkarte: " + e.name, false, "welt");
+      if (!e.offen) {
+        // the open map flies by itself; otherwise open it. Without a click the browser may block that, then the link stays.
+        window.open("/welt.html", "jarvis-welt");
+        box.append(" · ", J.el("a", { href: "/welt.html", target: "jarvis-welt" }, "Weltkarte öffnen"));
+      }
+    }
     else if (e.typ === "fakten" && window.JarvisSinne) window.JarvisSinne.fakten(e);
     else if (e.typ === "diagramm" && window.JarvisSinne) window.JarvisSinne.diagramm(e);
     else if (e.typ === "freigabe_abgelehnt") hinweis("Ohne Mensch abgelehnt: " + e.text, true);
@@ -453,10 +461,10 @@
     return true;
   }
 
-  async function vorlesen(text, index) {
+  async function vorlesen(text, index, fremd) {
     const u = document.getElementById("untertitel");
     if (u) u.textContent = text.length > 240 ? text.slice(0, 237) + " …" : text;
-    if (live()) return;
+    if (live() || fremd) return;                       // fremd: the asking voice (Gemini Live) says it itself
     if (Sprecher.aktiv) { Sprecher.ende(text); return; }
     if (!text || (werte.stimme === "aus" && !zurufWer)) { vorlesenEnde(); return; }
     if (!botStimme && (werte.stimme === "elevenlabs" || mitPiper()) && gespraech && index !== undefined) {
@@ -539,18 +547,27 @@
     if (opt.signal) { if (opt.signal.aborted) abbruch.abort(); else opt.signal.addEventListener("abort", () => abbruch.abort()); }
     zustand("denken");
     blase("user", text);
+    // the chosen model is waking up (app/wach.js): the question waits instead of failing or being cancelled
+    if (window.JarvisWach) await window.JarvisWach.warten(abbruch.signal, opt.zwischen);
     let ziel = null;
     fuellZaehler = 0; antwortDa = false; botStimme = null;
     Sprecher.start();
     const fuellStart = setTimeout(() => fuellsatz("start"), 1200);
     let fertigGemeldet = false;
     try {
-      const r = await fetch("/api/chat", {
+      const anfrage = () => fetch("/api/chat", {
         method: "POST", cache: "no-store",
         headers: { "Content-Type": "application/json", "X-Jarvis": "1" },
         body: JSON.stringify(Object.assign(gespraech ? { text, gespraech } : { text }, opt.gesprochen ? { gesprochen: true, mund: mundName() } : {})),
         signal: abbruch.signal,
       });
+      let r = await anfrage();
+      if (r.status === 404 && gespraech) {
+        // the conversation is gone (deleted, or Jarvis restarted with "Chats speichern" off): go on in a new one
+        console.warn("Gespräch " + gespraech + " nicht mehr da, neues Gespräch");
+        gespraech = null;
+        r = await anfrage();
+      }
       if (!r.ok || !r.body) {
         const j = await r.json().catch(() => ({}));
         ergebnis.fehler = j.fehler || "Fehler " + r.status;
@@ -587,7 +604,7 @@
           if (e.t === "bot" && e.phase === "start" && (fuellsatz("bot") || true)) hinweis("Bot " + e.name + " arbeitet (" + (e.cloud ? "Cloud" : "lokal") + ", " + e.modell + ") …", false, "bot");
           else if (e.t === "bot" && e.phase === "ende") hinweis("Bot " + e.name + (e.ok ? " fertig" : " mit Fehler") + " nach " + e.dauer + " s", !e.ok, "bot");
           else if (e.t === "fehler") { ergebnis.fehler = e.text || "Fehler"; hinweis(e.text, true); fertigGemeldet = true; Sprecher.fertig = true; zustand("bereit"); }
-          else if (e.t === "fertig") { ergebnis.text = e.text || ""; fertigGemeldet = true; vorlesen(e.text, e.index); }
+          else if (e.t === "fertig") { ergebnis.text = e.text || ""; fertigGemeldet = true; vorlesen(e.text, e.index, opt.fremd); }
         }
       }
     } catch (x) {
@@ -608,9 +625,11 @@
   // answer text, rejects with the error.
   async function fragen(text, opt) {
     opt = opt || {};
-    if (abbrecher) abbrecher.abort();
-    for (let i = 0; laeuft && i < 100; i++) await new Promise((fertig) => setTimeout(fertig, 30));
-    const r = await senden(text, { gesprochen: true, signal: opt.signal, zwischen: opt.zwischen });
+    // While the chosen model wakes up (app/wach.js) the earlier question is kept and answered first, not cancelled
+    const wach = !!(window.JarvisWach && window.JarvisWach.laedt());
+    if (abbrecher && !wach) abbrecher.abort();
+    for (let i = 0; laeuft && i < (wach ? 6000 : 100); i++) await new Promise((fertig) => setTimeout(fertig, 30));
+    const r = await senden(text, { gesprochen: true, signal: opt.signal, zwischen: opt.zwischen, fremd: true });
     if (r.fehler && !r.text) throw new Error(r.fehler);
     return r.text;
   }

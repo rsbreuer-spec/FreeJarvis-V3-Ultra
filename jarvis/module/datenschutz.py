@@ -70,8 +70,9 @@ def uebersicht(app, s):
     if "wetter" in app.dienste:
         zeile("Wetter", "welt", "aus (Strikt lokal)." if strikt else "nur der Ortsname geht an Open-Meteo.", not strikt)
     if s.get("welt_an") and not strikt:
-        zeile("Nachrichten & Weltkarte", "welt", "Nachrichten-Feeds, Live-Daten und Kartenkacheln (OpenStreetMap sieht deine "
-              "IP und den Kartenausschnitt) kommen aus dem Internet.", True)
+        zeile("Nachrichten & Weltkarte", "welt", "Nachrichten-Feeds, Live-Daten und Karte kommen aus dem Internet. "
+              "OpenFreeMap, NASA und RainViewer sehen deine IP und den Kartenausschnitt, die Flugdienste den abgefragten "
+              "Bereich.", True)
     if s.get("websuche") and not strikt:
         if s.get("suche_dienst") in ("duckduckgo", "openrouter"):
             ersatz = ["Tavily"] if s.get("tavily_key") else []

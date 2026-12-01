@@ -238,6 +238,7 @@
     log("treffer", { score: Math.round(wert * 1000) / 1000, schwelle: (s.werte || {}).schwelle, stimme });
     const grund = s.ton ? hindernis(lage()) : "es wird gerade nicht zugehört";
     if (grund) return log("treffer.ignoriert", { grund });
+    if (window.JarvisWach) window.JarvisWach.pruefen("weckwort");       // asleep? wake it now (wach.js)
     if (!lage().live) return klassisch();
     if (s.sprechend) {                                        // Jarvis is reading out loud: that was probably him
       aus("Treffer");                                         // the worker stops after a hit

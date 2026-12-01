@@ -131,7 +131,8 @@ SUCHEN = (
     "Internet: Für alles, was aktuell sein muss oder du nicht sicher weißt (Preise, Nachrichten, Öffnungszeiten, "
     "Ergebnisse, Termine, Produkte), benutze das Werkzeug websuche, statt aus dem Gedächtnis zu antworten. Reichen die "
     "Treffer nicht, öffne einen davon mit seite_lesen. Sag vorher kurz, dass du nachschaust, und nenne die Quelle kurz "
-    "in Worten, ohne Adressen vorzulesen. Klappt es nicht, sag das ehrlich.")
+    "in Worten, ohne Adressen vorzulesen. Klappt es nicht, sag das ehrlich. Für Wetter, Regen, Temperatur und "
+    "Vorhersage nimmst du immer das Werkzeug wetter, nie websuche.")
 
 # The voice only ("Gemini Live = mouth"): the model chosen in the header thinks, Gemini hears and reads out. Google has
 # no verbatim text-to-speech mode for Live and no forced tool call, so this works by instruction; live-kern.js also

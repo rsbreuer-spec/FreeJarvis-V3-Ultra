@@ -1,0 +1,41 @@
+/* Mail-Bot plugin: the window in the Zentrale. The window is the container "fenster" (app/zentrale.css). */
+.w-mailbot .mb-stand:not(:empty) { margin-bottom: 8px; }
+/* minmax(0, 1fr): a long subject line must be cut off, not widen the whole window */
+.w-mailbot .mb-inhalt { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.w-mailbot p { margin: 4px 0 0; font-size: 13px; line-height: 1.4; }
+.w-mailbot .warnzeile { margin: 0; }
+.w-mailbot .mb-hinweis { margin: 0; color: var(--leise); }
+.w-mailbot .mb-plan { border: 1px solid var(--rand); border-left: 3px solid var(--akzent); border-radius: 8px; padding: 8px 10px; background: var(--flaeche-2); font-size: 13px; }
+.w-mailbot .mb-plan > small { display: block; font-size: 11px; }
+.kachel .w-mailbot ul { list-style: none; margin: 6px 0 4px; padding: 0; font-size: 12px; }
+.w-mailbot .mb-ordner li { display: flex; justify-content: space-between; gap: 8px; }
+.w-mailbot .mb-ordner li b { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.w-mailbot .mb-absender { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-top: 8px; max-height: 30vh; overflow: auto; }
+.w-mailbot .mb-absender > small { font-weight: 600; }
+.w-mailbot .mb-absender label { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; border-top: 1px solid var(--rand); cursor: pointer; }
+.w-mailbot .mb-absender input { flex: none; margin-top: 3px; accent-color: var(--akzent); }
+.w-mailbot .mb-absender label > span { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.w-mailbot .mb-absender label small { font-size: 11px; }
+.w-mailbot .mb-betreff { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; }
+.w-mailbot .mb-mehr { margin-top: 6px; }
+.w-mailbot .mb-mehr > summary { cursor: pointer; font-size: 12px; }
+.w-mailbot .mb-mehr > small { display: block; font-size: 11px; }
+.w-mailbot .mb-mails { max-height: 30vh; overflow: auto; }
+.w-mailbot .mb-mails li { display: flex; flex-direction: column; padding: 4px 0; border-top: 1px solid var(--rand); overflow-wrap: anywhere; }
+.w-mailbot .mb-mails li b { font-weight: 600; }
+.w-mailbot .mb-mails li small.weg { color: var(--warn); }
+.w-mailbot .mb-liste li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 2px 0; }
+.w-mailbot .mb-liste li span { overflow-wrap: anywhere; min-width: 0; }
+.kachel .w-mailbot .mb-liste .knopf.klein { width: auto; flex: none; margin-top: 0; padding: 3px 9px; }
+/* „Ja, machen“ / „Nein“ stay in sight while a long preview scrolls */
+.w-mailbot .mb-wahl { display: flex; flex-wrap: wrap; gap: 6px; position: sticky; bottom: 0; padding-bottom: 4px; background: var(--grund); }
+.kachel .w-mailbot .mb-wahl .knopf.klein { width: auto; flex: 1 1 110px; }
+.w-mailbot .mb-letzter small { display: block; }
+.kachel .w-mailbot .mb-letzter .knopf.klein { margin-top: 4px; }
+.w-mailbot .mb-fuss { display: block; font-size: 11px; }
+@media (min-width: 900px) {
+  /* wider than the other windows until the user sizes it (an inline width then wins); a long preview scrolls */
+  #w-mailbot { width: min(340px, calc(100vw - 16px)); }
+  /* the content, not the window, is limited: app/widgets.js folds in a window whose content is taller than the screen */
+  #w-mailbot:not(.fest) .inhalt { max-height: calc(100vh - 220px); overflow: auto; scrollbar-width: thin; }
+}

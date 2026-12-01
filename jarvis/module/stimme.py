@@ -154,6 +154,12 @@ OPTIONEN = [
            "Nur auf Knopfdruck, nach jeder Antwort wieder zuhören oder dauernd zuhören. "
            "Die Spracherkennung des Browsers nutzt einen Online-Dienst (Chrome/Edge) und ist bei „Strikt lokal“ gesperrt.",
            wahl=["aus", "nach_antwort", "immer"], namen={"aus": "nur auf Knopfdruck", "nach_antwort": "nach jeder Antwort", "immer": "immer"}),
+    Option("gespraech_folge_sekunden", "int", 8, G, "Gesprächsmodus: auf eine Folgefrage warten (Sekunden)",
+           "Nach „Hey Jarvis“ oder einem Klick hört Jarvis nach jeder Antwort so lange noch einmal zu, ohne Weckwort. "
+           "„Das war’s“ oder „Danke, tschüss“ beendet sofort. 0 = aus. Gilt, wenn das Mikrofon auf „nur auf "
+           "Knopfdruck“ steht.", minimum=0, maximum=60),
+    Option("gespraech_ton", "bool", True, G, "Gesprächsmodus: leiser Ton",
+           "Ein Ton, wenn Jarvis wieder zuhört, und zwei fallende, wenn das Gespräch vorbei ist."),
     Option("weckwort_an", "bool", False, G, "Nur auf Weckwort reagieren", "Jarvis reagiert nur, wenn das Wort fällt."),
     Option("weckwort", "text", "Jarvis", G, "Weckwort", max_laenge=30),
     Option("browser_stimme", "text", "", G, "Browser-Stimme", "Name der Stimme. Leer = Standard des Browsers.", max_laenge=120),

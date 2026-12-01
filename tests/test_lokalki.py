@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -209,6 +210,70 @@ class LokalKiTest(ServerTest):
         self.assertEqual(self.m.prozesse(boese), [])
 
     # ------------------------------------------------------------------ Bonsai-Harness (no process is really started)
+    # POST /api/plugin/lokalki/wecken: one tiny request wakes a sleeping llama-server, nothing else is touched
+
+    def wecken(self, schlaeft=False, bereit=True, laeuft=True):
+        server = _Server()
+        server.schlaeft = schlaeft
+
+        gestartet = []
+
+        class Faden(object):                    # the wake-up runs after the answer, here instead of in a thread
+            def __init__(self, target, args, **kw):
+                self.target, self.args = target, args
+
+            def start(self):
+                gestartet.append(self)
+        with mock.patch.object(self.m, "prozesse", return_value=[{"pid": 42, "ram_mb": 700}] if laeuft else []), \
+                mock.patch.object(self.m, "bereit", return_value=bereit), mock.patch.object(self.m, "gpu", return_value=None), \
+                mock.patch.object(self.m.netz, "anfrage", side_effect=server.anfrage), \
+                mock.patch.object(self.m, "threading", types.SimpleNamespace(Thread=Faden)), mock.patch.object(self.m, "aufwaermen") as warm:
+            s, _, j = self.post("/api/plugin/lokalki/wecken", {})
+            for f in gestartet:
+                f.target(*f.args)
+            if gestartet:
+                _, _, nachher = self.get("/api/plugin/lokalki/status")
+                self.assertFalse(nachher["weckt"], "done: the status no longer says it wakes")
+        self.assertEqual(s, 200, j)
+        return j, warm
+
+    def test_schlafender_server_wird_geweckt(self):
+        j, warm = self.wecken(schlaeft=True)
+        self.assertTrue(j["schlief"])
+        warm.assert_called_once()
+        self.assertEqual(warm.call_args[0][0], "http://127.0.0.1:8099/v1")
+        self.assertTrue(j["weckt"], "the wake-up runs in the background")
+
+    def test_ladender_server_wird_geweckt(self):
+        j, warm = self.wecken(bereit=False)
+        self.assertTrue(j["schlief"])
+        warm.assert_called_once()
+
+    def test_wacher_server_bleibt_unberuehrt(self):
+        j, warm = self.wecken()
+        self.assertFalse(j["schlief"])
+        warm.assert_not_called()
+
+    def test_cloud_oder_gestoppt_wird_nie_geweckt(self):
+        self.app.einstellungen.aendern({"anbieter": "gemini", "modell": ""})
+        j, warm = self.wecken(schlaeft=True)
+        self.assertFalse(j["schlief"])
+        self.setUp()
+        j, _ = self.wecken(laeuft=False, bereit=False)
+        self.assertFalse(j["schlief"])
+        warm.assert_not_called()
+
+    def test_aufwaermen_fragt_einen_token(self):
+        antwort = mock.MagicMock()
+        antwort.__enter__.return_value.read.return_value = b"{}"
+        with mock.patch.object(self.m.netz, "oeffnen", return_value=antwort) as oeffnen:
+            self.m.aufwaermen("http://127.0.0.1:8099/v1", "bonsai-2.5-27b", "Du bist Jarvis.")
+        url, erlaubt, body = oeffnen.call_args[0][:3]
+        self.assertEqual(url, "http://127.0.0.1:8099/v1/chat/completions")
+        self.assertEqual(erlaubt, (self.m.netz.PC,))
+        self.assertEqual(body["max_tokens"], 1)
+        self.assertEqual(body["messages"][0], {"role": "system", "content": "Du bist Jarvis."})
+
     def harness(self, daten, popen_fehler=None):
         with mock.patch.object(self.m.sys, "platform", "win32"), \
                 mock.patch.object(self.m.subprocess, "Popen", side_effect=popen_fehler) as popen:

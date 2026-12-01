@@ -74,6 +74,11 @@
   J.werAnzeige = function (l) {
     if (!l.gehirn) return { text: "", titel: "", art: "" };
     const mund = l.mund ? l.mund + " spricht" : "stumm";
+    if (l.wach === "laedt") {                                // the local model wakes up (app/wach.js)
+      return { text: l.gehirn + " lädt … · " + mund, art: "laedt",
+        titel: l.gehirn + " hat geschlafen und lädt gerade wieder in die Grafikkarte. Deine Frage wartet und wird gleich beantwortet." };
+    }
+    if (l.wach === "bereit") return { text: l.gehirn + " bereit · " + mund, art: "bereit", titel: l.gehirn + " ist wach." };
     if (l.selbst) {
       return { text: "Gemini Live denkt · " + mund, art: "selbst",
         titel: "Im Sprachgespräch antwortet Gemini Live selbst (Einstellung „Gemini denkt selbst“), nicht " + l.gehirn
@@ -89,7 +94,8 @@
     const f = (r.favoriten || []).find((x) => x.anbieter === r.anbieter && x.modell === r.modell);
     return (f && f.name) || r.modell || "";
   };
-  const wer = { gehirn: "", mund: "", selbst: false, zuruf: "" };
+  const wer = { gehirn: "", mund: "", selbst: false, zuruf: "", wach: "" };
+  window.addEventListener("jarvis-gehirn-wach", (e) => { wer.wach = (e.detail || {}).zustand || ""; werZeigen(); });
   // a voice called by name (kern/chat.js) speaks instead of the chosen one until the conversation pauses
   window.addEventListener("jarvis-stimme-zuruf", (e) => {
     const s = (e.detail || {}).stimme;

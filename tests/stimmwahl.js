@@ -74,6 +74,10 @@ assert.deepStrictEqual([selbst.text, selbst.art], ["Gemini Live denkt · Charon 
 assert.ok(selbst.titel.includes("nicht Bonsai 27B"));
 assert.strictEqual(anzeige({ gehirn: "Bonsai 27B", mund: "", selbst: false }).text, "Bonsai 27B denkt · stumm");
 assert.strictEqual(anzeige({ gehirn: "", mund: "Anton" }).text, "", "nothing before the model list is known");
+const laedt = anzeige({ gehirn: "Bonsai 27B", mund: "Charon", wach: "laedt" });
+assert.deepStrictEqual([laedt.text, laedt.art], ["Bonsai 27B lädt … · Charon spricht", "laedt"]);
+assert.ok(laedt.titel.includes("wartet"));
+assert.strictEqual(anzeige({ gehirn: "Bonsai 27B", mund: "Jette", wach: "bereit" }).text, "Bonsai 27B bereit · Jette spricht");
 assert.strictEqual(w.Jarvis.gehirnName({ anbieter: "openai", modell: "bonsai-2.5-27b",
   favoriten: [{ anbieter: "openai", modell: "bonsai-2.5-27b", name: "Bonsai 27B" }] }), "Bonsai 27B");
 assert.strictEqual(w.Jarvis.gehirnName({ anbieter: "claude", modell: "claude-sonnet-5-5", favoriten: [] }), "claude-sonnet-5-5");

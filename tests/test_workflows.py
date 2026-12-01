@@ -163,7 +163,9 @@ class Ausfuehren(ChatBasis):
     # ------------------------------------------------------------------ Weltkarte
     def test_welt_ebene_eingaben(self):
         self.einstellen(welt_an=True)
-        for q in ("typ=boese", "typ=flugzeuge", "typ=flugzeuge&lat=95&lon=0", "typ=flugzeuge&lat=a&lon=b"):
+        for q in ("typ=boese", "typ=flugzeuge", "typ=flugzeuge&lat=50&lon=8", "typ=flugzeuge&sued=a&west=0&nord=1&ost=1",
+                  "typ=flugzeuge&sued=60&west=0&nord=50&ost=1", "typ=flugzeuge&sued=0&west=nan&nord=1&ost=1",
+                  "typ=flugzeuge&sued=0&west=0&nord=1&ost=inf"):
             s, _, _ = self.get("/api/welt/ebene?" + q)
             self.assertEqual(s, 400, q)
         self.einstellen(strikt_lokal=True)

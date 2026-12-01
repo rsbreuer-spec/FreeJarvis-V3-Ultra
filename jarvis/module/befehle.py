@@ -56,8 +56,11 @@ ZAHL = {"ein": 1, "eine": 1, "einer": 1, "einem": 1, "zwei": 2, "drei": 3, "vier
         "dreißig": 30, "dreissig": 30, "vierzig": 40, "fünfzig": 50, "sechzig": 60, "halbe": 0.5}
 BRIEF_RE = re.compile(r"\b(bist du da|bist du wach|wach auf|aufwachen|briefing|lagebericht|status ?bericht|status bitte|"
                       r"guten morgen|moin|melde dich)\b")
-WETTER_RE = re.compile(r"wetter|regnet|\bregen\b|schnee|grad (draußen|draussen)|temperatur|draußen|draussen|regenschirm|"
-                       r"\bjacke\b|sonnig|sonne scheint")
+WETTER_RE = re.compile(r"wetter|\bregne(?:t|n)?\b|\bregnerisch|\bregen\b|regenwahrscheinlich|niederschlag|"
+                       r"\bschauer\b|gewitter|schnee|\bschnei(?:t|en)\b|\bfrost\b|glatteis|grad (draußen|draussen)|temperatur|"
+                       r"draußen|draussen|regenschirm|\bschirm\b|\bjacke\b|sonnig|sonne scheint|scheint die sonne|"
+                       r"\bwindig\b|\bstürmisch\b|wie (?:warm|kalt|heiß) (?:wird|ist|bleibt|soll)|"
+                       r"\bwird es (?:[\w]+ ){0,4}(?:warm|kalt|heiß|nass|trocken)\b")
 SYS_RE = re.compile(r"\b(system|cpu|prozessor|arbeitsspeicher|ram|festplatte|auslastung|speicherplatz|rechner)\b")
 TIMER_RE = re.compile(r"(?:in|nach|für|auf)\s+(\d+(?:[.,]\d+)?|" + "|".join(ZAHL) + r")\s*(sekunden?|sek|minuten?|min|stunden?|std)\b")
 OEFFNEN_RE = re.compile(r"\b(öffne|oeffne|öffnen|mach .* auf|geh auf|gehe auf|zeig mir die seite|ruf .* auf|starte)\b")
@@ -296,6 +299,13 @@ class Befehle(object):
         bericht = waechter.zur_frage(text, s) if waechter and not e.aktionen else ""
         if bericht:
             e.hinzu(kontext=bericht)
+            return e
+
+        leitstand = self.app.dienste.get("leitstand")             # plugin: „Was machen die Agenten?“
+        bericht = leitstand.zur_frage(text, s) if leitstand and not e.aktionen else ""
+        if bericht:
+            e.hinzu(kontext=bericht)
+            e.fremd = True                                         # the reports were written by the tools
             return e
 
         welt = self.app.dienste.get("welt")

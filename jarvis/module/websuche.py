@@ -32,6 +32,7 @@ from jarvis.ki import anbieter, privat
 from jarvis.kern import netz
 from jarvis.kern.einstellungen import Option
 
+TAVILY_WEG = "Einstellungen → Websuche → „Tavily: Zugangsschlüssel“"    # where the key is entered
 NAME = "websuche"
 TITEL = "Websuche"
 G = "websuche"
@@ -317,7 +318,8 @@ class Websuche(object):
             except SuchFehler as e:
                 grund = SuchFehler("%s Auch die Ersatzsuche ging nicht: %s" % (grund, e))
         else:
-            grund = SuchFehler("%s Für die kostenlose Ersatzsuche ist kein Tavily-Schlüssel eingetragen." % grund)
+            grund = SuchFehler("%s Für die kostenlose Ersatzsuche fehlt der Tavily-Schlüssel: %s "
+                               "(kostenloses Konto auf app.tavily.com)." % (grund, TAVILY_WEG))
         if not s.get("suche_openrouter_ersatz"):
             raise SuchFehler("%s Die bezahlte Ersatzsuche über OpenRouter ist ausgeschaltet." % grund)
         if not s.get("openrouter_key"):
@@ -364,7 +366,7 @@ class Websuche(object):
     def _tavily(self, s, begriff, n):
         key = (s.get("tavily_key") or "").strip()
         if not key:
-            raise SuchFehler("Kein Tavily-Schlüssel eingetragen (Einstellungen, Websuche).")
+            raise SuchFehler("Kein Tavily-Schlüssel eingetragen: %s." % TAVILY_WEG)
         # "basic" costs one free credit; "advanced", which auto_parameters may pick on its own, costs two
         body = {"query": begriff, "max_results": n, "search_depth": "basic", "auto_parameters": False,
                 "include_answer": False, "include_raw_content": False}
@@ -477,12 +479,20 @@ class Websuche(object):
         fundstellen: a set that receives the result addresses (the page tool opens those without asking)."""
         if privat.erkennen(begriff, s.get("privat_woerter")):
             return "WEBSUCHE nicht ausgeführt: Der Suchbegriff enthält private Daten. Sag das dem Nutzer kurz.", False
+        wetter = self.app.dienste.get("wetter")
+        daten = wetter.statt_suche(begriff) if wetter else None      # a forecast comes from Open-Meteo, not from pages
+        if daten:
+            senden({"t": "aktion", "typ": "suche", "text": "Wetter von Open-Meteo statt Websuche"})
+            return daten, False
         senden({"t": "aktion", "typ": "suche", "text": "Websuche: " + begriff[:60]})
         try:
             erg = self.suchen(s, begriff)
         except SuchFehler as e:
-            senden({"t": "aktion", "typ": "suche", "text": "Websuche fehlgeschlagen"})
-            return "WEBSUCHE fehlgeschlagen (%s). Sag dem Nutzer ehrlich, dass die Suche nicht geklappt hat." % e, False
+            fehlt = TAVILY_WEG in str(e)
+            senden({"t": "aktion", "typ": "suche", "text": "Websuche fehlgeschlagen" + (
+                ". Tavily-Schlüssel eintragen unter " + TAVILY_WEG if fehlt else "")})
+            return ("WEBSUCHE fehlgeschlagen (%s). Sag dem Nutzer ehrlich, dass die Suche nicht geklappt hat.%s" % (
+                e, " Nenn ihm genau diesen Weg für den Tavily-Schlüssel: %s." % TAVILY_WEG if fehlt else ""), False)
         treffer = erg["treffer"]
         begriff = _sauber(begriff, 200)
         if not treffer:

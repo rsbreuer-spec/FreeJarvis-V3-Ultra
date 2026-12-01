@@ -24,11 +24,15 @@
     homeassistant: "Lampen und andere Geräte über Home Assistant schalten. Nur nötig, wenn du das benutzt.",
     pc: "Was Jarvis auf diesem PC darf: welche Ordner er sehen und welche Programme er starten darf.",
     mail: "Jarvis liest deine Mails und schreibt Entwürfe. Verschicken kann er nie.",
+    mailbot: "Der Mail-Bot räumt dein Gmail-Postfach auf und kreist auf der Startseite als Bot um die Mitte; ein Klick "
+      + "öffnet sein Fenster mit Vorschau und Bericht. Er sendet nie und löscht nie endgültig.",
     sehen: "Damit Jarvis Fotos von Kamera oder Bildschirm versteht („Was siehst du?“) und dich oder deine Hand erkennt. "
       + "Im Gespräch mit Gemini Live reicht der Kamera-Knopf: Dort sieht Gemini selbst.",
     anwesenheit: "Der Raumwächter merkt über die Webcam, ob jemand da ist, und begrüßt bekannte Gesichter.",
     systemwaechter: "Der Wächter beobachtet den PC im Hintergrund und kreist auf der Startseite als Bot um die Mitte; "
       + "ein Klick auf ihn öffnet sein Fenster. Fremdes tut er nur nach deinem Klick auf „Ja, machen“.",
+    leitstand: "Deine Coding-Werkzeuge melden hier, woran sie arbeiten, was sie geprüft haben und wo du entscheiden musst. "
+      + "Jarvis zeigt das nur an (Dock → Leitstand) und schickt den Werkzeugen nie etwas.",
     twitch: "Jarvis antwortet im Chat deines Twitch-Streams. Nur nötig, wenn du streamst.",
     kosten: "Wie viel die KI aus dem Internet im Monat kosten darf. Die lokale KI kostet nichts.",
     datenschutz: "Was deinen PC verlassen darf. Unten siehst du, wie es gerade ist.",

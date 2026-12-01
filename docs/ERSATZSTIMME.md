@@ -30,6 +30,21 @@ Antworten kommen in diesem Weg von der KI, die gerade eingestellt ist. Ohne Inte
 4. Jeder fertige Satz geht sofort an `POST /api/stimme`; die lokale Stimme erzeugt ihn. Datum, Uhrzeit, Einheiten und
    einige Namen werden vorher sprechbar geschrieben (`jarvis/kern/sprechtext.py`).
 
+## Gesprächsmodus (Folgefragen ohne Weckwort)
+
+Gilt für den klassischen Weg, wenn das Mikrofon auf „nur auf Knopfdruck“ steht (`web/app/stimme.js`). Hat „Hey Jarvis“
+oder ein Klick eine Frage geöffnet, bleibt das Mikrofon zu, solange Jarvis denkt oder spricht. Danach wartet er 0,35 s
+(Echo), gibt einen leisen Ton und hört 8 Sekunden lang auf die nächste Frage (`gespraech_folge_sekunden`, 0 = aus;
+Ton: `gespraech_ton`). Der Kopf zeigt „Hört zu“. Ein begonnener Satz wird zu Ende gehört.
+
+Das Gespräch endet durch Stille, eine Verabschiedung ohne Frage („Das war's“, „Danke, tschüss“, „Stopp“; sie geht
+nicht an die KI), einen Klick auf den Orb oder nach 20 Folgefragen. Solange es läuft, ist das Weckwort aus; während
+Jarvis spricht, unterbricht „Hey Jarvis“ wie bisher. Die Raumkamera bleibt bis zum Gesprächsende geliehen. Was in dem
+Fenster gesagt wird, auch von anderen oder vom Fernseher, geht wie jede Frage an die gewählte KI.
+
+Log in `daten/logs/weckwort.log`: `folge.offen`, `folge.frage` (nur die Länge), `folge.ende` mit Grund `stille`,
+`abschied`, `knopf`, `live`, `mikro` oder `grenze`.
+
 ## Liste „Stimme“ im Kopf der Zentrale
 
 Neben der Modellauswahl; schreibt nur Einstellungen und lädt die Seite neu.

@@ -11,8 +11,8 @@
     ["allgemein", "allgemein", "Allgemein"], ["ki", "ki", "KI & Modelle"], ["lokalki", "tempo", "Lokale KI (Bonsai)"], ["persona", "persona", "Persönlichkeit"], ["aussehen", "aussehen", "Aussehen"],
     ["stimme", "stimme", "Stimme & Mikrofon"], ["geminilive", "sprache", "Gemini Live (Sprache)"], ["gedaechtnis", "gehirn", "Gedächtnis"], ["befehle", "befehle", "Befehle & Links"],
     ["bots", "team", "Bots (dein KI-Team)"], ["agenten", "agenten", "Missionen"], ["zeitplaene", "zeitplaene", "Zeitpläne"], ["claudecode", "code", "Claude Code & Projekte"], ["websuche", "suche", "Websuche"],
-    ["welt", "welt", "Nachrichten & Welt"], ["homeassistant", "haus", "Home Assistant"], ["pc", "pc", "PC-Steuerung"], ["mail", "mail", "Mail"],
-    ["sehen", "auge", "Kamera, Gesicht, Gesten"], ["anwesenheit", "check", "Raumwächter"], ["systemwaechter", "schild", "Systemwächter"],["twitch", "stream", "Twitch"], ["kosten", "euro", "Kosten"], ["datenschutz", "schild", "Datenschutz"],
+    ["welt", "welt", "Nachrichten & Welt"], ["homeassistant", "haus", "Home Assistant"], ["pc", "pc", "PC-Steuerung"], ["mail", "mail", "Mail"], ["mailbot", "mail", "Mail-Bot"],
+    ["sehen", "auge", "Kamera, Gesicht, Gesten"], ["anwesenheit", "check", "Raumwächter"], ["systemwaechter", "schild", "Systemwächter"], ["leitstand", "agenten", "Leitstand"],["twitch", "stream", "Twitch"], ["kosten", "euro", "Kosten"], ["datenschutz", "schild", "Datenschutz"],
     ["netz", "netz", "Netz"], ["_gedaechtnis", "notiz", "Notizen verwalten"], ["_gesichter", "gesicht", "Gesichter verwalten"],
     ["_geraete", "handy", "Geräte (Handy)"], ["_tempo", "tempo", "Tempo & Hardware"], ["_plugins", "plugin", "Updates & Plugins"],
     ["_ueber", "info", "Über & Lizenz"],
@@ -894,14 +894,57 @@
     if (/^https:\/\/(www\.)?paypal\.(com|me)\//.test(SPENDEN_URL)) spende.appendChild(J.mitIcon("a", { class: "knopf", href: SPENDEN_URL, target: "_blank", rel: "noopener noreferrer" }, "herz", "Spenden über PayPal"));
     else spende.appendChild(J.el("p", { class: "leise" }, "Spendenlink über PayPal folgt in Kürze."));
     box.appendChild(spende);
-    box.appendChild(J.el("p", { class: "leise" }, "Mitgelieferte Bibliotheken: Leaflet (BSD-2), face-api.js (MIT), MediaPipe (Apache 2.0). Kartendaten © OpenStreetMap-Mitwirkende."));
+    box.appendChild(J.el("p", { class: "leise" }, "Mitgelieferte Bibliotheken: MapLibre GL JS (BSD-3), satellite.js (MIT), face-api.js (MIT), MediaPipe (Apache 2.0). Karte: OpenFreeMap © OpenMapTiles, Daten © OpenStreetMap-Mitwirkende."));
+    inhalt.appendChild(box);
+  }
+
+  // ---------- Leitstand (plugin): one key per coding tool. Shown once; Jarvis keeps only its SHA-256. Only on the PC.
+  async function bereichLeitstand() {
+    if (status.geraet) return;
+    const r = await J.api("/api/plugin/leitstand/schluessel");
+    if (aktiv !== "leitstand" || !r.ok) return;
+    const inhalt = $("inhalt"), box = J.el("div", { class: "koppeln glas leitstand-schluessel" }), ziel = J.el("div");
+    box.append(J.mitIcon("h3", { class: "mit-ic" }, "schild", "Werkzeuge verbinden"),
+      J.el("p", { class: "leise" }, "Jedes Werkzeug bekommt einen eigenen Schlüssel. Er wird nur einmal angezeigt, Jarvis speichert nur "
+        + "einen Fingerabdruck davon. Meldungen nimmt Jarvis nur von diesem PC an. Anleitung je Werkzeug: " + r.anleitung));
+    async function erzeugen(id) {
+      const a = await J.api("/api/plugin/leitstand/schluessel", { werkzeug: id, aktion: "neu" });
+      ziel.replaceChildren();
+      if (!a.ok) { ziel.appendChild(J.el("p", { class: "fehler" }, a.fehler || "Nicht erzeugt.")); return; }
+      const kopie = J.el("button", { type: "button", class: "knopf klein leer" }, "Kopieren");
+      kopie.addEventListener("click", () => navigator.clipboard.writeText(a.schluessel).then(() => J.toast("Kopiert."), () => J.toast("Bitte von Hand kopieren.", true)));
+      ziel.append(J.el("p", {}, "Schlüssel für " + a.werkzeug + " (nur jetzt sichtbar):"), J.el("code", { class: "code-gross" }, a.schluessel), kopie,
+        J.el("p", { class: "leise" }, "Am einfachsten im Terminal: python werkzeuge\leitstand-mcp\leitstand_melden.py einrichten " + a.werkzeug
+          + ", dann den Schlüssel einfügen. Er landet in %APPDATA%\leitstand-mcp\konfig.json, nie in einem Projekt."));
+    }
+    for (const w of r.werkzeuge) {
+      const z = J.el("div", { class: "eintrag" });
+      const neu = J.el("button", { type: "button", class: "knopf klein leer" }, "Neu erzeugen");
+      const weg = J.el("button", { type: "button", class: "knopf klein gefahr" }, "Löschen");
+      neu.addEventListener("click", () => erzeugen(w.id));
+      weg.addEventListener("click", async () => {
+        if (!confirm("Schlüssel für " + w.name + " löschen? Das Werkzeug kann danach nichts mehr melden.")) return;
+        await J.api("/api/plugin/leitstand/schluessel", { werkzeug: w.id, aktion: "loeschen" });
+        zeigen("leitstand");
+      });
+      z.append(J.el("div", { class: "text" }, w.name + " · erstellt " + w.erstellt + " · " + (w.zuletzt ? "zuletzt gemeldet " + w.zuletzt : "noch nichts gemeldet")), neu, weg);
+      box.appendChild(z);
+    }
+    const wahl = J.el("select", { "aria-label": "Werkzeug" });
+    for (const v of r.vorschlaege) wahl.appendChild(J.el("option", { value: v.id }, v.name));
+    wahl.appendChild(J.el("option", { value: "" }, "Anderes …"));
+    const eigen = J.el("input", { type: "text", maxlength: 31, placeholder: "name-des-werkzeugs", "aria-label": "Name des Werkzeugs", hidden: true });
+    wahl.addEventListener("change", () => { eigen.hidden = !!wahl.value; });
+    const los = J.el("button", { type: "button", class: "knopf" }, "Schlüssel erzeugen");
+    los.addEventListener("click", () => erzeugen(wahl.value || eigen.value.trim().toLowerCase()));
+    box.append(J.el("label", { class: "feld" }, "Werkzeug"), wahl, eigen, los, ziel);
     inhalt.appendChild(box);
   }
 
   function zeigen(id) {
     aktiv = id;
     document.querySelectorAll("#reiter button").forEach((b) => b.classList.toggle("aktiv", b.dataset.id === id));
-    if (id === "bots") { bereichSchema(); bereichBots(); } else if (id === "_gedaechtnis") bereichNotizen(); else if (id === "_gesichter") bereichGesichter(); else if (id === "_geraete") bereichGeraete(); else if (id === "_tempo") bereichTempo(); else if (id === "_ueber") bereichUeber(); else if (id === "_plugins") bereichPlugins(); else bereichSchema();
+    if (id === "bots") { bereichSchema(); bereichBots(); } else if (id === "leitstand") { bereichSchema(); bereichLeitstand(); } else if (id === "_gedaechtnis") bereichNotizen(); else if (id === "_gesichter") bereichGesichter(); else if (id === "_geraete") bereichGeraete(); else if (id === "_tempo") bereichTempo(); else if (id === "_ueber") bereichUeber(); else if (id === "_plugins") bereichPlugins(); else bereichSchema();
     try { sessionStorage.setItem("jarvis-reiter", id); } catch (e) { /* egal */ }
   }
 

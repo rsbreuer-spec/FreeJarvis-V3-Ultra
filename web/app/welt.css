@@ -1,11 +1,35 @@
 /* Project FreeJarvis · © Max Kröner · Lizenz: PolyForm Noncommercial 1.0.0 (siehe LICENSE) */
-#karte { background: var(--grund); }
-html[data-schema="dunkel"] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9); }
-.leaflet-container { font: inherit; }
-.leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--grund-2); color: var(--text); border: 1px solid var(--rand); }
-.leaflet-control-zoom a { background: var(--grund-2) !important; color: var(--text) !important; }
-.leaflet-control-attribution { background: color-mix(in srgb, var(--grund) 70%, transparent) !important; color: var(--leise) !important; }
-.leaflet-control-attribution a { color: var(--leise) !important; }
-.leaflet-control-zoom { margin-top: 80px !important; }
+/* the sky around the globe; MapLibre's own stylesheet sets position: relative on the container, hence the id */
+#karte { position: fixed; background: radial-gradient(ellipse at center, #0d1b2c 0%, #02050a 70%); }
+.maplibregl-map { font: inherit; }
+.maplibregl-popup-content { background: var(--grund-2); color: var(--text); border: 1px solid var(--rand); padding: 10px 28px 10px 12px; }
+.maplibregl-popup-close-button { color: var(--leise); font-size: 18px; padding: 0 8px; }
+.maplibregl-popup-anchor-bottom .maplibregl-popup-tip, .maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip, .maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip { border-top-color: var(--grund-2); }
+.maplibregl-popup-anchor-top .maplibregl-popup-tip, .maplibregl-popup-anchor-top-left .maplibregl-popup-tip, .maplibregl-popup-anchor-top-right .maplibregl-popup-tip { border-bottom-color: var(--grund-2); }
+.maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: var(--grund-2); }
+.maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: var(--grund-2); }
+.maplibregl-popup { z-index: 3; }
+.maplibregl-ctrl-top-left { margin-top: 74px; }
+.maplibregl-ctrl-group { background: var(--grund-2); }
+.maplibregl-ctrl-group button span { filter: invert(1) brightness(.9); }
+.maplibregl-ctrl-attrib { background: color-mix(in srgb, var(--grund) 70%, transparent) !important; color: var(--leise); max-width: calc(100vw - 360px); }
+.maplibregl-ctrl-attrib a { color: var(--leise) !important; }
 #news li, #videos li { line-height: 1.35; }
 #news small, #videos small { color: var(--leise); }
+
+/* altitude colours of the planes */
+#legende { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--leise); }
+#legende[hidden] { display: none; }
+#legende li { display: flex; align-items: center; gap: 5px; margin: 0; }
+#legende i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+
+/* looks: filters on the finished picture, so they cost the graphics card little */
+#looks { display: flex; flex-wrap: wrap; gap: 6px; }
+#looks button[aria-pressed="true"] { border-color: var(--akzent); box-shadow: 0 0 8px var(--akzent); }
+#karte[data-look="nacht"] .maplibregl-canvas { filter: brightness(1.7) grayscale(1) sepia(1) hue-rotate(62deg) saturate(3.2) contrast(1.05); }
+#karte[data-look="waerme"] .maplibregl-canvas { filter: url(#look-waerme); }
+#karte[data-look="roehre"] .maplibregl-canvas { filter: brightness(1.15) saturate(1.35) contrast(1.12) drop-shadow(0 0 2px rgba(90, 220, 255, .45)); }
+#scanlinien { position: fixed; inset: 0; z-index: 2; pointer-events: none;
+  background: repeating-linear-gradient(to bottom, transparent 0 2px, rgba(0, 0, 0, .28) 2px 3px), radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, .55) 100%); }
+#scanlinien[hidden] { display: none; }
+.filter-vorrat { position: absolute; width: 0; height: 0; }

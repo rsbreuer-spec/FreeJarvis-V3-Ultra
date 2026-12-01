@@ -45,6 +45,7 @@ class Dateien(unittest.TestCase):
     def test_kein_innerhtml_mit_daten(self):
         for datei in ("kern/chat.js", "kern/sinne.js", "kern/einstellungen.js", "kern/gesten.js", "app/shell.js",
                       "app/orb.js", "app/stimme.js", "app/widgets.js", "app/gehirn.js", "app/studio.js", "app/welt.js",
+                      "app/welt-karte.js", "app/welt-himmel.js",
                       "app/buehne.js", "app/koppeln.js", "app/formen.js", "app/bots-umlauf.js", "app/einrichtung.js",
                       "app/einrichtung-start.js", "app/einrichtung-stimme.js"):
             js = lesen(*datei.split("/"))
@@ -85,8 +86,8 @@ class Dateien(unittest.TestCase):
 
     def test_karte_popups_ohne_html(self):
         js = lesen("app", "welt.js")
-        self.assertNotRegex(js, r"bindPopup\(\s*['\"`]", "Popups nur mit DOM-Elementen, nie mit HTML-Text")
-        self.assertIn('referrerPolicy: "strict-origin-when-cross-origin"', js)
+        self.assertNotIn("setHTML", js, "Popups nur mit DOM-Elementen, nie mit HTML-Text")
+        self.assertIn("setDOMContent", js)
 
     def test_robust_auf_allen_seiten(self):
         # Live-Befunde 4b: Netzfehler dürfen keine unbehandelten Fehler werfen, shell.js läuft auch ohne Zentrale,

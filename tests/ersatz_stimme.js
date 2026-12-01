@@ -70,7 +70,11 @@ async function browser(opt = {}) {
         const status = opt.stimmeStatus ? opt.stimmeStatus(daten) : 200;
         return { ok: status === 200, status, blob: async () => ({ text: daten.text }), headers: { get: () => "1" } };
       }
+      if (o.signal && o.signal.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
+      const status = opt.chatStatus ? opt.chatStatus(daten) : 200;
+      if (status !== 200) return { ok: false, status, json: async () => ({ ok: false, fehler: "Gespräch nicht gefunden." }) };
       t.gesendet.push(daten.text);
+      t.chat = (t.chat || []).concat([daten]);
       const zeilen = (opt.antwort || []).map((z) => JSON.stringify(z) + "\n");
       return { ok: true, body: { getReader: () => ({ read: async () => (zeilen.length ? { value: Buffer.from(zeilen.shift()), done: false } : { done: true }) }) } };
     },
@@ -287,6 +291,30 @@ const FAELLE = {
     t.finde("mikro").klick();
     await warten();
     assert.strictEqual(t.liveKlicks, 1);
+  },
+  async "a conversation that is gone (404) is not a dead end: the question goes on in a new one"() {
+    const t = await browser({ skripte: ["web/kern/chat.js"], antwort: [{ t: "gespraech", id: "g1" }, { t: "fertig", text: "Ja.", index: 1 }],
+      chatStatus: (d) => (d.gespraech === "g1" ? 404 : 200) });
+    await t.w.JarvisChat.senden("Eins");
+    const r = await t.w.JarvisChat.senden("Zwei");
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(r)), { text: "Ja.", fehler: "" });
+    assert.deepStrictEqual(t.chat.map((d) => [d.text, d.gespraech]), [["Eins", undefined], ["Zwei", undefined]]);
+  },
+  async "the chosen model wakes up: a spoken question waits, a second one does not cancel it, Gemini Live says the answers itself"() {
+    const t = await browser({ skripte: ["web/kern/chat.js"], antwort: [{ t: "fertig", text: "Ja, ich sehe dich.", index: 1 }] });
+    let wach = null, laedt = true;
+    const warten2 = new Promise((ok) => { wach = ok; });
+    const zwischen = [];
+    t.w.JarvisWach = { laedt: () => laedt, warten: (signal, z) => { if (z) z("Moment, ich werd grad wach …"); return warten2; } };
+    const eins = t.w.JarvisChat.fragen("Siehst du mich?", { zwischen: (s) => zwischen.push(s) });
+    await warten();
+    const zwei = t.w.JarvisChat.fragen("Und jetzt?", {});
+    await warten();
+    assert.deepStrictEqual([t.gesendet, zwischen], [[], ["Moment, ich werd grad wach …"]], "nothing goes out before the model is awake");
+    laedt = false; wach();
+    assert.deepStrictEqual([await eins, await zwei], ["Ja, ich sehe dich.", "Ja, ich sehe dich."]);
+    assert.deepStrictEqual(t.gesendet, ["Siehst du mich?", "Und jetzt?"], "both answered, in order");
+    assert.deepStrictEqual(t.gesagt, [], "the asking voice reads it, not the page (no computer voice)");
   },
   async "reading out: Piper speaks sentence by sentence while the answer is still coming"() {
     const t = await browser({ skripte: ["web/kern/chat.js"], antwort: [

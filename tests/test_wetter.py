@@ -6,11 +6,12 @@ import tempfile
 import threading
 import unittest
 import urllib.parse
+from unittest import mock
 
 from test_chat import ChatBasis
 
 from jarvis.agenten import schleife
-from jarvis.module import wetter
+from jarvis.module import befehle, wetter
 
 SONNTAG = datetime.date(2026, 11, 29)
 
@@ -42,6 +43,34 @@ class Saetze(unittest.TestCase):
                           ("Wetter am Samstag", "samstag"), ("Wetter nächsten Montag", "nächsten montag"),
                           ("Regnet es am Montagmorgen", "montag"), ("Wie ist das Wetter?", "")):
             self.assertEqual(wetter.tag_aus_satz(satz), tag, satz)
+
+    def test_mehrere_tage(self):
+        for satz, tag in (("Soll es in den nächsten Tagen regnen?", "woche"), ("Wie warm wird es diese Woche?", "woche"),
+                          ("Regnet es die nächsten drei Tage?", "woche"), ("Wetter für die nächsten 3 Tage", "woche"),
+                          ("Wird es am Wochenende kalt?", "wochenende"), ("Wettervorhersage für Montag", "montag"),
+                          ("Wettervorhersage für morgen", "morgen"), ("Wetter nächsten Montag", "nächsten montag")):
+            self.assertEqual(wetter.tag_aus_satz(satz), tag, satz)
+        for wort in ("woche", "Wochenende", "nächste Tage", "7 Tage", "Tage", "vorhersage"):
+            self.assertTrue(wetter.zeitraum(wort), wort)
+        for wort in ("", "heute", "morgen", "Samstag", "2026-12-01"):
+            self.assertEqual(wetter.zeitraum(wort), "", wort)
+
+    def test_regenfragen_werden_erkannt(self):
+        for satz in ("Kannst du mir sagen, ob es in den nächsten Tagen in Vaihingen an der Enz regnen soll?",
+                     "Wird es am Wochenende kalt?", "Brauche ich morgen einen Schirm?", "Wie warm wird es heute?",
+                     "Gibt es Frost?", "Schneit es morgen?", "Ist es windig?", "Wie viel Niederschlag kommt?"):
+            self.assertTrue(befehle.WETTER_RE.search(satz.lower()), satz)
+        for satz in ("Mach den Bildschirm heller", "Was ist die Regel dafür?", "Wie wird es mit dem Projekt?",
+                     "Erzähl mir was über warme Küche"):
+            self.assertIsNone(befehle.WETTER_RE.search(satz.lower()), satz)
+
+    def test_ort_aus_suchworten(self):
+        for begriff, ort in (("Wetter Vaihingen an der Enz Vorhersage", "Vaihingen an der Enz"),
+                             ("Regenwahrscheinlichkeit Frankfurt am Main morgen", "Frankfurt am Main"),
+                             ("Wetter in Ulm am Wochenende", "Ulm"), ("Wetterbericht heute", ""),
+                             ("Wettervorhersage 71665 Vaihingen an der Enz Dezember", "71665 Vaihingen an der Enz"),
+                             ("München Wetter 7 Tage", "München")):
+            self.assertEqual(wetter.ort_aus_suche(begriff), ort, begriff)
 
     def test_tag_versatz(self):
         for tag, erwartet in (("", (0, "")), (None, (0, "")), ("heute", (0, "")), ("Morgen", (1, "morgen")),
@@ -127,6 +156,7 @@ class Abruf(ChatBasis):
                     "hourly": {"time": stunden, "temperature_2m": [6.0] * 24, "weather_code": [71] * 24,
                                "precipitation_probability": [30] * 24, "is_day": [1] * 17 + [0] * 7},
                     "daily": {"time": tage, "weather_code": [3] + [61] * 7, "temperature_2m_max": list(range(9, 17)),
+                              "precipitation_sum": [0.2] + [2.4] * 7,
                               "temperature_2m_min": list(range(8)), "precipitation_probability_max": [40] + [80] * 7,
                               "wind_speed_10m_max": [20] * 8}}
         wetter.netz.json_anfrage = antwort
@@ -200,6 +230,50 @@ class Abruf(ChatBasis):
         self.assertEqual((self.gesucht, self.abrufe), ([], []))
         self.assertEqual(self.w.ort_setzen("Ulm"), "Der Wetter-Ort ist jetzt Ulm.")
         self.assertEqual(self.gesucht, [])
+
+    def test_vorhersage_ueber_mehrere_tage(self):
+        r = self.w.jetzt("München", "woche")
+        self.assertEqual((r["ort"], r["tag"], len(r["mehrere"])), ("München", "in den nächsten Tagen", 7))
+        self.assertEqual([t["name"] for t in r["mehrere"][:2]], ["heute", "morgen"])
+        text = wetter.satz(r)
+        for teil in ("Wettervorhersage für München in den nächsten Tagen", "heute (", "morgen (",
+                     "Regenwahrscheinlichkeit 80 Prozent", "2,4 mm Niederschlag", "eine Websuche ist dafür nicht nötig"):
+            self.assertIn(teil, text)
+        kurz = wetter.kurzsatz(r)
+        self.assertIn("Niederschlag wahrscheinlich: morgen leichter Regen, 80 Prozent, 2,4 Millimeter", kurz)
+        self.assertIn("Temperaturen von 0 bis 15 Grad", kurz)
+        self.assertEqual(len(self.w.jetzt("München", "nächste 3 Tage")["mehrere"]), 4)
+        ende = self.w.jetzt("München", "wochenende")["mehrere"]
+        self.assertTrue(1 <= len(ende) <= 2)
+        self.assertTrue(all(datetime.date.fromisoformat(t["datum"]).weekday() >= 5 for t in ende))
+        self.assertIn("precipitation_sum", self.abrufe[0]["daily"][0])
+        trocken = dict(r, mehrere=[dict(t, regen=10, menge=0.0) for t in r["mehrere"]])
+        self.assertIn("eher trocken", wetter.kurzsatz(trocken))
+
+    def test_die_frage_landet_beim_wetter_nicht_bei_der_suche(self):
+        self.einstellen(websuche=True, sparmodus=False)
+        with mock.patch.object(self.app.dienste["websuche"], "suchen") as suchen:
+            self.chat("Kannst du mir sagen, ob es in den nächsten Tagen in Vaihingen an der Enz regnen soll?")
+        suchen.assert_not_called()
+        system = self.ki.an("/api/chat")[0]["body"]["messages"][0]["content"]
+        self.assertIn("Wettervorhersage für Vaihingen an der Enz in den nächsten Tagen", system)
+        self.assertIn("Für Wetter nie Webseiten suchen", system)
+
+    def test_verlangte_wettersuche_wird_zur_vorhersage(self):
+        self.einstellen(websuche=True, sparmodus=False)
+        self.ki.folge = {"/api/chat": ["[suche: Wetter Vaihingen Enz Vorhersage]", "Morgen regnet es."]}
+        with mock.patch.object(self.app.dienste["websuche"], "suchen") as suchen:
+            ev = self.chat("Sag mir mal, wie das draussen so wird")
+        suchen.assert_not_called()
+        self.assertEqual(self.typ(ev, "fertig")[0]["text"], "Morgen regnet es.")
+        self.assertIn("Wetter von Open-Meteo statt Websuche", [e.get("text") for e in self.typ(ev, "aktion")])
+        self.assertIn("Wettervorhersage für Vaihingen an der Enz",
+                      self.ki.an("/api/chat")[1]["body"]["messages"][0]["content"])
+
+    def test_andere_suchen_bleiben_suchen(self):
+        for begriff in ("Wetterstation kaufen", "Regenjacke Preis", "Wetter Berlin letzte Woche",
+                        "Backofen Temperatur Pizza", "Wetter Xyzhausen"):
+            self.assertIsNone(self.w.statt_suche(begriff), begriff)
 
     def test_werkzeug_mit_ort_und_tag(self):
         ordner = tempfile.mkdtemp(prefix="jarvis-test-wetter-")

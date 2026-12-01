@@ -151,11 +151,15 @@ class AnwesenheitTest(ServerTest):
         erwartet = {
             "waechter": ["Wächter an", "Jarvis, Wächter an!", "Hey Jarvis, schalte den Wächter bitte ein.",
                          "Raumwächter an", "Raum-Wächter einschalten", "Mach den Wächter an", "Privatmodus aus",
-                         "Starte den Wächter", "Wächter an, Jarvis"],
+                         "Starte den Wächter", "Wächter an, Jarvis", "Kannst du den Wächter einschalten?"],
             "privat": ["Privatmodus", "Privat-Modus an", "Jarvis, Privatmodus.", "Wächter aus", "Geh in den Privatmodus",
-                       "Schalt mal den Wächter aus", "Schalte den Privatmodus ein", "Wächtermodus aus"],
+                       "Schalt mal den Wächter aus", "Schalte den Privatmodus ein", "Wächtermodus aus",
+                       # spoken to Live on 01.12. and not understood before
+                       "Ahm, stell den Wächter aus.", "Ich möchte, dass du deine Wächter ausstellst.",
+                       "Ähm, also Privatmodus an"],
             None: ["Wächter nicht an", "Ist der Wächter an?", "Systemwächter aus", "Was macht der Privatmodus?",
-                   "Wächter an und Licht aus", "Erzähl mir vom Wächter", "Licht aus", "privat", ""],
+                   "Wächter an und Licht aus", "Erzähl mir vom Wächter", "Licht aus", "privat", "",
+                   "Ähm, der Wächter ist aus, oder?", "Ich möchte wissen, ob der Wächter aus ist"],
         }
         for modus, saetze in erwartet.items():
             for satz in saetze:

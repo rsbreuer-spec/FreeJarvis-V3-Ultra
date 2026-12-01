@@ -41,6 +41,7 @@
     mikroCtx: null, mikroStrom: null, ausCtx: null, analyse: null, naechste: 0, quellen: [],
     bildStrom: null, bildTimer: null, bildArt: null, bildNr: 0, pegelEin: 0, bildRahmen: 0, zustand: "aus",
     sek: { ein: 0, aus: 0, bild: 0 }, usd: 0, kostenTimer: null, laufend: new Map(),
+    halten: new Set(),                     // ids in laufend that ask the chosen model: hanging up does not cancel them
     offen: { nutzer: false, jarvis: false },
     t0: 0, mess: {},                       // diagnostic log: start of the call and what happened already
     uebernahme: null, puffer: null,        // wake word call: its microphone, and the sound Gemini has not got yet
@@ -333,7 +334,8 @@
     const text = String((call.args && call.args.text) || "").trim() || z.gehoert.trim();
     const neuGehoert = z.gehoert.trim();
     z.gehoert = "";
-    if (z.letzte && gleich(z.letzte.text) === gleich(text) && Date.now() - z.letzte.um < DOPPELT_MS && !neuGehoert) {
+    const gleicheWorte = z.letzte && gleich(z.letzte.text) === gleich(text);
+    if (gleicheWorte && (!z.letzte.fertig || (Date.now() - z.letzte.um < DOPPELT_MS && !neuGehoert))) {
       const erste = z.letzte;
       const antwort = await erste.antwort;
       log("mund.doppelt", { nach_ms: Date.now() - erste.um, schon_gehoert: erste.gehoert, gleiche_antwort: !erste.gehoert });
@@ -343,7 +345,7 @@
     const letzte = z.letzte = { text, um: Date.now(), gehoert: false, antwort: new Promise((ok) => { fertig = ok; }) };
     try { return await antwortNeu(call, abbruch, text); }
     catch (e) { fertig(""); throw e; }
-    finally { fertig(letzte.ergebnis || ""); }
+    finally { letzte.fertig = true; fertig(letzte.ergebnis || ""); }
   }
   async function antwortNeu(call, abbruch, text) {
     const letzte = z.letzte;
@@ -362,8 +364,11 @@
       if (erst.satz) {
         log("mund.zwischen", { gehirn_ms: Date.now() - z.runde.start });
         const n = z.nachreich = { text: null, frei: false };
+        melden("werkzeug", { id: "nachreich", name: "antwort_holen" });      // auflegen.js: an answer is on its way
         anfrage.then((a) => String(a), (e) => (abbruch.signal.aborted ? null : "FEHLER: " + (e.message || e))).then((a) => {
-          if (a === null || n !== z.nachreich || nr !== z.anruf) return;
+          melden("werkzeug-ende", { id: "nachreich" });
+          if (a === null || n !== z.nachreich) return;
+          if (nr !== z.anruf) { z.nachreich = null; return spaet(a); }
           n.text = a;
           if (n.frei) nachreichen();
         });
@@ -393,12 +398,13 @@
     runde("nachgeholt");
     zustand("denken");
     const abbruch = new AbortController(), id = "nachgeholt-" + Date.now();
-    z.laufend.set(id, abbruch);
+    z.laufend.set(id, abbruch); z.halten.add(id);
     melden("werkzeug", { id, name: "antwort_holen" });
     let antwort;
     try { antwort = String(await gehirnFragen(text, abbruch.signal, id)); }
     catch (e) { antwort = abbruch.signal.aborted ? null : "FEHLER: " + (e.message || e); }
-    finally { z.laufend.delete(id); melden("werkzeug-ende", { id }); }
+    finally { z.laufend.delete(id); z.halten.delete(id); melden("werkzeug-ende", { id }); }
+    if (antwort !== null && nr !== z.anruf) return spaet(antwort);
     if (antwort === null || nr !== z.anruf || !z.runde) return;
     z.runde.antwort = sprechbar(antwort); z.runde.fertig = Date.now();
     log("mund.antwort", { gehirn_ms: z.runde.fertig - z.runde.start, zeichen: antwort.length, nachgeholt: true });
@@ -419,7 +425,20 @@
     vorlesen(/^FEHLER/.test(n.text) ? "Moment, da hakt was." : n.text);
   }
   const WOERTLICH = "Lies jetzt genau diesen Text wörtlich vor, Wort für Wort, ohne etwas hinzuzufügen, und rufe kein Werkzeug auf:\n";
-  function vorlesen(text) { sagen(WOERTLICH + sprechbar(text)); }
+  function vorlesen(text) { return sagen(WOERTLICH + sprechbar(text)); }
+  // The chosen model answered after the call ended (hung up while it was still thinking, e.g. waking up): the page
+  // says it in the chosen voice (event "spaet", zentrale.js). An error is not said.
+  function spaet(text) {
+    text = String(text || "");
+    if (!text || /^FEHLER/.test(text)) return log("mund.spaet-verworfen", { grund: text ? "Fehler" : "leer" });
+    log("mund.spaet", { zeichen: text.length });
+    melden("spaet", { text });
+  }
+  // Something the page has to say during a call (wach.js): only while Gemini waits for nothing else
+  function vorlesenWennFrei(text) {
+    if (!z.an || !z.bereit || z.laufend.size || z.nachreich || z.zustand === "sprechen" || z.zustand === "denken") return false;
+    return vorlesen(text);
+  }
 
   const LEINWAND = { leinwand_zeigen: "zeigen", leinwand_schliessen: "schliessen" };    // drawn here, not by the server
   function leinwand(call) {
@@ -443,13 +462,16 @@
 
   async function werkzeuge(calls) {
     zustand("denken");
+    const nr = z.anruf;
     for (const call of calls) {
       // answers of antwort_holen go out in the order of the calls, also when a later one (a duplicate) is ready first
       const kette = z.mund && call.name === "antwort_holen" ? { vorher: z.kette, los: null } : null;
       if (kette) z.kette = new Promise((ok) => { kette.los = ok; });
       try {
       const abbruch = new AbortController();
+      const gehirn = z.mund && call.name === "antwort_holen";
       z.laufend.set(call.id, abbruch);
+      if (gehirn) z.halten.add(call.id);
       melden("werkzeug", { id: call.id, name: call.name });
       let ergebnis;
       try {
@@ -459,9 +481,13 @@
       } catch (e) {
         if (abbruch.signal.aborted) continue;
         ergebnis = "FEHLER: " + (e.message || e);
-      } finally { z.laufend.delete(call.id); melden("werkzeug-ende", { id: call.id }); }
+      } finally { z.laufend.delete(call.id); z.halten.delete(call.id); melden("werkzeug-ende", { id: call.id }); }
       if (kette) await kette.vorher;
       if (abbruch.signal.aborted) continue;
+      if (nr !== z.anruf) {                     // hung up meanwhile: the answer is said by the page
+        if (gehirn && !z.nachreich) spaet(ergebnis);
+        continue;
+      }
       if (z.runde && call.name === "antwort_holen") z.runde.gesendet = Date.now();
       if (z.mund && call.name === "antwort_holen" && String(ergebnis)) z.wartet = true;      // its sound is still to come
       senden({ toolResponse: { functionResponses: [{ id: call.id, name: call.name, response: { result: String(ergebnis).slice(0, 8000) } }] } });
@@ -480,6 +506,11 @@
     return true;
   }
   function gruessen(warum) {
+    const W = window.JarvisWach;
+    if (z.mund && W && W.laedt()) {                          // the chosen model sleeps: say that instead of a greeting
+      if (vorlesen(W.MOMENT)) { W.gesagt(); log("bestaetigung.wach-gesendet", { warum }); }
+      return;
+    }
     const wahl = GRUESSE.filter((g) => g !== letzterGruss);
     letzterGruss = wahl[Math.floor(Math.random() * wahl.length)];
     const gesendet = sagen("Der Nutzer hat dich gerade mit dem Weckwort „Hey Jarvis“ gerufen und noch nichts weiter gesagt. "
@@ -833,7 +864,8 @@
     const ws = z.ws; z.ws = null;
     try { if (ws) ws.close(); } catch (e) {}
     reagiert(); stille(); mikroAus(); z.bildNr++; bildAus();
-    for (const a of z.laufend.values()) a.abort();
+    for (const [id, a] of z.laufend) if (!z.halten.has(id)) a.abort();     // the chosen model may still answer: spaet()
+    if (z.halten.size || z.nachreich) log("ende.antwort-offen", { fragen: z.halten.size, nachreich: !!z.nachreich });
     cancelAnimationFrame(z.bildRahmen);
     melden("pegel", { ein: 0, aus: 0 });
     clearInterval(z.kostenTimer); kostenMelden(true);
@@ -845,7 +877,7 @@
   window.addEventListener("beforeunload", () => ende());
 
   window.JarvisLive = {                       // aktiv() also lets the room watcher stay quiet during a Live call
-    on, start, stop: (text) => ende(text), stummSchalten, bildUmschalten, sagen, ansage, ansageStopp,
+    on, start, stop: (text) => ende(text), stummSchalten, bildUmschalten, sagen, ansage, ansageStopp, vorlesen: vorlesenWennFrei,
     aktiv: () => z.an, stumm: () => z.stumm, mund: () => z.mund, stimme: () => z.stimme, gehirn: null,
   };
 })();

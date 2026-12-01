@@ -8,8 +8,9 @@ const warten = async () => { for (let i = 0; i < 30; i++) await new Promise((r) 
 const lade = (w, name) => vm.runInContext(fs.readFileSync(path.join(WEB, name), "utf8"), w, { filename: name });
 const plain = (x) => JSON.parse(JSON.stringify(x));                 // values come from another realm
 
-async function browser() {
-  const t = { sockets: [], worker: [], lauscher: [], spuren: [], quellen: [], log: [], enden: [], zeilen: [], klaenge: 0 };
+async function browser(opt = {}) {
+  const t = { sockets: [], worker: [], lauscher: [], spuren: [], quellen: [], log: [], enden: [], zeilen: [], klaenge: 0, weck: [] };
+  const ereignisse = {};
   let uhr = 1000000, nummer = 0, seq = 0;
   const timer = new Map();
   const element = () => ({ kinder: [], className: "", title: "", textContent: "", addEventListener() {}, appendChild(x) { this.kinder.push(x); }, remove() {} });
@@ -22,7 +23,9 @@ async function browser() {
     setInterval: (fn, ms) => { timer.set(++nummer, { fn, um: uhr + ms, alle: ms }); return nummer; },
     clearTimeout: (id) => timer.delete(id), clearInterval: (id) => timer.delete(id),
     requestAnimationFrame: () => 1, cancelAnimationFrame: () => {},
-    addEventListener: () => {}, localStorage: { getItem: () => null },
+    addEventListener: (n, fn) => (ereignisse[n] = ereignisse[n] || []).push(fn), localStorage: { getItem: () => null },
+    dispatchEvent: (e) => (ereignisse[e.type] || []).forEach((fn) => fn(e)),
+    CustomEvent: class { constructor(type, o) { this.type = type; this.detail = (o || {}).detail; } },
     document: { body: element(), querySelector: (q) => (q === ".live-leiste" ? leiste : null) },
     navigator: { mediaDevices: { getUserMedia: async () => {
       const spur = { label: "Testmikrofon", muted: false, zu: false, stop() { this.zu = true; } };
@@ -58,11 +61,17 @@ async function browser() {
     el: element, mikroErsatz: { an: () => true },
     api: async (pfad) => {
       if (pfad === "/api/status") return { ok: true, geraet: null };
-      if (pfad === "/api/plugin/geminilive/start") return { ok: true, token: "t", sitzung: "s", modell: "m", stimme: "v", anweisung: "", werkzeuge: [] };
+      if (pfad === "/api/plugin/geminilive/start") return { ok: true, token: "t", sitzung: "s", modell: "m", stimme: "v", anweisung: "", werkzeuge: [], mund: !!opt.mund };
       return { ok: true, bereit: true, weckwort: { an: true, schwelle: 0.5, nur_anwesend: false }, auflegen: { stille: 30, saetze: [] } };
     },
   };
   w.JarvisWeckLog = { an: () => {}, log: (e, d) => t.log.push([e, d || {}]) };
+  if (opt.wach) {                                            // app/wach.js: the chosen model is still waking up
+    let laedt = true;
+    w.JarvisWach = { MOMENT: "Moment, ich werd grad wach …", laedt: () => laedt, gesagt: () => t.weck.push("gesagt"),
+      pruefen: (anlass) => { t.weck.push(anlass); return Promise.resolve(); } };
+    t.wachFertig = () => { laedt = false; w.dispatchEvent(new w.CustomEvent("jarvis-gehirn-wach", { detail: { zustand: "bereit" } })); };
+  }
   vm.createContext(w);
   lade(w, "live-kern.js");
   lade(w, "auflegen.js");
@@ -74,7 +83,7 @@ async function browser() {
   const sock = () => t.sockets[t.sockets.length - 1];
   const server = async (m) => { await sock().onmessage({ data: JSON.stringify(m) }); await warten(); };
   Object.assign(t, {
-    L: w.JarvisLive, sock, server,
+    L: w.JarvisLive, w, sock, server,
     // n chunks of the microphone; the first sample of each is its running number
     ton: (n, pegel) => { for (let i = 0; i < n; i++) t.lauscher[t.lauscher.length - 1].onmessage({ data: { pcm: new Int16Array(640).fill(++seq).buffer, pegel } }); },
     treffer: async () => { t.worker[0].onmessage({ data: { typ: "treffer", wert: 0.9 } }); await warten(); },
@@ -106,8 +115,8 @@ async function browser() {
 const zahlen = (von, bis) => Array.from({ length: bis - von + 1 }, (_, i) => von + i);
 
 // "Hey Jarvis" and then nothing
-async function stillerRuf() {
-  const t = await browser();
+async function stillerRuf(opt) {
+  const t = await browser(opt);
   t.ton(25, 0.4);                                              // the room before the hit, with the wake word at the end
   await t.treffer();
   t.ton(30, 0.01);
@@ -203,6 +212,21 @@ const FAELLE = {
     assert.strictEqual(t.eintrag("stille.frist-um").ansage_gesendet, true);
     await t.vor(600);
     assert.strictEqual(t.spuren.length, 2, "listening for Hey Jarvis again after half a second");
+  },
+  async "the chosen model sleeps: the wake word wakes it, Jarvis says so instead of a greeting, the call stays open while it loads"() {
+    const t = await stillerRuf({ mund: true, wach: true });
+    assert.deepStrictEqual(t.weck, ["weckwort", "gesagt"]);
+    const [ansage] = t.auftraege();
+    assert.strictEqual(t.auftraege().length, 1);
+    assert.ok(/wörtlich/.test(ansage.turns[0].parts[0].text) && ansage.turns[0].parts[0].text.endsWith("Moment, ich werd grad wach …"));
+    assert.ok(t.eintrag("live.bestaetigung.wach-gesendet"));
+    t.w.dispatchEvent(new t.w.CustomEvent("jarvis-gehirn-wach", { detail: { zustand: "laedt" } }));
+    await t.vor(25000);
+    assert.strictEqual(t.L.aktiv(), true, "no hanging up while the model loads");
+    assert.strictEqual(t.auftraege().length, 1, "and no goodbye line");
+    t.wachFertig();
+    await t.vor(10500);
+    assert.strictEqual(t.auftraege().length, 2, "ready and still silent: now the usual goodbye line");
   },
   async "no answer to the goodbye line: hangs up anyway; talking during it keeps the call"() {
     const stumm = await stillerRuf();

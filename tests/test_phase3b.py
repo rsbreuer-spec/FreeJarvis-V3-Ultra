@@ -30,7 +30,8 @@ class Bibliotheken(unittest.TestCase):
         for summe, name in zeilen:
             with open(os.path.join(ordner, name.strip()), "rb") as f:
                 self.assertEqual(hashlib.sha256(f.read()).hexdigest(), summe, name)
-        for lizenz in ("mediapipe/LIZENZ-mediapipe.txt", "faceapi/LIZENZ-face-api.txt"):
+        for lizenz in ("mediapipe/LIZENZ-mediapipe.txt", "faceapi/LIZENZ-face-api.txt", "maplibre/LIZENZ-maplibre.txt",
+                       "satellite/LIZENZ-satellite.txt"):
             self.assertTrue(os.path.isfile(os.path.join(ordner, lizenz)))
 
     def test_csp_nur_wasm(self):

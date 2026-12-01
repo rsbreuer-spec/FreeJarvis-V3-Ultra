@@ -102,11 +102,12 @@ const FAELLE = {
   async "goodbye phrases: end of the sentence, any spelling"() {
     const A = auflegen();
     for (const text of ["Danke, das war's.", "danke das war es", "Okay, danke, das war’s für heute!", "Das wars, danke",
-      "Tschüss, Jarvis.", "tschüss jarvis", "Super, danke das war's dann", "Jarvis, leg auf.", "Tschüss Jarvis, Boss"]) {
+      "Tschüss, Jarvis.", "tschüss jarvis", "Super, danke das war's dann", "Jarvis, leg auf.", "Tschüss Jarvis, Boss",
+      "Okay, Jarvis, das war's.", "Das war's", "Tschüss", "Jarvis, das war's. Danke.", "Gute Nacht, Jarvis"]) {
       assert.strictEqual(A.istAbschied(text, SAETZE), true, text);
     }
     for (const text of ["Danke", "Das war's noch nicht, danke dir für den Tipp", "Wie sagt man tschüss Jarvis auf Englisch?",
-      "Das war's", "Tschüss", "Anton Jarvis", "", "Jarvis"]) {
+      "Anton Jarvis", "", "Jarvis", "Das war's schon mit dem Wetter?", "Ich sag tschüss zu Max und dann"]) {
       assert.strictEqual(A.istAbschied(text, SAETZE), false, text);
     }
     assert.strictEqual(A.istAbschied("irgendwas", ["", "  ", "!!"]), false, "empty phrases never match");
@@ -167,8 +168,8 @@ const FAELLE = {
     w.nutzer("Tschüss Jarvis", 1000);
     w.nutzer(", ach nein, warte mal", 2000);
     assert.strictEqual(w.tick(9000), "");
-    w = neu();                                                   // old words do not join a new sentence
-    w.nutzer("danke ", 1000); w.nutzer("das war's", 9000);
+    w = A.waechter(() => ({ stille: 30, saetze: ["bis morgen alter"] })); w.start(0); w.zustand("hoeren", 0);
+    w.nutzer("bis morgen ", 1000); w.nutzer("alter", 9000);         // old words do not join a new sentence
     assert.strictEqual(w.tick(20000), "");
   },
   async "reasons not to listen"() {

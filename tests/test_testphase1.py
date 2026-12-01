@@ -233,7 +233,8 @@ class Oberflaeche(unittest.TestCase):
         ohne = []
         for ordner in ("jarvis", "web", "werkzeuge"):
             for root, dirs, files in os.walk(os.path.join(helfer.WURZEL, ordner)):
-                dirs[:] = [d for d in dirs if d not in ("vendor", "__pycache__", "vorschau", "symbole")]
+                # werkzeuge/leitstand-mcp is a separate package by Ralph Breuer (MIT, own LICENSE), not FreeJarvis code
+                dirs[:] = [d for d in dirs if d not in ("vendor", "__pycache__", "vorschau", "symbole", "leitstand-mcp")]
                 for f in files:
                     if f.endswith((".py", ".js", ".css", ".html")):
                         if "© Max Kröner" not in open(os.path.join(root, f), encoding="utf-8").read(400):

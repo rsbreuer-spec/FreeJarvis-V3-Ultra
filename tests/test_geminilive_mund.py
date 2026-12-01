@@ -18,7 +18,7 @@ class ImBrowser(unittest.TestCase):
         r = subprocess.run([NODE, os.path.join(WURZEL, "tests", "live_mund.js")], capture_output=True, timeout=60)
         ausgabe = (r.stdout + r.stderr).decode("utf-8", "replace")
         self.assertEqual(r.returncode, 0, ausgabe)
-        self.assertEqual(ausgabe.count("ok: "), 19, ausgabe)
+        self.assertEqual(ausgabe.count("ok: "), 22, ausgabe)
 
 
 class GesprocheneFrage(ChatBasis):

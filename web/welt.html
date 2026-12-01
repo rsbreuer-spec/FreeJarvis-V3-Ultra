@@ -6,16 +6,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Project FreeJarvis · Welt</title>
 <link rel="stylesheet" href="/kern/design.css">
-<link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
 <link rel="stylesheet" href="/app/seite.css">
 <link rel="stylesheet" href="/app/welt.css">
 <script src="/kern/jarvis.js" defer></script>
 <script src="/app/shell.js" defer></script>
-<script src="/vendor/leaflet/leaflet.js" defer></script>
-<script src="/app/welt.js" defer></script>
+<script src="/vendor/satellite/satellite.min.js" defer></script>
+<script src="/app/welt.js" type="module"></script>
 </head>
 <body class="vollbild">
 <div id="karte" class="leinwand" aria-label="Weltkarte"></div>
+<div id="scanlinien" hidden></div>
+<svg class="filter-vorrat" aria-hidden="true">
+  <filter id="look-waerme" color-interpolation-filters="sRGB">
+    <feColorMatrix type="matrix" values=".5 1.2 .2 0 0  .5 1.2 .2 0 0  .5 1.2 .2 0 0  0 0 0 1 0"/>
+    <feComponentTransfer>
+      <feFuncR type="table" tableValues="0.02 0.28 0.70 0.95 1 1"/>
+      <feFuncG type="table" tableValues="0.02 0.00 0.08 0.40 0.82 1"/>
+      <feFuncB type="table" tableValues="0.10 0.48 0.55 0.12 0.15 0.95"/>
+    </feComponentTransfer>
+  </filter>
+</svg>
 <header class="seitenkopf glas">
   <a class="zurueck" href="/">← Zentrale</a>
   <h1>Welt</h1>
@@ -23,17 +34,34 @@
 </header>
 <aside class="seitenleiste rechts glas" aria-label="Ebenen und Nachrichten">
   <h2>Live-Ebenen</h2>
+  <p class="leise"><small id="gebiet">Live-Daten: Europa &amp; Mittelmeer</small></p>
   <label class="umschalter"><span class="schalter"><input type="checkbox" id="e-erdbeben" checked><span></span></span> Erdbeben (24 h)</label>
   <label class="umschalter"><span class="schalter"><input type="checkbox" id="e-feuer"><span></span></span> Brände und Vulkane</label>
-  <label class="umschalter"><span class="schalter"><input type="checkbox" id="e-flugzeuge"><span></span></span> Flugverkehr (Kartenmitte)</label>
-  <p id="satz" class="leise"></p>
+  <label class="umschalter"><span class="schalter"><input type="checkbox" id="e-flugzeuge"><span></span></span> Flugverkehr (sichtbarer Ausschnitt)</label>
+  <ul id="legende" aria-label="Farben nach Flughöhe" hidden></ul>
+  <label class="umschalter"><span class="schalter"><input type="checkbox" id="e-satelliten"><span></span></span> Satelliten und ISS</label>
+  <label class="umschalter"><span class="schalter"><input type="checkbox" id="e-radar"><span></span></span> Regenradar</label>
+  <label class="umschalter"><span class="schalter"><input type="checkbox" id="e-nacht" checked><span></span></span> Tag und Nacht</label>
+  <label class="umschalter"><span class="schalter"><input type="checkbox" id="e-lichter" checked><span></span></span> Nachtlichter</label>
+  <p id="satz" class="leise" aria-live="polite"></p>
+  <p class="leise"><small id="satzahl"></small></p>
+  <p class="leise"><small id="stand"></small></p>
+  <h2>Ansicht</h2>
+  <div id="looks" role="group" aria-label="Look">
+    <button type="button" class="knopf klein" data-look="jarvis">Jarvis</button>
+    <button type="button" class="knopf klein" data-look="nacht">Nachtsicht</button>
+    <button type="button" class="knopf klein" data-look="waerme">Wärmebild</button>
+    <button type="button" class="knopf klein" data-look="roehre">Röhre</button>
+  </div>
+  <label class="umschalter"><span class="schalter"><input type="checkbox" id="e-spar"><span></span></span> Sparmodus (flache Karte, weniger Bilder)</label>
   <h2>Nachrichten</h2>
   <form id="news-form" class="zeile"><input type="text" id="news-thema" placeholder="Thema (leer = Schlagzeilen)"><button class="knopf klein">Laden</button></form>
   <ul id="news"></ul>
   <h2>Videos</h2>
   <form id="video-form" class="zeile"><input type="text" id="video-q" placeholder="Suchbegriff"><button class="knopf klein">Suchen</button></form>
   <ul id="videos"></ul>
-  <p class="leise"><small>Kartenkacheln: © OpenStreetMap-Mitwirkende. Beim Anzeigen erfährt OpenStreetMap den Kartenausschnitt und deine IP-Adresse. Bei „Strikt lokal“ werden keine Kacheln geladen.</small></p>
+  <p class="leise"><small>Karte: <a href="https://openfreemap.org" target="_blank" rel="noopener noreferrer">OpenFreeMap</a> © OpenMapTiles, Daten © OpenStreetMap-Mitwirkende. Nachtlichter: NASA GIBS. Regenradar: <a href="https://www.rainviewer.com" target="_blank" rel="noopener noreferrer">RainViewer</a>. Beim Anzeigen erfahren diese drei den Kartenausschnitt und deine IP-Adresse. Bei „Strikt lokal“ wird nichts davon geladen.</small></p>
+  <p class="leise"><small>Flugdaten: <a href="https://adsb.fi" target="_blank" rel="noopener noreferrer">adsb.fi</a> und <a href="https://opensky-network.org" target="_blank" rel="noopener noreferrer">OpenSky Network</a>, Satelliten: <a href="https://celestrak.org" target="_blank" rel="noopener noreferrer">CelesTrak</a>. Die Flugdienste erhalten von Jarvis den abgefragten Bereich.</small></p>
 </aside>
 </body>
 </html>

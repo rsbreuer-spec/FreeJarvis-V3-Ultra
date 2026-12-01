@@ -60,6 +60,9 @@ class Gespraeche(object):
         self.app = app
         self.ordner = os.path.join(app.daten, "gespraeche")
         self.fluechtig = {}
+        # new conversations until their first save: a second question may name one while the first still waits for the
+        # model (that gave "Gespräch nicht gefunden." when Bonsai was waking up and Gemini Live asked again)
+        self.offen = {}
         self.neue_zf = {}               # summaries written since start: a running request must not overwrite them
         self.sperre = threading.RLock()
 
@@ -75,6 +78,8 @@ class Gespraeche(object):
         with self.sperre:
             if gid in self.fluechtig:
                 return self.fluechtig[gid]
+            if gid in self.offen:
+                return self.offen[gid]
             d = dateien.json_lesen(self._pfad(gid), None, protokoll.fehler)
             if not isinstance(d, dict) or not isinstance(d.get("nachrichten"), list):
                 return None
@@ -82,12 +87,16 @@ class Gespraeche(object):
 
     def neu(self):
         jetzt = datetime.datetime.now().isoformat(timespec="seconds")
-        return {"id": uuid.uuid4().hex, "titel": "", "erstellt": jetzt, "nachrichten": []}
+        g = {"id": uuid.uuid4().hex, "titel": "", "erstellt": jetzt, "nachrichten": []}
+        with self.sperre:
+            self.offen[g["id"]] = g
+        return g
 
     def speichern(self, g):
         g["nachrichten"] = g["nachrichten"][-MAX_NACHRICHTEN:]
         g["geaendert"] = datetime.datetime.now().isoformat(timespec="seconds")
         with self.sperre:
+            self.offen.pop(g["id"], None)
             if g["id"] in self.neue_zf:
                 g.setdefault("zusammenfassung", {}).update(self.neue_zf[g["id"]])
             if self._speichern_an():
@@ -129,6 +138,7 @@ class Gespraeche(object):
     def loeschen(self, gid):
         with self.sperre:
             self.fluechtig.pop(gid, None)
+            self.offen.pop(gid, None)
             self.neue_zf.pop(gid, None)
             try:
                 os.remove(self._pfad(gid))
@@ -241,6 +251,9 @@ def einrichten(app):
                               mund=a.daten.get("mund") if isinstance(a.daten.get("mund"), str) else "")
         except Abgebrochen:
             pass
+        finally:
+            with gs.sperre:
+                gs.offen.pop(g["id"], None)         # never saved (an error): it must not stay in memory
         return None
 
     def verlauf(a):
@@ -342,6 +355,14 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
     if anwesenheit and am_pc:
         antwort = anwesenheit.befehl(text)
         if antwort:
+            return fertig_ohne_ki(antwort)
+
+    # 1a2. Mail bot (plugin mailbot): "Räum mein Postfach auf" shows the preview in its window. Only from this PC
+    mailbot = app.dienste.get("mailbot")
+    if mailbot and am_pc:
+        antwort = mailbot.command(text)
+        if antwort:
+            senden({"t": "aktion", "typ": "mailbot_zeigen"})
             return fertig_ohne_ki(antwort)
 
     # 1b. Home Assistant: "Schalte das Licht an" läuft direkt, ohne KI. Die KI selbst kann nichts schalten.
@@ -652,6 +673,8 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
             luecke()
             filt = Filter()
             fehler = frage_ki(system_fuer(), filt)
+        if not fehler and filt.gesammelt["suche"] and not "".join(teile).strip():
+            sagen("Dazu müsste ich im Web suchen, und das klappt gerade nicht.")      # never an empty answer
     except Abgebrochen:
         sichern(True)
         raise

@@ -239,6 +239,62 @@ const FAELLE = {
     assert.strictEqual(t.quellen.length, 0);
     assert.ok(/Tor zu/.test(t.eintrag("live.mund.ton-verworfen").grund));
   },
+  async "the same words again while the first answer is still on its way share it, also with new words heard meanwhile"() {
+    const t = await browser();
+    await t.sagt("Hey Jarvis. Siehst du mich?");
+    await t.werkzeug("Hey Jarvis. Siehst du mich?", "c1");
+    t.vor(6000);                                               // Bonsai wakes up, Gemini asks again
+    await t.sagt("Warum");
+    await t.werkzeug("Hey Jarvis. Siehst du mich?", "c2");
+    assert.strictEqual(t.fragen.length, 1, "asked once");
+    assert.strictEqual(t.fragen[0].signal.aborted, false, "the first question is not cancelled");
+    t.fragen[0].ok("Ja, ich sehe dich.");
+    await warten();
+    assert.deepStrictEqual(t.antworten().map((a) => [a.id, a.response.result]), [["c1", "Ja, ich sehe dich."], ["c2", "Ja, ich sehe dich."]]);
+  },
+  async "hung up while the chosen model still thinks: the question goes on and its late answer is handed to the page"() {
+    const t = await browser();
+    const spaet = [];
+    t.L.on("spaet", (x) => spaet.push(x.text));
+    await t.sagt("Siehst du mich?");
+    await t.werkzeug("Siehst du mich?");
+    t.L.stop("Aufgelegt.");
+    assert.strictEqual(t.fragen[0].signal.aborted, false);
+    assert.deepStrictEqual(t.eintrag("live.ende.antwort-offen").fragen, 1);
+    t.fragen[0].ok("Ja, ich sehe dich sehr gut.");
+    await warten();
+    assert.deepStrictEqual(spaet, ["Ja, ich sehe dich sehr gut."]);
+    assert.deepStrictEqual(t.antworten(), [], "nothing on the closed connection");
+    // after a filler sentence the real answer comes late too; an error is never said
+    const u = await browser();
+    const spaeter = [];
+    u.L.on("spaet", (x) => spaeter.push(x.text));
+    await u.werkzeug("Und jetzt?");
+    u.fragen[0].zwischen("Moment, ich werd grad wach …");
+    await warten();
+    u.L.stop("Aufgelegt.");
+    u.fragen[0].ok("Jetzt bin ich da.");
+    await warten();
+    assert.deepStrictEqual(spaeter, ["Jetzt bin ich da."]);
+    const v = await browser();
+    const fehler = [];
+    v.L.on("spaet", (x) => fehler.push(x.text));
+    await v.werkzeug("Und?");
+    v.L.stop("Aufgelegt.");
+    v.fragen[0].nein(new Error("Bonsai weg"));
+    await warten();
+    assert.deepStrictEqual(fehler, []);
+    assert.ok(v.eintrag("live.mund.spaet-verworfen"));
+  },
+  async "the page may say something during a call only while Gemini waits for nothing else"() {
+    const t = await browser();
+    assert.strictEqual(t.L.vorlesen("So, bin da – schieß los."), true);
+    assert.ok(t.auftraege()[0].endsWith("So, bin da – schieß los."));
+    await t.fertig();
+    await t.werkzeug("Hallo");
+    assert.strictEqual(t.L.vorlesen("So, bin da – schieß los."), false, "a question is being answered");
+    assert.strictEqual(t.auftraege().length, 1);
+  },
   async "an error of the chosen model is handed over as FEHLER"() {
     const t = await browser();
     await t.werkzeug("Mach was");

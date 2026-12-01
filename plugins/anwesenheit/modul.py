@@ -45,12 +45,18 @@ MODI = ("privat", "waechter")
 _WAECHTER = r"(?:(?:den|der) )?(?:raum ?)?waechter(?: ?modus)?"
 _PRIVAT = r"(?:(?:den|der) )?privat ?modus"
 _SCHALT = r"(?:schalte?|mache?|stelle?) "
+_AUS = r"(?:aus|ausstellst|ausschaltest|ausmachst|abschaltest|ausstellen|ausschalten|ausmachen|abschalten)"
+_AN = r"(?:an|ein|anstellst|einschaltest|anmachst|anschaltest|anstellen|einschalten|anmachen|anschalten)"
+# "Ich möchte, dass du den Wächter ausstellst", "Kannst du den Wächter ausschalten"
+_BITTE = r"(?:ich (?:moechte|will|haette gern|haette gerne)(?: dass)? du |kannst du |koenntest du |du sollst )"
+_DEIN_WAECHTER = r"(?:(?:den|der|deinen|deine|dein) )?(?:raum ?)?waechter(?: ?modus)?"
 # The whole sentence has to be the command, so that talking about the watcher switches nothing
 BEFEHLE = tuple((modus, re.compile(r"^(?:%s)$" % "|".join(muster))) for modus, muster in (
     ("waechter", (
         _WAECHTER + r" (?:an|ein|starten|aktivieren|einschalten|anschalten)",
         _SCHALT + _WAECHTER + r" (?:an|ein)",
         r"(?:starte|aktiviere) " + _WAECHTER,
+        _BITTE + _DEIN_WAECHTER + " " + _AN,
         _PRIVAT + r" (?:aus|beenden|ausschalten|deaktivieren)",
         _SCHALT + _PRIVAT + r" aus",
         r"(?:beende|deaktiviere) " + _PRIVAT)),
@@ -61,9 +67,11 @@ BEFEHLE = tuple((modus, re.compile(r"^(?:%s)$" % "|".join(muster))) for modus, m
         r"(?:geh|gehe|wechsel|wechsle) (?:in den |in |auf |zum )?privat ?modus",
         _WAECHTER + r" (?:aus|stopp|stop|beenden|ausschalten|deaktivieren)",
         _SCHALT + _WAECHTER + r" aus",
-        r"(?:beende|deaktiviere|stoppe) " + _WAECHTER)),
+        r"(?:beende|deaktiviere|stoppe) " + _WAECHTER,
+        _BITTE + _DEIN_WAECHTER + " " + _AUS)),
 ))
-_FUELL = re.compile(r"\b(?:bitte|mal|jetzt|wieder)\b")
+_FUELL = re.compile(r"\b(?:bitte|mal|jetzt|wieder|doch|einfach)\b")
+_VORNE = re.compile(r"^(?:(?:aehm|aeh|ahm|aem|oehm|oeh|hm|hmm|also|so|ok|okay|und|na) )+")      # "Ähm, stell den Wächter aus"
 
 
 def sprachbefehl(text, name="Jarvis"):
@@ -72,9 +80,11 @@ def sprachbefehl(text, name="Jarvis"):
     for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
         u = u.replace(a, b)
     u = " ".join(re.sub(r"[^a-z0-9]+", " ", u).split())
+    u = _VORNE.sub("", u)
     anrede = "|".join(sorted({"jarvis", re.sub(r"[^a-z0-9 ]", "", str(name or "jarvis").lower()) or "jarvis"}))
     u = re.sub(r"^(?:(?:hey|hallo|ok|okay) )?(?:(?:%s) )?" % anrede, "", u)
     u = re.sub(r" (?:%s)$" % anrede, "", u)
+    u = _VORNE.sub("", u)
     u = " ".join(_FUELL.sub(" ", u).split())
     return next((modus for modus, muster in BEFEHLE if muster.match(u)), None)
 

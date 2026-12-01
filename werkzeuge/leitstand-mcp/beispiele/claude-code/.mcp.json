@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "leitstand": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["E:/Claude Code/Eigene Projekte/FreeJarvisV3Ultra/werkzeuge/leitstand-mcp/leitstand_mcp.py"],
+      "env": { "LEITSTAND_WERKZEUG": "claude-code" }
+    }
+  }
+}

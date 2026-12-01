@@ -5,7 +5,11 @@
    level: music or noise in the room must not keep a call open. */
 "use strict";
 (function () {
-  const NACHSATZ = new Set(["jarvis", "boss", "dann", "erstmal", "für", "heute"]);   // may follow a goodbye phrase
+  const NACHSATZ = new Set(["jarvis", "boss", "dann", "erstmal", "für", "heute", "danke", "dir"]);   // may follow a goodbye phrase
+  // Always a goodbye at the end of a sentence, whatever the setting lists (it only adds phrases). Measured: "Okay,
+  // Jarvis, das war's." kept the call open, the setting only had "das war's danke".
+  const IMMER = ["das war's", "das wars", "tschüss", "ciao", "bis später", "bis bald", "bis dann", "leg auf",
+    "gute nacht", "schluss für heute", "ende der durchsage"];
   const NEUER_SATZ = 4000;              // ms without captions: the next words start a new sentence
   const NACH_ANTWORT = 1200;            // hang up this long after Jarvis answered the goodbye
   const OHNE_ANTWORT = 5000, SPAETESTENS = 15000;
@@ -23,7 +27,7 @@
 
   // Does the sentence END with one of the phrases? In the middle it is only talked about.
   function istAbschied(text, saetze) {
-    const formen = (saetze || []).map(normal).filter(Boolean).map((s) => " " + s);
+    const formen = (saetze || []).concat(IMMER).map(normal).filter(Boolean).map((s) => " " + s);
     const worte = normal(text).split(" ");
     while (worte.length) {
       const satz = " " + worte.join(" ");
@@ -127,4 +131,6 @@
   L.on("werkzeug", (x) => w.werkzeug(x.id, true, Date.now()));
   L.on("werkzeug-ende", (x) => w.werkzeug(x.id, false, Date.now()));
   L.on("stumm", (an) => w.stumm(an, Date.now()));
+  // the chosen model wakes up (app/wach.js): like a running tool, the call stays open
+  window.addEventListener("jarvis-gehirn-wach", (e) => w.werkzeug("gehirn-wach", (e.detail || {}).zustand === "laedt", Date.now()));
 })();

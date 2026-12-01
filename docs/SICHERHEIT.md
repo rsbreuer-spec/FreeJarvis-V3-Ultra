@@ -235,9 +235,10 @@ Recht nur dem eigenen Gerät zu geben. Jarvis startet trotzdem nur Dateien mit d
 
 ## Restrisiken (bekannt, bewusst)
 
-- **Weltkarte:** Beim Laden der Kacheln sieht OpenStreetMap deine IP-Adresse und den Kartenausschnitt. Das ist wie
-  beim Besuch von openstreetmap.org. Wer das nicht möchte, lässt die Weltkarte aus oder nutzt „Strikt lokal“
-  (dann werden keine Kacheln geladen).
+- **Weltkarte:** Beim Anzeigen sehen OpenFreeMap (Karte, Schriften), NASA GIBS (Nachtlichter) und RainViewer
+  (Regenradar) deine IP-Adresse und den Kartenausschnitt. Genau diese drei Ziele stehen im `connect-src` – nur für
+  `/welt.html` und den Karten-Worker, nie für andere Seiten. Wer das nicht möchte, lässt die Weltkarte aus oder nutzt
+  „Strikt lokal“ (dann fällt die Freigabe weg und nichts davon wird geladen).
 - **Workflows mit KI-Schritten** sind so verlässlich wie das Modell. Kleine Modelle erfinden manchmal Dinge (im Test:
   „Google Docs“). Die harten Regeln gelten trotzdem: PC-Aktionen nach einem KI-Schritt nur mit Klick.
 

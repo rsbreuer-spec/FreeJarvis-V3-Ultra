@@ -219,9 +219,20 @@ def harness_oeffnen(modus):
     return ""
 
 
+def aufwaermen(url, modell, system):
+    """One tiny request (1 token) to the llama-server: wakes it from --sleep-idle-seconds (it loads the model again)
+    and lets it read Jarvis' instructions once, so the first real question starts at once (prompt cache)."""
+    nachrichten = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": "Hallo"}]
+    body = {"model": modell or "lokal", "max_tokens": 1, "stream": False, "messages": nachrichten}
+    with netz.oeffnen(url + "/chat/completions", (netz.PC,), body, zeit=240) as r:
+        netz.lesen(r, 1_000_000)
+
+
 def einrichten(app):
     log = os.path.join(app.daten, "lokalki.log")
     merker = {}
+    weck = {"laeuft": False, "fehler": "", "ms": None}
+    weck_sperre = threading.Lock()
 
     def lokal_url(s):
         return "http://127.0.0.1:%d/v1" % int(s.get("lokalki_port") or 8080)
@@ -236,6 +247,7 @@ def einrichten(app):
                 "laeuft": bool(ps), "bereit": ok, "kontext": kontext(port, merker) if ok else None,
                 "ram_mb": sum(p["ram_mb"] for p in ps), "gpu": g,
                 "aktiv": s.get("anbieter") == "openai" and (s.get("openai_url") or "").rstrip("/") == lokal_url(s),
+                "weckt": weck["laeuft"],
                 "name": s.get("lokalki_name"), "anbieter": s.get("anbieter"), "modell": s.get("modell"),
                 "cloud": {"anbieter": s.get("lokalki_cloud_anbieter"), "modell": s.get("lokalki_cloud_modell")}}
 
@@ -266,10 +278,41 @@ def einrichten(app):
             aendern({"anbieter": "openai", "openai_url": lokal_url(s), "modell": s.get("lokalki_name") or ""})
         return stand()
 
-    app.dienste["lokalki"] = {"stand": stand, "freigeben": freigeben, "laden": laden}
+    def _wecken(s):
+        t0 = time.time()
+        bauen = app.dienste.get("vorwaerm_prompt")
+        try:
+            system = str(bauen(s)) if bauen else ""
+        except Exception:
+            system = ""
+        fehler = ""
+        try:
+            aufwaermen(lokal_url(s), s.get("lokalki_name") or s.get("modell") or "", system)
+        except Exception as e:                          # the real question will report it if the server stays away
+            fehler = str(e)[:200] or type(e).__name__
+        with weck_sperre:
+            weck.update(laeuft=False, fehler=fehler, ms=int((time.time() - t0) * 1000))
+
+    def wecken(a=None):
+        """The voice path asks right after the wake word: is the local model ready to think? If it sleeps
+        (--sleep-idle-seconds) or is still loading, one tiny request wakes it in the background. Returns at once:
+        schlief = it was not ready, weckt = the wake-up request is running (poll /status until weckt is false)."""
+        st = stand()
+        k = st.get("kontext") or {}
+        schlief = bool(st["aktiv"] and st["laeuft"] and (not st["bereit"] or k.get("schlaeft")))
+        if schlief:
+            with weck_sperre:
+                if not weck["laeuft"]:
+                    weck.update(laeuft=True, fehler="", ms=None)
+                    threading.Thread(target=_wecken, args=(app.einstellungen.alle(),), daemon=True,
+                                     name="lokalki-wecken").start()
+        return dict(st, schlief=schlief, weckt=weck["laeuft"], weck_fehler=weck["fehler"], weck_ms=weck["ms"])
+
+    app.dienste["lokalki"] = {"stand": stand, "freigeben": freigeben, "laden": laden, "wecken": wecken}
     app.route("GET", "/api/plugin/lokalki/status", lambda a: stand())
     app.route("POST", "/api/plugin/lokalki/freigeben", freigeben)
     app.route("POST", "/api/plugin/lokalki/laden", laden)
+    app.route("POST", "/api/plugin/lokalki/wecken", wecken)
 
     def harness(a):
         modus = a.daten.get("modus") or "code"
