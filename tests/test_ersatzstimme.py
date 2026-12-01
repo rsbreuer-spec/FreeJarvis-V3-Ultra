@@ -210,6 +210,83 @@ class Erkennung(Basis):
         self.assertFalse(geraete.darf("POST", "/api/hoeren/testen", ())[0])
 
 
+class Grafikkarte(Basis):
+    """hoeren_gpu_programm: the CUDA build of whisper-server when enough graphics memory is free, else the CPU build."""
+
+    def setUp(self):
+        super().setUp()
+        ordner = os.path.join(self.daten, "sprache", "cuda")
+        os.makedirs(ordner, exist_ok=True)
+        self.gpu = os.path.join(ordner, "whisper-server.exe")
+        with open(self.gpu, "wb") as f:
+            f.write(b"x")
+        self.einstellen(hoeren_gpu_programm=self.gpu)
+        self.frei = 8000
+        p = mock.patch.object(hoeren_mod, "gpu_frei_mb", lambda: self.frei)
+        p.start()
+        self.addCleanup(p.stop)
+        self.h._gpu_kaputt = ""                 # the service lives as long as the test server
+
+    def programme(self):
+        return [(p.befehl[0], "-ng" in p.befehl) for p in self.prozesse]
+
+    def test_aus_wenn_leer(self):
+        self.einstellen(hoeren_gpu_programm="")
+        self.hoere(wav())
+        self.assertEqual(self.programme(), [(self.dateien["whisper-server.exe"], True)])
+
+    def test_grafikkarte_wenn_platz(self):
+        self.hoere(wav())
+        self.hoere(wav())
+        self.assertEqual(self.programme(), [(self.gpu, False)], "started once, reused")
+        befehl = self.prozesse[0].befehl
+        self.assertEqual(befehl[befehl.index("-m") + 1], self.dateien["ggml-small.bin"])
+
+    def test_unbekannter_speicher_versucht_grafikkarte(self):
+        self.frei = None
+        self.hoere(wav())
+        self.assertEqual(self.programme(), [(self.gpu, False)])
+
+    def test_zu_wenig_speicher_prozessor(self):
+        self.frei = hoeren_mod.GPU_FREI_MB - 1
+        s, _, j = self.hoere(wav())
+        self.assertEqual((s, j["text"]), (200, "Hallo Welt."))
+        self.assertEqual(self.programme(), [(self.dateien["whisper-server.exe"], True)])
+
+    def test_kein_echtes_programm_prozessor(self):
+        self.einstellen(hoeren_gpu_programm=os.path.join(os.environ.get("SystemRoot", "C:/Windows"), "System32", "cmd.exe"))
+        self.hoere(wav())
+        self.assertEqual(self.programme(), [(self.dateien["whisper-server.exe"], True)])
+
+    def test_start_scheitert_rueckfall_auf_prozessor(self):
+        def starten(befehl):
+            self.prozesse.append(Prozess(befehl, ende=1 if befehl[0] == self.gpu else None))
+            return self.prozesse[-1]
+        with mock.patch.object(hoeren_mod, "prozess_starten", starten), \
+                mock.patch.object(hoeren_mod, "lauscht", lambda port: self.prozesse[-1].ende is None):
+            s, _, j = self.hoere(wav())
+            self.assertEqual((s, j["text"]), (200, "Hallo Welt."), j)
+            self.h.stoppen()
+            self.hoere(wav())
+        self.assertEqual(self.programme(), [(self.gpu, False), (self.dateien["whisper-server.exe"], True),
+                                            (self.dateien["whisper-server.exe"], True)], "no second GPU try")
+
+    def test_absturz_auf_grafikkarte_weiter_auf_prozessor(self):
+        self.antworten = [ConnectionResetError("weg"), "Noch da."]
+        self.assertEqual(self.hoere(wav())[2]["text"], "Noch da.")
+        self.assertEqual(self.programme(), [(self.gpu, False), (self.dateien["whisper-server.exe"], True)])
+
+    def test_neue_einstellung_versucht_grafikkarte_wieder(self):
+        self.h._gpu_kaputt = self.gpu
+        self.hoere(wav())
+        anderes = os.path.join(os.path.dirname(self.gpu), "neu", "whisper-server.exe")
+        os.makedirs(os.path.dirname(anderes))
+        shutil.copy(self.gpu, anderes)
+        self.einstellen(hoeren_gpu_programm=anderes)
+        self.hoere(wav())
+        self.assertEqual(self.programme(), [(self.dateien["whisper-server.exe"], True), (anderes, False)])
+
+
 class Stimme(Basis):
     def test_ersatz_spricht_mit_piper_statt_browser(self):
         kopf = {"Content-Type": "application/json", "X-Jarvis": "1"}

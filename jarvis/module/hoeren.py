@@ -3,8 +3,9 @@
 Reading out is the local voice of module stimme (Phonon, else Piper).
 
 Gemini Live (plugin geminilive) stays the primary voice. When it is not available, the classic voice path of the browser
-records one utterance at a time and sends it here; whisper-server (whisper.cpp, CPU only - the graphics card belongs to
-the local language model) turns it into text.
+records one utterance at a time and sends it here; whisper-server (whisper.cpp) turns it into text. It runs on the CPU;
+with a CUDA build of whisper-server set in hoeren_gpu_programm it runs on the graphics card instead, but only if enough
+graphics memory is free next to the local language model, and it falls back to the CPU build if the GPU start fails.
 
 whisper-server is started only when it is needed and ended after some idle minutes, so it costs no memory while Live
 works. On Windows it is tied to the Jarvis process and ends with it, however Jarvis is stopped. Audio never leaves the
@@ -52,6 +53,10 @@ OPTIONEN = [
            wahl=["whisper", "browser"], namen={"whisper": "Whisper (lokal)", "browser": "Browser (online)"}),
     Option("hoeren_programm", "text", standard_pfad("whisper", "whisper-server.exe"), G, "Whisper-Programm",
            "Voller Pfad zu whisper-server.exe (whisper.cpp, Variante für den Prozessor).", max_laenge=400),
+    Option("hoeren_gpu_programm", "text", "", G, "Whisper-Programm für die Grafikkarte",
+           "Leer: Whisper läuft auf dem Prozessor. Sonst voller Pfad zu whisper-server.exe der CUDA-Fassung: Jarvis "
+           "nimmt die Grafikkarte, wenn genug Grafikspeicher frei ist, sonst das Programm für den Prozessor.",
+           max_laenge=400),
     Option("hoeren_modell", "text", standard_pfad("models", "ggml-small.bin"), G, "Whisper-Modell",
            "Voller Pfad zur Modelldatei ggml-*.bin. „small“ ist auf dem Prozessor der beste Kompromiss.", max_laenge=400),
     Option("hoeren_woerter", "text", "", G, "Eigene Wörter",
@@ -67,6 +72,7 @@ KURZ = 14.0                     # up to this length Whisper only looks at the fi
 START_ZEIT = 60
 ERKENNEN_ZEIT = 60
 FAEDEN = max(1, min(8, os.cpu_count() or 4))
+GPU_FREI_MB = 1200              # whisper large-v3-turbo q5_0 takes about 0.9-1.3 GB of graphics memory
 TESTSATZ = "Das ist ein Test der Ersatzstimme. Wie wird das Wetter morgen?"
 # Whisper describes noise ("[Musik]", "*Klopfen*") and invents subtitle credits on silence
 GERAEUSCH = re.compile(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|[♪♫]+")
@@ -111,6 +117,17 @@ def an_jarvis_binden(prozess):
         _JOBS.append(job)
     else:
         protokoll.fehler("Whisper ließ sich nicht an Jarvis binden (Windows-Fehler %d)." % ctypes.get_last_error())
+
+
+def gpu_frei_mb():
+    """Free graphics memory in MB (NVIDIA), None if unknown."""
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                           capture_output=True, text=True, timeout=5,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return int(r.stdout.split()[0]) if r.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return None
 
 
 def freier_port():
@@ -187,6 +204,8 @@ class Hoeren(object):
         self._befehl = None
         self._wecker = None
         self._zuletzt = 0.0
+        self._gpu_kaputt = ""                   # GPU build that failed to start: CPU until the setting changes
+        self._gpu_wahl = ""                     # hoeren_gpu_programm when the running process was chosen
 
     def grund(self, s):
         """Why the local recognition cannot run, or "" if it can."""
@@ -207,27 +226,45 @@ class Hoeren(object):
             grund = self.grund(s)
             if grund:
                 raise JarvisFehler(409, grund)
-            befehl = [s["hoeren_programm"].strip(), "-m", s["hoeren_modell"].strip(), "-ng", "-t", str(FAEDEN),
-                      "-l", (s.get("sprache") or "de-DE")[:2], "--host", "127.0.0.1"]
-            if self.laeuft() and befehl == self._befehl:
+            modell = ["-m", s["hoeren_modell"].strip()]
+            rest = ["-t", str(FAEDEN), "-l", (s.get("sprache") or "de-DE")[:2], "--host", "127.0.0.1"]
+            cpu = [s["hoeren_programm"].strip()] + modell + ["-ng"] + rest
+            gpu_prog = (s.get("hoeren_gpu_programm") or "").strip()
+            gpu = [gpu_prog] + modell + rest if gpu_prog else None
+            if self.laeuft() and self._befehl in (cpu, gpu) and self._gpu_wahl == gpu_prog:
                 self._ruhe_stellen(s)
                 return self._port
             self.stoppen()
-            port = freier_port()
-            try:
-                prozess = prozess_starten(befehl + ["--port", str(port)])
-            except OSError as e:
-                raise JarvisFehler(502, "Whisper ließ sich nicht starten: %s" % e)
-            self._prozess, self._port, self._befehl = prozess, port, befehl
-            an_jarvis_binden(prozess)
-            ende = time.monotonic() + START_ZEIT
-            while not lauscht(port):
-                if prozess.poll() is not None or time.monotonic() > ende:
-                    self.stoppen()
-                    raise JarvisFehler(502, "Whisper ist nicht gestartet (Programm und Modell prüfen).")
-                time.sleep(0.05)
-            self._ruhe_stellen(s)
-            return port
+            self._gpu_wahl = gpu_prog
+            if gpu and self._gpu_kaputt != gpu_prog and os.path.basename(gpu_prog).lower() in PROGRAMME \
+                    and os.path.isfile(gpu_prog):
+                frei = gpu_frei_mb()
+                if frei is None or frei >= GPU_FREI_MB:
+                    try:
+                        return self._prozess_hoch(s, gpu)
+                    except JarvisFehler as e:
+                        self._gpu_kaputt = gpu_prog
+                        protokoll.fehler("Whisper auf der Grafikkarte: %s Weiter auf dem Prozessor." % e)
+                else:
+                    protokoll.fehler("Whisper: nur %d MB Grafikspeicher frei, läuft auf dem Prozessor." % frei)
+            return self._prozess_hoch(s, cpu)
+
+    def _prozess_hoch(self, s, befehl):
+        port = freier_port()
+        try:
+            prozess = prozess_starten(befehl + ["--port", str(port)])
+        except OSError as e:
+            raise JarvisFehler(502, "Whisper ließ sich nicht starten: %s" % e)
+        self._prozess, self._port, self._befehl = prozess, port, befehl
+        an_jarvis_binden(prozess)
+        ende = time.monotonic() + START_ZEIT
+        while not lauscht(port):
+            if prozess.poll() is not None or time.monotonic() > ende:
+                self.stoppen()
+                raise JarvisFehler(502, "Whisper ist nicht gestartet (Programm und Modell prüfen).")
+            time.sleep(0.05)
+        self._ruhe_stellen(s)
+        return port
 
     def stoppen(self):
         with self._sperre:
@@ -276,6 +313,8 @@ class Hoeren(object):
                     text = whisper_anfragen(port, wav, felder)
                     break
                 except (OSError, ValueError, KeyError, http.client.HTTPException) as e:
+                    if self._befehl and "-ng" not in self._befehl:
+                        self._gpu_kaputt = self._befehl[0]  # the GPU build broke down: retry on the CPU
                     self.stoppen()                      # a fresh process once, then give up
                     if versuch == 2:
                         raise JarvisFehler(502, "Whisper hat nicht geantwortet: %s" % str(e)[:120])

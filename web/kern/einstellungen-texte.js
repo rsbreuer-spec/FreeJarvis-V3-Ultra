@@ -118,6 +118,9 @@
       + "daten/stimme_cache)." },
     hoeren_programm: { hilfe: "Wo whisper-server.exe liegt (kompletter Pfad). Whisper erkennt deine Sprache auf diesem "
       + "PC." },
+    hoeren_gpu_programm: { hilfe: "Leer lassen: Whisper läuft auf dem Prozessor. Pfad zu whisper-server.exe der "
+      + "CUDA-Fassung: viel schneller auf der Grafikkarte. Ist zu wenig Grafikspeicher frei oder klappt der Start "
+      + "nicht, nimmt Jarvis das Programm für den Prozessor." },
     hoeren_modell: { hilfe: "Wo die Modelldatei ggml-*.bin liegt. „small“ ist ein guter Kompromiss aus Tempo und "
       + "Genauigkeit." },
     hoeren_ruhe: { hilfe: "Nach so vielen Minuten ohne Sprache beendet sich die Spracherkennung und gibt "
@@ -170,7 +173,7 @@
     piper_pfad: (v) => !(v.stimme === "piper" && !v.piper_pfad),
     piper_stimme: (v) => !(v.stimme === "piper" && !v.piper_stimme),
     browser_stimme: immer, tonhoehe: immer, satzweise: immer, fuellsaetze: immer, stimme_cache: immer,
-    ersatz_stimme_lokal: immer, ersatz_testen: immer, ersatz_erkennung: immer, hoeren_programm: immer, hoeren_modell: immer, hoeren_ruhe: immer,
+    ersatz_stimme_lokal: immer, ersatz_testen: immer, ersatz_erkennung: immer, hoeren_programm: immer, hoeren_gpu_programm: immer, hoeren_modell: immer, hoeren_ruhe: immer,
     suche_openrouter_modell: immer, suche_url: (v) => v.suche_dienst !== "searxng",
     netz_port: immer, netz_namen: immer,
     kosten_guthaben: immer, kosten_preise: immer, euro_kurs: immer,
