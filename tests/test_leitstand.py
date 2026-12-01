@@ -61,8 +61,9 @@ class Fall(ServerTest):
             if os.path.exists(p):
                 os.remove(p)
         self.claude = tempfile.mkdtemp(prefix="leitstand-claude-")       # never the real ~/.claude
-        self.ls = self.modul.Leitstand(self.app, claude_ordner=self.claude, app_ordner=[])
-        self.ls.suche.PAUSE_S = self.ls.leiste.PAUSE_S = 0
+        self.ls = self.modul.Leitstand(self.app, claude_ordner=self.claude, app_ordner=[],
+                                       antigravity=os.path.join(self.claude, "ag", "conversation_summaries.db"))
+        self.ls.suche.PAUSE_S = self.ls.leiste.PAUSE_S = self.ls.antigravity.PAUSE_S = 0
         self.app.dienste["leitstand"] = self.ls
         self.key = self.ls.schluessel.neu("claude-code", time.time())
         self.ordner = tempfile.mkdtemp(prefix="leitstand-nutzer-")       # key file and buffer of the "user"

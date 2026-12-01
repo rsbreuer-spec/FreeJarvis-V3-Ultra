@@ -262,6 +262,16 @@ function fakeJ(page) {
   const viele = ctx2.window.Jarvis.leitstand.karte(projekt("Viele", { sitzungen: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => sitzung("claude-code/v" + i, "ruht")) }));
   assert.strictEqual(viele.querySelector(".ls-ruhiger").children.length, 6, "six resting sessions of today in sight");
   assert(viele.querySelector(".ls-aeltere").textContent.includes("weitere von heute (2)"), "the rest folded");
+  // Antigravity: steps instead of tokens, the tool named at the row and in the detail
+  const ag = sitzung("antigravity/c1", "ruht", { werkzeug: "antigravity", name: "Antigravity", titel: "Landingpage",
+    schritte: { schritte: 745, unter: 8, schritte_unter: 262 }, start_ts: 1795000000, zuletzt_ts: 1795003600 });
+  const agKarte = ctx2.window.Jarvis.leitstand.karte(projekt("ShiftPro", { sitzungen: [ag] }));
+  const agZeile = agKarte.querySelector(".ls-sitzung");
+  assert(agZeile.textContent.includes("1.007 Schritte · 8 Sub-Agenten"), agZeile.textContent);
+  assert(agZeile.querySelector(".ls-wer").textContent.includes("Antigravity"));
+  const agDetail = ctx2.window.Jarvis.leitstand.detail(ag, projekt("ShiftPro"));
+  assert(agDetail.textContent.includes("745") && agDetail.textContent.includes("8 mit 262 Schritten")
+    && agDetail.textContent.includes("Antigravity legt keine Token-Zahlen offen ab"));
   assert(zeilen[0].textContent.includes("2,5 Mio. Tokens") && zeilen[0].textContent.includes("≈ 1,50 $"), "tokens in the row");
 
   // the head folds the card; the state stays over a redraw

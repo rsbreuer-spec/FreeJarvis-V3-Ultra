@@ -228,11 +228,14 @@
     w.append(punkt, document.createTextNode(!b ? s.name : b.toLowerCase().includes(s.name.toLowerCase()) ? b : s.name + " · " + b));
     return w;
   }
-  // the line under a title: state, since, last, tokens
+  // Antigravity: steps of the conversation and of the sub-agents it started
+  const schritte = (x) => fmt(x.schritte + x.schritte_unter) + " Schritte" + (x.unter ? " · " + x.unter + " Sub-Agenten" : "");
+  // the line under a title: state, since, last, tokens (Antigravity: steps)
   function meta(s) {
     const m = J.el("div", { class: "ls-meta" });
     m.append(J.el("span", { class: "ls-zustand" }, s.zustand_text), J.el("small", { class: "ls-zeit" }, "seit " + s.seit + " · " + s.zuletzt));
     if (s.verbrauch) m.appendChild(J.el("small", { class: "ls-tok" }, zahl(s.verbrauch.tokens) + " Tokens"));
+    else if (s.schritte) m.appendChild(J.el("small", { class: "ls-tok" }, schritte(s.schritte)));
     const w = wer(s);
     if (w) m.appendChild(w);
     return m;
@@ -273,7 +276,9 @@
       unten.appendChild(J.el("small", {}, "seit " + s.seit + " · " + s.zuletzt));
       if (s.verbrauch) {
         unten.append(J.el("small", { class: "ls-tok" }, zahl(s.verbrauch.tokens) + " Tokens"), J.el("small", { class: "ls-preis" }, geld(s.verbrauch.kosten)));
-      }
+      } else if (s.schritte) unten.appendChild(J.el("small", { class: "ls-tok" }, schritte(s.schritte)));
+      const werk = wer(s);
+      if (werk) unten.appendChild(werk);
       k.appendChild(unten);
       if (s.verbrauch) k.appendChild(saeulen(s.verbrauch.tage.map((t) => ({ wert: t })), "mini"));
       k.addEventListener("click", () => oeffnen(s, p));
@@ -311,6 +316,10 @@
     if (v) raster.append(feld("Aktive Zeit", dauer(v.aktiv_s)), feld("Züge", fmt(v.zuege)), feld("Antworten", fmt(v.anfragen)),
       feld("Werkzeugaufrufe", fmt(v.werkzeuge)));
     if (v && v.websuchen) raster.appendChild(feld("Websuchen", fmt(v.websuchen)));
+    if (s.schritte) {
+      raster.appendChild(feld("Schritte", fmt(s.schritte.schritte)));
+      if (s.schritte.unter) raster.appendChild(feld("Sub-Agenten", s.schritte.unter + " mit " + fmt(s.schritte.schritte_unter) + " Schritten"));
+    }
     zeit.appendChild(raster);
     box.appendChild(zeit);
 
@@ -350,7 +359,8 @@
       const leer = teil("Verbrauch");
       leer.appendChild(J.el("p", { class: "leise" }, s.werkzeug === "claude-code"
         ? "Noch keine Token-Zahlen: Das Transkript dieser Session liegt nicht in den letzten 7 Tagen oder wird gerade gezählt."
-        : s.name + " schreibt keine Token-Zahlen, die Jarvis lesen kann. Zu sehen ist nur, was es meldet."));
+        : s.werkzeug === "antigravity" ? "Antigravity legt keine Token-Zahlen offen ab. Zu sehen sind Titel, Ordner, Zeiten und Schritte aus seiner Gesprächsliste."
+          : s.name + " schreibt keine Token-Zahlen, die Jarvis lesen kann. Zu sehen ist nur, was es meldet."));
       box.appendChild(leer);
     }
 
