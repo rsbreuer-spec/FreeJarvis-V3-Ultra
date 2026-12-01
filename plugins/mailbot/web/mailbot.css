@@ -9,6 +9,9 @@
 .w-mailbot .mb-plan > small { display: block; font-size: 11px; }
 .kachel .w-mailbot ul { list-style: none; margin: 6px 0 4px; padding: 0; font-size: 12px; }
 .w-mailbot .mb-ordner li { display: flex; justify-content: space-between; gap: 8px; }
+.w-mailbot .mb-einstellung { list-style: none; margin: 6px 0; padding: 0; font-size: 12px; }
+.w-mailbot .mb-einstellung li { display: flex; justify-content: space-between; gap: 8px; }
+.w-mailbot .mb-einstellung li b { font-weight: 600; text-align: right; }
 .w-mailbot .mb-ordner li b { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
 .w-mailbot .mb-absender { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-top: 8px; max-height: 30vh; overflow: auto; }
 .w-mailbot .mb-absender > small { font-weight: 600; }

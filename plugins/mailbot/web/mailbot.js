@@ -211,6 +211,21 @@
       return parts;
     }
 
+    // How the bot is set up right now, with a way to change it.
+    function setup(r) {
+      const d = folded("einstellung", "So ist er eingestellt"), ul = J.el("ul", { class: "mb-einstellung" });
+      const row = (name, value) => { const li = J.el("li"); li.append(J.el("span", {}, name), J.el("b", {}, value)); ul.appendChild(li); };
+      row("Von selbst aufräumen", !r.automatic ? "nie, nur auf Zuruf"
+        : (AUTOMATIC[r.automatic] || "regelmäßig") + (r.confirmed ? "" : " (erst nach einem „Ja, machen“)"));
+      row("Mails ansehen", "die neuesten " + r.count);
+      row("Werbung neuer Absender", r.auto_new ? "ohne Frage entfernen" : "erst vorschlagen");
+      row("Sortierte Mails", r.archive ? "aus dem Posteingang nehmen" : "bleiben im Posteingang");
+      row("Geschäftlich erkannt an", r.business || "–");
+      d.append(ul, J.el("small", {}, "Er sendet nie, löscht nie endgültig und gibt deine Mails keiner Cloud-KI. "),
+        J.el("a", { class: "knopf klein leer", href: "/einstellungen.html#mailbot" }, "Einstellungen ändern"));
+      return d;
+    }
+
     function view(r) {
       if (!r.ok) {
         top.replaceChildren(J.el("small", {}, r._status === 403 ? "Nur am PC." : (r.fehler || "Gerade keine Antwort.")));
@@ -224,7 +239,8 @@
         top.append(J.el("small", {}, p.step + (p.total ? " – " + p.done + " von " + p.total : " …")), bar);
         if (p.cancel) top.appendChild(button("Abbrechen", "leer", () => send("abbrechen", {}, true)));
       }
-      const now = JSON.stringify([r.blocked, !!r.progress, r.plan, r.today, r.last, r.rules, r.kept, r.note, r.archive, r.confirmed, r.automatic]);
+      const now = JSON.stringify([r.blocked, !!r.progress, r.plan, r.today, r.last, r.rules, r.kept, r.note, r.archive, r.confirmed, r.automatic,
+        r.count, r.auto_new, r.business]);
       if (now === shown) return;                              // unchanged: ticks, scrolling and focus stay
       shown = now;
       const parts = [];
@@ -232,10 +248,7 @@
       if (r.note) parts.push(J.el("p", { class: "mb-hinweis" }, r.note));
       if (r.plan && !r.progress) parts.push(planCard(r));
       if (!r.progress && !r.plan && !r.blocked) parts.push(button("Postfach prüfen", "", () => send("pruefen", {}, true)));
-      parts.push(...report(r), ...rules(r));
-      parts.push(J.el("small", { class: "mb-fuss" }, !r.automatic ? "Er räumt nur auf, wenn du ihn darum bittest."
-        : r.confirmed ? "Neue Mails räumt er " + (AUTOMATIC[r.automatic] || "regelmäßig") + " von selbst auf."
-          : "Von selbst räumt er erst auf, nachdem du einmal „Ja, machen“ geklickt hast."));
+      parts.push(...report(r), ...rules(r), setup(r));
       main.replaceChildren(...parts);
     }
 

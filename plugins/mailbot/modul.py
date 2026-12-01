@@ -694,6 +694,8 @@ class MailBot(object):
                         "trashed": sum(m["trash"] for m in undoable["mails"]), "rules": len(undoable["rules"])}
             return {"ok": True, "blocked": why, "automatic": _int(s.get("mailbot_automatik"), 0),
                     "confirmed": self.confirmed, "archive": bool(s.get("mailbot_archivieren")),
+                    "count": _int(s.get("mailbot_anzahl"), 200), "auto_new": bool(s.get("mailbot_auto_neu")),
+                    "business": s.get("mailbot_geschaeft") or "",
                     "progress": dict(self.progress) if self.progress else None,
                     "plan": plan_view(self.plan, now) if self.plan else None, "today": report, "last": last,
                     "rules": sorted(self.rules), "kept": sorted(self.kept), "note": self.note}
