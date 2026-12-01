@@ -313,8 +313,8 @@ def cloud_zum_denken(s, kosten, frage, vorher):
 
 def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesprochen=False, mund=""):
     """am_pc: the message was typed or spoken in the page on this PC. Only then may the AI ask for a camera picture
-    (never for a paired device or a schedule). gesprochen: another voice (Gemini Live) reads the answer out, so it is
-    kept short whatever the setting "antwortlaenge" says."""
+    (never for a paired device or a schedule). gesprochen: the question was spoken and the answer is read out, so it
+    gets the length of a conversation (prompt.LAENGE "gespraech") whatever the setting "antwortlaenge" says."""
     s = app.einstellungen.alle()
     fr = app.dienste.get("fragerunde")
     if fr:
@@ -323,7 +323,7 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
         def senden(e):                 # a question round waits for an answer: the voice allows longer pauses
             return roh(dict(e, fragerunde=True) if e.get("t") == "fertig" and fr.aktiv() else e)
     if gesprochen:
-        s["antwortlaenge"] = "kurz"
+        s["antwortlaenge"] = "gespraech"
     s["_anlass"] = denken.anlass(text)                    # "auto": think about this message? (bots see it too)
     kosten = app.dienste.get("kosten")
     ged = app.dienste.get("gedaechtnis")

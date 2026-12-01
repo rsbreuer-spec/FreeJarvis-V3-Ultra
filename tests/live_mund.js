@@ -360,8 +360,12 @@ const FAELLE = {
     await t.server({ usageMetadata: { promptTokenCount: 5, toolUsePromptTokenCount: 3 } });    // turn never completes
     t.L.stop("fertig");
     await warten();
-    assert.deepStrictEqual(kosten(), [{ token: { audio_ein: 500 + 1000 + 5, text_ein: 60 + 3, bild_ein: 40,
-      audio_aus: 200 + 30, text_aus: 7 } }]);
+    const k = kosten();
+    assert.strictEqual(k.length, 1);
+    assert.match(k[0].anruf, /^[0-9a-f]{32}$/, "the id of this call for the cost book");
+    assert.ok(Number.isInteger(k[0].dauer) && k[0].dauer >= 0);
+    assert.deepStrictEqual(k.map((x) => ({ token: x.token, ende: x.ende })), [{ token: { audio_ein: 500 + 1000 + 5,
+      text_ein: 60 + 3, bild_ein: 40, audio_aus: 200 + 30, text_aus: 7 }, ende: true }]);
   },
 
   async "announcement without a call: own connection, no microphone, no tools, read verbatim, then closed"() {

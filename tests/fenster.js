@@ -27,6 +27,24 @@ assert.strictEqual(quelle({ abrechnung: true, usd: 0.001, rest_geschaetzt: 0.5 }
   "gesamt · OpenRouter laut Abrechnung (< 0,01 $) · davon 0,50 € geschätzt");
 console.log("ok: source of the cost total");
 
+// Gemini Live in the cost widget: seven days, per minute, per call, a month at this pace
+const geld = (v) => v.toFixed(2).replace(".", ",") + " €";
+assert.strictEqual(w.Jarvis.liveKosten(null, geld), null);
+assert.strictEqual(w.Jarvis.liveKosten({ anzahl: 0 }, geld), null, "no call yet: no line");
+const lk = w.Jarvis.liveKosten({ anzahl: 3, minuten: 12.5, eur: 0.31, eur_pro_minute: 0.0248, eur_pro_gespraech: 0.1033,
+  eur_monat: 1.33, gratis: false, letztes: { minuten: 4, eur: 0.09 },
+  tage: [{ tag: "2026-11-30", anzahl: 1, minuten: 2.5, eur: 0.06 }, { tag: "2026-12-01", anzahl: 2, minuten: 10, eur: 0.25 },
+    { tag: "2026-11-29", anzahl: 0, minuten: 0, eur: 0 }] }, geld);
+assert.strictEqual(lk.text, "Gemini Live, 7 Tage: 3 Gespräche · 12,5 min · 0,31 € · 2,5 ct/min");
+for (const teil of ["Je Gespräch 0,10 €", "je Minute 2,5 ct", "≈ 1,33 €", "Zuletzt: 4,0 min für 9,0 ct", "2 × · 10,0 min · 0,25 €"]) {
+  assert.ok(lk.titel.includes(teil), teil + " in " + lk.titel);
+}
+assert.strictEqual(lk.titel.split("\n").filter((z) => / × /.test(z)).length, 2, "only days with calls");
+const gratis = w.Jarvis.liveKosten({ anzahl: 1, minuten: 1, eur: 0.02, eur_pro_minute: 0.02, eur_pro_gespraech: 0.02,
+  eur_monat: 0.09, gratis: true, tage: [] }, geld);
+assert.ok(gratis.text.endsWith(" · gratis") && gratis.titel.includes("nichts gebucht"));
+console.log("ok: Gemini Live line of the cost widget");
+
 const HOEHEN = { uhr: 100, ki: 230, kosten: 230, system: 320, wetter: 110, gedaechtnis: 140 };
 const alle = (orte) => Object.keys(HOEHEN).map((id) => ({ id, voll: HOEHEN[id], kurz: 40, ort: (orte || {})[id] }));
 const flaeche = (breite, hoehe, spalten) => ({ breite, hoehe, oben: 80, fenster: 232, spalten });

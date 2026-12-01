@@ -79,8 +79,16 @@ zeigt das neben dem Status, z. B. „Bonsai 27B denkt · Charon spricht“.
 - **Phonon als Mund**: Spracherkennung (Whisper auf diesem PC oder die des Browsers), gewähltes Modell, Phonon.
   „Hey Jarvis“ gibt denselben Ton und öffnet die Spracherkennung für eine Frage; während Jarvis denkt oder vorliest,
   bricht „Hey Jarvis“ das zuerst ab.
-- **Gemini denkt selbst** (Einstellung `geminilive_selbst_denken`, Standard aus): das alte Verhalten zum Vergleichen.
-  Der Kopf zeigt dann orange „Gemini Live denkt“.
+- **Gemini denkt selbst** (Einstellung `geminilive_selbst_denken`, seit 01.12.2026 Standard an, in der Stimmwahl
+  „Gemini Live · Gespräch“): das echte Gespräch. Gemini hört, denkt und spricht selbst, mit Persönlichkeit,
+  Gesprächsanweisung (ausreden lassen, nachfragen, mitdenken), Gedächtnis (Opt-in), dem bisherigen Verlauf des
+  Chat-Gesprächs und Jarvis' Werkzeugen. Kurze Befehle (Licht, Timer, Merk dir, Webseite, Videoanruf …) führt Gemini
+  über das Werkzeug `befehl` aus: Das sind dieselben Befehle ohne KI wie im Chat. Was gesagt wurde, landet im
+  Chat-Gespräch (`/api/plugin/geminilive/verlauf`). Nach einer Antwort bleibt das Gespräch `geminilive_nachhoeren`
+  Sekunden offen (Standard 20). Der Kopf zeigt orange „Gemini Live denkt“.
+- **Kosten je Gespräch**: Jedes Live-Gespräch steht mit Dauer, Token je Preisklasse und Listenpreis in
+  `daten/live_gespraeche.json`; das Kosten-Widget zeigt die letzten 7 Tage (Gespräche, Minuten, € je Minute, je
+  Gespräch, Monat hochgerechnet). Im kostenlosen Tarif wird nichts gebucht, die Zeile sagt dann, was es kosten würde.
 
 Messen: `daten/logs/weckwort.log` hat je Antwort `live.mund.frage` (nach_sprache_ms), `live.mund.antwort`
 (gehirn_ms), `live.mund.erster-ton` (gesamt_ms ab den letzten erkannten Worten, nach_antwort_ms) und `live.mund.treue`

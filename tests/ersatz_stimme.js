@@ -128,6 +128,24 @@ function liveAttrappe(t) {
 }
 
 const FAELLE = {
+  async "end of a sentence: an unfinished early text gives the speaker a little longer"() {
+    const t = await browser();
+    const H = t.w.Jarvis.lokalHoeren;
+    for (const x of ["Ich wollte fragen, ob", "Mach das und.", "Erst die Mail und dann den", "Also ähm.", "Weil …",
+      "Ich hab da eine Idee, und", "Für den"]) assert.strictEqual(H.unfertig(x), true, x);
+    for (const x of ["Mach das Licht an.", "Wie spät ist es?", "Ich mag es.", "Trag das ein.", "Danke!", "", null,
+      "Schalte den Fernseher aus."]) assert.strictEqual(H.unfertig(x), false, String(x));
+    // the pause is 800 ms; with an unfinished text it may last 1200 ms more
+    const ende = (noch) => {
+      const v = H.erkenner({ stille: 800, noch: () => noch });
+      for (let i = 0; i < 30; i++) v.block(laut(0.2), MS);
+      for (let i = 1; i < 200; i++) if (v.block(laut(0.002), MS).art === "satz") return i * MS;
+      return null;
+    };
+    const normal = ende(0), laenger = ende(1200);
+    assert.ok(normal >= 800 && normal < 900, String(normal));
+    assert.ok(laenger >= 2000 && laenger < 2100, String(laenger));
+  },
   async "voice detection: speech is cut out with its start, clicks and silence are not"() {
     const t = await browser();
     const v = t.w.Jarvis.lokalHoeren.erkenner();

@@ -82,9 +82,13 @@ class Optionen(unittest.TestCase):
 
     def test_nachhoeren_und_sprechpause(self):
         s = self.standard(gespraech_folge_sekunden=8, sprechpause_ms=1500)
-        self.assertEqual(self.m.auflegen(s)["nachhoeren"], 8)
-        self.assertEqual(self.m.auflegen(self.standard(gespraech_folge_sekunden=0))["nachhoeren"], 0)
-        self.assertEqual(self.m.auflegen(self.standard())["nachhoeren"], 8, "without the voice module: its default")
+        self.assertEqual(self.m.auflegen(s)["nachhoeren"], 20, "a conversation (the default): the plugin's 20 s")
+        self.assertEqual(self.m.auflegen(self.standard(geminilive_nachhoeren=0))["nachhoeren"], 0)
+        self.assertEqual(self.m.auflegen(self.standard(geminilive_nachhoeren=None))["nachhoeren"], 20)
+        mund = dict(geminilive_selbst_denken=False)
+        self.assertEqual(self.m.auflegen(self.standard(gespraech_folge_sekunden=8, **mund))["nachhoeren"], 8)
+        self.assertEqual(self.m.auflegen(self.standard(gespraech_folge_sekunden=0, **mund))["nachhoeren"], 0)
+        self.assertEqual(self.m.auflegen(self.standard(**mund))["nachhoeren"], 8, "without the voice module: its default")
         self.assertEqual(self.m.pause_ms(s), 1500)
         self.assertEqual(self.m.pause_ms(s, fragerunde=True), 2500, "a question round allows a longer pause")
         self.assertEqual(self.m.pause_ms(self.standard(sprechpause_ms=99999), True), 5000)

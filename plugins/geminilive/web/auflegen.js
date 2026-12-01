@@ -3,8 +3,8 @@
    silence Jarvis says so. After "Hey Jarvis" with no question at all, a short while is enough.
    Silence is measured on what Gemini understood (captions), what Jarvis says and running tools, not on the microphone
    level: music or noise in the room must not keep a call open.
-   After an answer of Jarvis the call only stays open for the short follow-up time ("nachhoeren", setting
-   "gespraech_folge_sekunden"), shown as a countdown, then it hangs up without a word: from then on only the wake word
+   After an answer of Jarvis the call only stays open for the follow-up time ("nachhoeren": setting
+   "geminilive_nachhoeren" when Gemini thinks itself, else "gespraech_folge_sekunden"), shown as a countdown, then it hangs up without a word: from then on only the wake word
    counts. A sentence the microphone hears beginning in that time may finish (the captions come late). */
 "use strict";
 (function () {

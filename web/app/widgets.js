@@ -36,6 +36,26 @@
     return "gesamt · OpenRouter laut Abrechnung (" + usd + " $)" + rest;
   };
 
+  // The Gemini Live line of the cost widget: the last seven days, per minute, per call, a month at this pace; the
+  // tooltip has the days. l: "live" of /api/kosten (plugin geminilive), null without it or without any call.
+  // Pure, so it can be tested without a browser (tests/fenster.js).
+  J.liveKosten = function (l, eur) {
+    if (!l || !l.anzahl) return null;
+    const zahl = (v, n) => (v || 0).toLocaleString("de-DE", { minimumFractionDigits: n, maximumFractionDigits: n });
+    const cent = (v) => (v == null ? "–" : v < 0.1 ? zahl(v * 100, 1) + " ct" : eur(v));
+    const gratis = l.gratis ? " (kostenloser Tarif: nichts gebucht, so viel wäre es)" : "";
+    const text = "Gemini Live, 7 Tage: " + l.anzahl + (l.anzahl === 1 ? " Gespräch" : " Gespräche") + " · " +
+      zahl(l.minuten, 1) + " min · " + eur(l.eur) + " · " + cent(l.eur_pro_minute) + "/min" + (l.gratis ? " · gratis" : "");
+    const tage = (l.tage || []).filter((t) => t.anzahl).map((t) =>
+      new Date(t.tag + "T12:00:00").toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" }) +
+      ": " + t.anzahl + " × · " + zahl(t.minuten, 1) + " min · " + eur(t.eur));
+    const titel = ["Live-Gespräche der letzten 7 Tage, aus Googles Token-Zählung zu Listenpreisen" + gratis + ":"]
+      .concat(tage, ["Je Gespräch " + cent(l.eur_pro_gespraech) + ", je Minute " + cent(l.eur_pro_minute) + ".",
+        "Ein Monat in diesem Tempo: ≈ " + eur(l.eur_monat) + "."]);
+    if (l.letztes) titel.push("Zuletzt: " + zahl(l.letztes.minuten, 1) + " min für " + cent(l.letztes.eur) + ".");
+    return { text, titel: titel.join("\n") };
+  };
+
   // ------------------------------------------------------------------ weather: now, the next hours, the next days
   function wetterZeigen(box, w) {
     const jetzt = J.el("div", { class: "wetter-jetzt" }), werte = J.el("div"), blick = J.el("div", { class: "wetter-blick" });
@@ -373,6 +393,8 @@
           bild.append(v, J.el("small", {}, "letzte 14 Tage (von Jarvis geschätzt)"));
           box.appendChild(bild);
         }
+        const live = J.liveKosten(k.live, eur);
+        if (live) box.appendChild(J.el("small", { class: "kosten-live", title: live.titel }, live.text));
         const mehr = J.el("div", { class: "kosten-mehr" });
         for (const a of anbieter) {
           if (a !== billed) mehr.appendChild(J.el("small", { title: mehrText(a) }, a.titel));

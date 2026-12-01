@@ -9,6 +9,21 @@
   const J = window.Jarvis;
   const OHNE_SPRACHE = 8000;                  // a single recording gives up after this silence (ms)
   const FRUEH = 300;                          // ms of pause after which Whisper starts already (0 = only at the end)
+  const NACHFRIST = 1200;                     // ms more pause when the early text sounds unfinished ("... und")
+  // Words a German sentence rarely ends with: after them the speaker is usually still thinking. No separable verb
+  // prefixes ("Mach das Licht an", "Trag das ein") and no pronouns ("Ich mag es"): those end sentences all the time.
+  const OFFEN = new Set(("und oder aber weil dass daß denn wenn ob sondern sowie bzw beziehungsweise sprich "
+    + "ähm äh öhm hm mhm für von zum zur in im am bei des gegen ohne der die den dem eine einen einem einer "
+    + "mein meine meinen dein deine seine ihre unser welche welcher welches").split(" "));
+  // Does the text of a pause sound unfinished? Whisper puts a full stop after nearly everything, so the last word
+  // counts, not the punctuation; a comma, a dash or dots at the end count too.
+  function unfertig(text) {
+    const t = String(text || "").trim();
+    if (!t || /[?!]$/.test(t)) return false;
+    if (/(,|-|–|\.\.\.|…)$/.test(t)) return true;
+    const w = t.toLowerCase().match(/[\p{L}]+(?=[^\p{L}]*$)/u);
+    return !!w && OFFEN.has(w[0]);
+  }
 
   function lautstaerke(samples) {
     let s = 0;
@@ -19,9 +34,10 @@
   // block(samples, ms) -> {art: "still" | "anfang" | "sprache" | "satz" | "verworfen", pegel, satz?}; "sprache" also
   // carries ruhe (ms of pause just now), genug (long enough to count) and bisher, the recording so far
   // Speech starts when the level stays clearly above the noise floor and ends after a pause.
+  // noch(): ms the pause may last longer right now (an unfinished sentence), 0 = as set
   function erkenner(opt) {
     const c = Object.assign({ vorlauf: 320, anlauf: 90, stille: 800, mindestens: 250, hoechstens: 55000,
-      startMin: 0.012, stopMin: 0.008 }, opt);
+      startMin: 0.012, stopMin: 0.008, noch: () => 0 }, opt);
     let boden = 0.004, aktiv = false, vor = [], satz = [], laut = 0, ruhe = 0, stimmhaft = 0, dauer = 0;
     function zuruecksetzen() { aktiv = false; vor = []; satz = []; laut = ruhe = stimmhaft = dauer = 0; }
     function block(samples, ms) {
@@ -39,7 +55,9 @@
       satz.push(samples); dauer += ms;
       if (pegel > Math.max(c.stopMin, boden * 2)) { ruhe = 0; stimmhaft += ms; } else ruhe += ms;
       boden = Math.min(0.05, boden + (pegel - boden) * 0.002);      // a constant noise stops counting as speech
-      if (ruhe < c.stille && dauer < c.hoechstens) return { art: "sprache", pegel, ruhe, genug: stimmhaft >= c.mindestens, bisher: satz };
+      if ((ruhe < c.stille || (ruhe < c.stille + c.noch() && stimmhaft >= c.mindestens)) && dauer < c.hoechstens) {
+        return { art: "sprache", pegel, ruhe, genug: stimmhaft >= c.mindestens, bisher: satz };
+      }
       const fertig = satz, genug = stimmhaft >= c.mindestens;
       zuruecksetzen();
       return genug ? { art: "satz", pegel, satz: fertig } : { art: "verworfen", pegel };
@@ -100,18 +118,21 @@
   // fortlaufend: keep listening after an utterance; otherwise one utterance, then the end.
   // pause: ms of silence that end an utterance (setting "sprechpause_ms"), so that a breath does not cut it off.
   function erkennung(o) {
-    const v = erkenner(o.pause > 0 ? { stille: o.pause } : {});
-    let strom = null, ac = null, aus = false, wartet = false, zeit = 0;
     let vorab = null, unterwegs = false;           // the early request that still fits the recording; one at a time
+    let vorabText = null;                          // its text once it is there, while it still fits
+    // an unfinished early text ("Ich wollte fragen, ob") gives the speaker a little longer
+    const v = erkenner(Object.assign(o.pause > 0 ? { stille: o.pause } : {}, { noch: () => (unfertig(vorabText) ? NACHFRIST : 0) }));
+    let strom = null, ac = null, aus = false, wartet = false, zeit = 0;
 
     function frueh(x, rate) {
       const ab = J.lokalHoeren.frueh;
-      if (!x.ruhe) { vorab = null; return; }       // speech goes on: that text is outdated
+      if (!x.ruhe) { vorab = vorabText = null; return; }       // speech goes on: that text is outdated
       if (!ab || vorab || unterwegs || x.ruhe < ab || !x.genug) return;
       unterwegs = true;
-      vorab = J.api("/api/hoeren", { audio: wav(x.bisher, rate) });
+      const diese = vorab = J.api("/api/hoeren", { audio: wav(x.bisher, rate) });
       const frei = () => { unterwegs = false; };
       vorab.then(frei, frei);
+      diese.then((r) => { if (vorab === diese && r && r.ok) vorabText = r.text || ""; }, () => {});
     }
 
     function mikroZu() {
@@ -137,12 +158,12 @@
       else if (x.art === "verworfen") o.onsprache(false);
       if (x.art === "sprache") frueh(x, rate);
       if (x.art !== "satz") {
-        if (x.art === "verworfen") vorab = null;
+        if (x.art === "verworfen") vorab = vorabText = null;
         if (!o.fortlaufend && zeit > OHNE_SPRACHE && !v.aktiv()) ende();
         return;
       }
       wartet = true;
-      const schon = vorab; vorab = null;
+      const schon = vorab; vorab = vorabText = null;
       const audio = wav(x.satz, rate);
       if (!o.fortlaufend) mikroZu();
       o.onverstehen();
@@ -182,5 +203,5 @@
     return { start, abort: ende };
   }
 
-  J.lokalHoeren = { geht, erkennung, erkenner, wav, ohneWeckwort, frueh: FRUEH };
+  J.lokalHoeren = { geht, erkennung, erkenner, wav, ohneWeckwort, unfertig, frueh: FRUEH };
 })();

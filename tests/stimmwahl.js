@@ -14,14 +14,14 @@ const werte = { stimme: "browser", phonon_stimme: "anton", ersatz_an: true, ersa
 const bereit = { modus: "gemini_live", bereit: true, grund: "" };
 
 let l = eintraege(werte, bereit);
-assert.deepStrictEqual(l.eintraege.map((e) => e.text), ["Gemini Live (Charon)", "Phonon · Anton", "Phonon · Jette", "Browser"]);
+assert.deepStrictEqual(l.eintraege.map((e) => e.text), ["Gemini Live · Gespräch (Charon)", "Phonon · Anton", "Phonon · Jette", "Browser"]);
 assert.deepStrictEqual([l.gewaehlt, l.zusatz], ["live", ""]);
 assert.ok(!l.eintraege.some((e) => /claude/i.test(e.text)), "Claude is a model, not a voice");
 console.log("ok: the four voices, Live selected while the microphone button starts Live");
 
 const e = nach(l);
 assert.deepStrictEqual(e.live.werte,
-  { sprachmodus: "gemini_live", stimme: "phonon", phonon_stimme: "anton", ersatz_stimme_lokal: true });
+  { sprachmodus: "gemini_live", geminilive_selbst_denken: true, stimme: "phonon", phonon_stimme: "anton", ersatz_stimme_lokal: true });
 assert.deepStrictEqual(e.anton.werte,
   { sprachmodus: "klassisch", stimme: "phonon", phonon_stimme: "anton", ersatz_stimme_lokal: true });
 assert.deepStrictEqual(e.jette.werte,
@@ -43,7 +43,7 @@ console.log("ok: the list shows what is really set");
 l = eintraege(Object.assign({}, werte, { stimme: "phonon", geminilive_stimme: "Kore" }),
   { modus: "klassisch", bereit: false, grund: "Kein Gemini-Schlüssel eingetragen." });
 assert.deepStrictEqual([l.eintraege[0].text, l.eintraege[0].gesperrt, l.eintraege[0].tipp, l.gewaehlt],
-  ["Gemini Live (Kore) – nicht verfügbar", true, "Kein Gemini-Schlüssel eingetragen.", "anton"]);
+  ["Gemini Live · Gespräch (Kore) – nicht verfügbar", true, "Kein Gemini-Schlüssel eingetragen.", "anton"]);
 console.log("ok: an unavailable Live call is marked");
 
 // without the plugin: no Live entry, and its setting is never written

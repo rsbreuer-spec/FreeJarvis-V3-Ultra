@@ -274,7 +274,7 @@ const FAELLE = {
     const werte = { stimme: "gemini", phonon_stimme: "anton", ersatz_an: true, ersatz_stimme_lokal: true, gemini_tts_stimme: "Charon",
       sprachmodus: "klassisch", geminilive_stimme: "Charon" };
     const l = liste(werte, { modus: "klassisch", bereit: true, grund: "" });
-    assert.deepStrictEqual(l.eintraege.map((e) => e.text), ["Gemini Live (Charon)", "Phonon · Anton", "Phonon · Jette", "Gemini Flash · Charon", "Browser"]);
+    assert.deepStrictEqual(l.eintraege.map((e) => e.text), ["Gemini Live · Gespräch (Charon)", "Phonon · Anton", "Phonon · Jette", "Gemini Flash · Charon", "Browser"]);
     assert.deepStrictEqual([l.gewaehlt, l.mund], ["gemini", "Gemini Flash Charon"]);
     assert.deepStrictEqual(l.eintraege[3].werte, { stimme: "gemini", sprachmodus: "klassisch", ersatz_stimme_lokal: true });
     assert.strictEqual(liste(Object.assign({}, werte, { stimme: "phonon" }), null).gewaehlt, "anton", "not chosen on its own");

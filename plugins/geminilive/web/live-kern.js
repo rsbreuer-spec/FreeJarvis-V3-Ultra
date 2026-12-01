@@ -49,6 +49,8 @@
     mund: false, gespraech: null,          // voice only; conversation of the chat path when no gehirn hook is set
     aussprache: [], stimme: "", nachreich: null,   // spoken forms ("Ralph = Ralf"), the voice, an answer after a filler
     darf: false, eigen: 0, gehoert: "", gehoertUm: 0, runde: null,   // the audio gate, what the user said in this turn
+    kennung: "", liste: 0,                 // id of this call in the cost book; US dollars at list price (free tier)
+    gespraechId: null, mitschrift: { nutzer: "", jarvis: "" },   // Gemini thinks: the chat conversation it continues
   };
 
   const PUFFER_MAX = 500;              // chunks of 40 ms (20 s) kept while connecting, then the oldest go
@@ -621,6 +623,21 @@
   function transkript(wer, teil) {
     melden("transkript", { wer, teil, neu: !z.offen[wer] });
     z.offen[wer] = true;
+    if (!z.mund) z.mitschrift[wer] += teil;
+  }
+  // Gemini thinks itself: what was said goes into the chat conversation (the voice only path saves it through the
+  // chat). Sent once a turn is over or interrupted and when the call ends; the server answers with the conversation.
+  function mitschreiben() {
+    const m = z.mitschrift, zeilen = [];
+    for (const wer of ["nutzer", "jarvis"]) { const text = m[wer].trim(); if (text) zeilen.push({ wer, text }); }
+    z.mitschrift = { nutzer: "", jarvis: "" };
+    if (z.mund || !zeilen.length || !z.sitzung) return;
+    window.Jarvis.api("/api/plugin/geminilive/verlauf", { sitzung: z.sitzung, zeilen }).then((r) => {
+      if (!r || !r.ok || !r.gespraech) return;
+      z.gespraechId = r.gespraech;
+      const chat = window.JarvisChat;                 // typing goes on in the same conversation
+      if (chat && chat.weiter) chat.weiter(r.gespraech);
+    });
   }
   function nachricht(m) {
     z.verbrauch.nachricht(m);
@@ -647,6 +664,7 @@
     if (c.interrupted) {
       if (z.quellen.length) log("mund.ton-abgebrochen", { grund: "Gemini meldet Unterbrechung", teile: z.quellen.length });
       stille(); z.offen.jarvis = false; if (z.mund) torZu("unterbrochen"); z.eigen = 0; z.nachreich = null; zustand("hoeren");
+      mitschreiben();
     }
     if (c.inputTranscription && c.inputTranscription.text) {
       einmal("transkript.erstes-gehoert");                     // only that it happened, never the words
@@ -688,6 +706,7 @@
     }
     if (c.turnComplete) {
       z.offen.nutzer = z.offen.jarvis = false;
+      mitschreiben();
       if (z.runde && z.runde.ton) {
         log("mund.treue", { prozent: treue(z.runde.antwort, z.runde.gesagt), zeichen: z.runde.antwort.length });
         z.runde = null;
@@ -719,7 +738,8 @@
     zustand("verbinden");
     const frage = Date.now();
     log("token.start", { versuch: z.versuche });
-    const r = await window.Jarvis.api("/api/plugin/geminilive/start", { sitzung: z.sitzung });
+    const r = await window.Jarvis.api("/api/plugin/geminilive/start", Object.assign({ sitzung: z.sitzung },
+      z.gespraechId ? { gespraech: z.gespraechId } : {}));
     log("token.antwort", { ms: Date.now() - frage, ok: !!r.ok, status: r._status, fehler: r.ok ? undefined : r.fehler,
       art: r.art, schon_aufgelegt: nr !== z.anruf || undefined });
     if (nr !== z.anruf) return;
@@ -817,16 +837,29 @@
       gesehen: () => gesehen,
     };
   }
-  // Sends the use since the last time to the server: tokens as soon as Google reports them, else seconds
-  function verbrauchSenden(zaehl, ende) {
+  // Sends the use since the last time to the server: tokens as soon as Google reports them, else seconds.
+  // anruf: {anruf, dauer, ende} of a call (the cost book counts calls and minutes), sent at the end also without use
+  function verbrauchSenden(zaehl, ende, anruf) {
     const s = z.sek; z.sek = { ein: 0, aus: 0, bild: 0 };
     const token = zaehl.holen(ende);
-    if (zaehl.gesehen() ? !token : !s.ein && !s.aus && !s.bild) return null;
-    return window.Jarvis.api("/api/plugin/geminilive/kosten", zaehl.gesehen() ? { token } : s);
+    const leer = zaehl.gesehen() ? !token : !s.ein && !s.aus && !s.bild;
+    if (leer && !(anruf && ende)) return null;
+    return window.Jarvis.api("/api/plugin/geminilive/kosten", Object.assign(zaehl.gesehen() ? { token: token || {} } : s, anruf || {}));
   }
   async function kostenMelden(ende) {
-    const r = await verbrauchSenden(z.verbrauch, ende === true);
-    if (r && r.ok) { z.usd += r.usd || 0; melden("kosten", r.usd || z.usd ? "≈ " + (z.usd * 0.86).toFixed(3) + " € in diesem Gespräch" : "kostenloser Tarif"); }
+    ende = ende === true;
+    const r = await verbrauchSenden(z.verbrauch, ende, { anruf: z.kennung, dauer: Math.round((Date.now() - z.t0) / 1000), ende });
+    if (!r || !r.ok) return;
+    z.usd += r.usd || 0; z.liste += r.liste_usd || 0;
+    melden("kosten", z.usd ? "≈ " + (z.usd * 0.86).toFixed(3) + " € in diesem Gespräch"
+      : "kostenloser Tarif" + (z.liste ? " · wäre ≈ " + (z.liste * 0.86).toFixed(3) + " €" : ""));
+  }
+  // 32 hex characters, the form the server accepts as the id of a call
+  function kennung() {
+    const u = new Uint8Array(16);
+    if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(u);
+    else for (let i = 0; i < u.length; i++) u[i] = Math.floor(Math.random() * 256);
+    return Array.from(u, (b) => b.toString(16).padStart(2, "0")).join("");
   }
 
   async function start(opt) {
@@ -840,6 +873,11 @@
     z.uebernahme = mikro; z.puffer = null; z.vorab = 0; z.grenze = 0.05; z.lautZuletzt = 0;
     z.gespraech = null; z.darf = false; z.wartet = false; z.tonImTor = false; z.eigen = 0; z.gehoert = ""; z.gehoertUm = 0; z.runde = null; z.nachreich = null;
     z.ersteFrage = String((opt && opt.frage) || "").trim(); z.letzte = null; z.verbrauch = zaehler();
+    z.kennung = kennung(); z.liste = 0; z.mitschrift = { nutzer: "", jarvis: "" };
+    z.sitzung = null;                        // a tool runner of its own on the server for each call (modul.py Sitzungen)
+    // the conversation open in the chat panel, so that the call knows what was just said (gespraech: kern/chat.js)
+    const chat = window.JarvisChat;
+    z.gespraechId = (chat && typeof chat.gespraech === "function" && chat.gespraech()) || null;
     log("start", { weckruf: !!(opt && opt.weckruf) });
     const nr = ++z.anruf;
     z.an = true; z.versuche = 0; z.handle = null; z.usd = 0; z.offen.nutzer = z.offen.jarvis = false;
@@ -872,6 +910,7 @@
     cancelAnimationFrame(z.bildRahmen);
     melden("pegel", { ein: 0, aus: 0 });
     clearInterval(z.kostenTimer); kostenMelden(true);
+    mitschreiben();
     if (z.stumm) { z.stumm = false; melden("stumm", false); }
     zustand("aus");
     melden("ende", { text: text || "", fehler: !!fehler, grund: grund || "" });

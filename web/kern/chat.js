@@ -651,7 +651,9 @@
     return r.text;
   }
 
-  window.JarvisChat = { blase, hinweis, aktion, still, unterbrechen, senden, fragen, zuruf, zurufStimme: () => zurufWer, abbrechen: () => { if (abbrecher) abbrecher.abort(); }, laeuft: () => laeuft, gespraech: () => gespraech, werte: () => werte, vorlesen: (t) => ansagen(t) };
+  window.JarvisChat = { blase, hinweis, aktion, still, unterbrechen, senden, fragen, zuruf, zurufStimme: () => zurufWer, abbrechen: () => { if (abbrecher) abbrecher.abort(); }, laeuft: () => laeuft, gespraech: () => gespraech,
+    weiter: (id) => { if (!gespraech && typeof id === "string") gespraech = id; },     // a Live call saved one (live-kern.js)
+    werte: () => werte, vorlesen: (t) => ansagen(t) };
 
   // Short announcements of other parts of the page (e.g. the room watcher): the local voice of this PC, the browser voice
   // where that is not possible. Silent while the voice is off or Gemini Live is talking.

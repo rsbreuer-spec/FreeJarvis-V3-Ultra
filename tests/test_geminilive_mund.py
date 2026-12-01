@@ -26,14 +26,18 @@ class GesprocheneFrage(ChatBasis):
         return json.dumps(self.ki.an("/api/chat")[-1]["body"]["messages"][0], ensure_ascii=False)
 
     def test_gesprochen_immer_kurz(self):
-        """Read out by another voice: 1 to 3 sentences, even if the setting asks for long answers."""
+        """Spoken: the length of a conversation (short for commands, up to five sentences for ideas), whatever the
+        setting says; plus how to treat speech recognition errors."""
         self.einstellen(antwortlaenge="ausfuehrlich", sparmodus=False)
         ev = self.chat("Erklär mir Quantenphysik", gesprochen=True)
         self.assertEqual(self.typ(ev, "fertig")[0]["text"], "Hallo Welt")
-        self.assertIn("1 bis 3 kurzen Sätzen", self.system())
+        self.assertIn("Antworte wie im Gespräch", self.system())
+        self.assertIn("Spracherkennung", self.system())
+        self.assertNotIn("gründlich", self.system())
         self.chat("Erklär mir Quantenphysik")
         self.assertIn("gründlich", self.system(), "typed questions keep the setting")
-        self.assertNotIn("1 bis 3 kurzen Sätzen", self.system())
+        self.assertNotIn("Antworte wie im Gespräch", self.system())
+        self.assertNotIn("Spracherkennung", self.system())
 
     def test_wer_spricht_und_welches_modell(self):
         """A spoken question tells the model which voice reads it out and which model it is itself."""

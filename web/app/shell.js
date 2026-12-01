@@ -143,9 +143,10 @@
     const alt = !("ersatz_stimme_lokal" in w);              // a server that was started before that setting existed
     const eintraege = [];
     if (plugin && live) {
-      eintraege.push({ wert: "live", mund: w.geminilive_stimme, text: "Gemini Live (" + w.geminilive_stimme + ")" + (live.bereit ? "" : " – nicht verfügbar"),
-        gesperrt: !live.bereit, tipp: live.grund || "Stimme aus der Cloud, auch für die Begrüßung; Rückfall: Phonon Anton",
-        werte: { sprachmodus: "gemini_live", stimme: "phonon", phonon_stimme: "anton" } });
+      // a real conversation: Gemini Live hears, thinks and speaks itself (commands through Jarvis' tools)
+      eintraege.push({ wert: "live", mund: w.geminilive_stimme, text: "Gemini Live · Gespräch (" + w.geminilive_stimme + ")" + (live.bereit ? "" : " – nicht verfügbar"),
+        gesperrt: !live.bereit, tipp: live.grund || "Hört, denkt und spricht selbst, mit Jarvis' Werkzeugen und Befehlen; Rückfall: Phonon Anton",
+        werte: { sprachmodus: "gemini_live", geminilive_selbst_denken: true, stimme: "phonon", phonon_stimme: "anton" } });
     }
     for (const [id, name] of [["anton", "Anton"], ["jette", "Jette"]]) {
       eintraege.push({ wert: id, mund: name, text: "Phonon · " + name, tipp: "Stimme auf diesem PC",

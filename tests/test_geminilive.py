@@ -240,7 +240,7 @@ class GeminiLiveTest(ServerTest):
         self.projekte(Uferbar="- [ ] Karte drucken")
         self.setzen(gedaechtnis_cloud=True)
         text = self.starten()["anweisung"]
-        self.assertEqual(text, self.m.systemanweisung(self.app.einstellungen.alle())[1])
+        self.assertEqual(text, self.m.systemanweisung(self.app.einstellungen.alle(), befehle=True)[1])
         self.assertNotIn("Espresso", text)
         self.assertNotIn("Uferbar", text)
 
@@ -405,8 +405,9 @@ class GeminiLiveTest(ServerTest):
         self.assertEqual(j2["sitzung"], j["sitzung"])
 
     def test_standard_nur_mund(self):
-        """The default: Gemini only hears and speaks. The model chosen in the header thinks (through antwort_holen)."""
-        self.assertIs(self.m.OPTIONEN[[o.schluessel for o in self.m.OPTIONEN].index("geminilive_selbst_denken")].standard, False)
+        """Voice only: Gemini only hears and speaks. The model chosen in the header thinks (through antwort_holen).
+        The default is a real conversation (Gemini thinks itself), see test_gespraech_ist_standard."""
+        self.assertIs(self.m.OPTIONEN[[o.schluessel for o in self.m.OPTIONEN].index("geminilive_selbst_denken")].standard, True)
         self.setzen(geminilive_selbst_denken=False, geminilive_gedaechtnis=True, gedaechtnis_cloud=True,
                     persona="Sei frech.", geminilive_anweisung="Nenn mich Chef.")
         self.notizen(("Ralph trinkt gern Espresso", "Vorlieben", "2026-11-01"))
@@ -505,7 +506,11 @@ class GeminiLiveTest(ServerTest):
                         geminilive_nur_anwesend=False, geminilive_stille_sekunden=30)
         j = self.get("/api/plugin/geminilive/status")[2]
         self.assertEqual(j["weckwort"], {"an": False, "schwelle": 0.2, "nur_anwesend": True})
-        self.assertEqual(j["auflegen"], {"stille": 45, "saetze": ["mach's gut", "bis dann"], "nachhoeren": 8})
+        self.assertEqual(j["auflegen"], {"stille": 45, "saetze": ["mach's gut", "bis dann"], "nachhoeren": 20},
+                         "Gemini thinks itself: the plugin's own follow-up time")
+        self.setzen(geminilive_selbst_denken=False)
+        self.assertEqual(self.get("/api/plugin/geminilive/status")[2]["auflegen"]["nachhoeren"], 8,
+                         "voice only: the time of the classic conversation mode")
 
     def test_sprachmodus(self):
         option = self.app.einstellungen.optionen["sprachmodus"]

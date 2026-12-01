@@ -5,8 +5,11 @@ import hashlib
 
 LAENGE = {"kurz": "Antworte in der Regel in 1 bis 3 kurzen Sätzen.",
           "normal": "Antworte in der Regel in 2 bis 5 Sätzen.",
-          "ausfuehrlich": "Antworte gründlich, aber gut vorlesbar."}
-MAXTOK = {"kurz": 600, "normal": 1000, "ausfuehrlich": 2500}     # nur eine Bremse, gezahlt wird der echte Verbrauch
+          "ausfuehrlich": "Antworte gründlich, aber gut vorlesbar.",
+          # a spoken question (jarvis/module/chat.py): short for commands, room for thinking along in a conversation
+          "gespraech": "Antworte wie im Gespräch: auf Befehle und einfache Fragen in ein bis zwei Sätzen, bei offenen "
+                       "Fragen, Plänen und Ideen in höchstens fünf Sätzen. Dann gib ihm das Wort zurück."}
+MAXTOK = {"kurz": 600, "normal": 1000, "ausfuehrlich": 2500, "gespraech": 800}     # nur eine Bremse, gezahlt wird der echte Verbrauch
 TAGE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
           "November", "Dezember"]

@@ -106,6 +106,16 @@ def zwischensatz(name):
     return "Ich schau kurz in %s nach." % name
 
 
+# How to answer a spoken question (classic path and Gemini Live as the voice only): the text comes from speech
+# recognition, which mishears words, and the user expects a conversation, not a lookup.
+GESPROCHEN = (
+    "Der Text kommt aus einer Spracherkennung und kann falsch verstandene Wörter enthalten. Ergibt ein Wort keinen "
+    "Sinn, nimm das ähnlich klingende, das zum Zusammenhang passt. Bist du nicht sicher, was er meint, frag kurz "
+    "nach, statt am Thema vorbei zu antworten. Geh auf das ein, was er gerade gesagt hat, und knüpf an den Verlauf "
+    "an. Bei offenen Fragen und Ideen denk mit: greif seinen Gedanken auf, bring eine eigene Idee oder einen Einwand "
+    "ein und stell eine Frage, die ihn weiterbringt.")
+
+
 def sprech_hinweis(s, anbieter, modell, mund):
     """For a spoken question: who answers (this model) and who speaks it (the voice), so that "Mit welcher Stimme
     sprichst du?" and "Welches Modell bist du?" get a true answer."""
@@ -113,7 +123,7 @@ def sprech_hinweis(s, anbieter, modell, mund):
                  if f.get("anbieter") == anbieter and f.get("modell") == modell), "") or modell
     mund = re.sub(r"[^\w .,()·:-]", "", str(mund or ""), flags=re.U)[:60].strip()
     teile = ["SPRACHE: Diese Frage wurde gesprochen, deine Antwort wird vorgelesen. Du selbst bist das KI-Modell %s "
-             "(%s, %s)." % (name, anbieter, modell)]
+             "(%s, %s)." % (name, anbieter, modell), GESPROCHEN]
     if mund:
         teile.append("Vorgelesen wird gerade mit: %s. Fragt der Nutzer, mit welcher Stimme du sprichst oder welches "
                      "Modell du bist, sag genau das." % mund)

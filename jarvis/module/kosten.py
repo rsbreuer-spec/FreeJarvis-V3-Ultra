@@ -20,7 +20,7 @@ import re
 import threading
 
 from jarvis.ki import abrechnung
-from jarvis.kern import dateien
+from jarvis.kern import dateien, protokoll
 from jarvis.kern.einstellungen import Option
 
 NAME = "kosten"
@@ -410,7 +410,14 @@ class Kosten(object):
         abgerechnet = gebucht["eur"]["gesamt"] if gebucht else 0.0
         summen.update(abrechnung=bool(gebucht), usd=gebucht["usd"]["gesamt"] if gebucht else None,
                       rest_geschaetzt=round(summen["gesamt"] - abgerechnet, 6))     # the part of the total that is estimated
-        return dict(self.stand(), anbieter=liste, summen=summen)
+        d = dict(self.stand(), anbieter=liste, summen=summen)
+        live = self.app.dienste.get("live_kosten")            # plugin geminilive: calls of the last seven days
+        if live:
+            try:
+                d["live"] = live()
+            except Exception as e:                            # the overview must not break with it
+                protokoll.fehler("Live-Kosten: %s" % e)
+        return d
 
 
 def einrichten(app):
