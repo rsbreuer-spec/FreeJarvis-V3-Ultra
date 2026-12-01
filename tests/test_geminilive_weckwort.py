@@ -80,6 +80,19 @@ class Optionen(unittest.TestCase):
         self.assertIn("tschüss Jarvis", a["saetze"])
         self.assertTrue(all(len(x.split()) >= 2 for x in a["saetze"]), "one word alone would hang up too easily")
 
+    def test_nachhoeren_und_sprechpause(self):
+        s = self.standard(gespraech_folge_sekunden=8, sprechpause_ms=1500)
+        self.assertEqual(self.m.auflegen(s)["nachhoeren"], 8)
+        self.assertEqual(self.m.auflegen(self.standard(gespraech_folge_sekunden=0))["nachhoeren"], 0)
+        self.assertEqual(self.m.auflegen(self.standard())["nachhoeren"], 8, "without the voice module: its default")
+        self.assertEqual(self.m.pause_ms(s), 1500)
+        self.assertEqual(self.m.pause_ms(s, fragerunde=True), 2500, "a question round allows a longer pause")
+        self.assertEqual(self.m.pause_ms(self.standard(sprechpause_ms=99999), True), 5000)
+        self.assertEqual(self.m.pause_ms(self.standard(sprechpause_ms="x")), 1500)
+        js = open(os.path.join(WURZEL, "plugins", "geminilive", "web", "live-kern.js"), encoding="utf-8").read()
+        self.assertIn('endOfSpeechSensitivity: "END_SENSITIVITY_LOW"', js)
+        self.assertIn("silenceDurationMs: r.pause_ms", js)
+
     def test_empfindlichkeit(self):
         self.assertEqual([self.m.schwelle(e) for e in (1, 5, 9)], [0.9, 0.5, 0.1])
         self.assertEqual((self.m.schwelle(-3), self.m.schwelle(99)), (0.9, 0.1))
@@ -128,7 +141,7 @@ class ImBrowser(unittest.TestCase):
                                env=dict(os.environ, JARVIS_WECKWORT_WAV=wav if gesprochen else ""))
         ausgabe = (r.stdout + r.stderr).decode("utf-8", "replace")
         self.assertEqual(r.returncode, 0, ausgabe)
-        self.assertEqual(ausgabe.count("ok: "), 16, ausgabe)
+        self.assertEqual(ausgabe.count("ok: "), 17, ausgabe)
         if gesprochen:
             self.assertIn("heard: Hey Jarvis", ausgabe)
             self.assertIn("heard at once: ", ausgabe)

@@ -28,8 +28,12 @@
   // diagnostic log (weckwort-log.js)
   const log = (e, d) => { if (window.JarvisWeckLog) window.JarvisWeckLog.log("zentrale." + e, d); };
   const unten = () => { const n = $("nachrichten"); n.scrollTop = n.scrollHeight; };
+  // While the classic path listens (its follow-up time after an answer) a click means "stop listening", not "start a
+  // Live call": on 01.12. 22:46 such a click opened a Live call that heard a dictation meant for another program.
   const umschalten = () => {
-    log("knopf", { macht: L.aktiv() ? "auflegen" : "starten" });
+    const klassisch = !L.aktiv() && J.klassisch && J.klassisch.hoert();
+    log("knopf", { macht: L.aktiv() ? "auflegen" : klassisch ? "zuhoeren-beenden" : "starten" });
+    if (klassisch) return J.klassisch.aufhoeren();
     return L.aktiv() ? L.stop("Aufgelegt.") : L.start();
   };
   // The orb is the call button (app/fenster.js). weckwort.js says whether "Hey Jarvis" is switched on here.

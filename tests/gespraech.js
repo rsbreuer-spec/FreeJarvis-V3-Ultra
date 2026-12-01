@@ -36,6 +36,12 @@ async function browser(opt = {}) {
     Date: { now: () => t.jetzt },
     setTimeout: (fn, ms) => { if (!ms) { setImmediate(fn); return 0; } uhren.push({ id: ++nr, zeit: t.jetzt + ms, fn }); return nr; },
     clearTimeout: (id) => { uhren = uhren.filter((u) => u.id !== id); },
+    setInterval: (fn, ms) => {
+      const id = ++nr, wieder = () => uhren.push({ id, zeit: t.jetzt + ms, fn: () => { wieder(); fn(); } });
+      wieder();
+      return id;
+    },
+    clearInterval: (id) => { uhren = uhren.filter((u) => u.id !== id); },
     requestAnimationFrame: () => 1,
     CustomEvent: class { constructor(type, o) { this.type = type; this.detail = (o || {}).detail; } },
     addEventListener: (n, fn) => (ereignisse[n] = ereignisse[n] || []).push(fn),
@@ -117,11 +123,11 @@ async function browser(opt = {}) {
       t.jetzt = bis; await warten();
     },
     ton(v, bloecke) { for (let i = 0; i < bloecke; i++) t.knoten.port.onmessage({ data: laut(v) }); },
-    // one utterance: speech, then enough silence to end it
+    // one utterance: speech, then enough silence to end it (60 blocks of 32 ms: more than the pause of 1.5 s)
     async sprich(text) {
       if (text !== undefined) t.verstanden = text;
       assert.ok(t.offen(), "the microphone is open");
-      t.ton(0.2, 20); t.ton(0, 40);
+      t.ton(0.2, 20); t.ton(0, 60);
       await warten();
     },
     offen: () => t.mikros.some((m) => !m.spur.zu),
@@ -169,7 +175,7 @@ const FAELLE = {
     assert.ok(t.offen());
     assert.deepStrictEqual(t.toene, [880]);
     assert.strictEqual(t.zustand(), "hoeren");
-    assert.strictEqual(t.texte[t.texte.length - 1], "Ich höre zu …");
+    assert.strictEqual(t.texte[t.texte.length - 1], "Ich höre noch 8 s zu …", "plain to see that, and how long");
     assert.deepStrictEqual(t.ereignisse("offen"), [{ runde: 0, sekunden: 8 }]);
     t.haengt = false;
     await t.sprich("Und morgen?");                       // no wake word
@@ -212,7 +218,7 @@ const FAELLE = {
     await t.zeit(3000);
     assert.ok(t.offen(), "not cut off");
     t.verstanden = "Und übermorgen?";
-    t.ton(0, 40);
+    t.ton(0, 60);
     await warten();
     assert.strictEqual(t.fragen.length, 2);
     assert.strictEqual(t.ereignisse("ende").length, 0);
@@ -220,7 +226,7 @@ const FAELLE = {
   async "noise and empty recognitions neither send anything nor end the wait early; after the time they do"() {
     const t = await browser();
     await t.bisFolge();
-    t.ton(0.3, 4); t.ton(0, 40);                         // a click: discarded
+    t.ton(0.3, 4); t.ton(0, 60);                         // a click: discarded
     await warten();
     assert.ok(t.offen() && t.zustand() === "hoeren");
     await t.sprich("");                                  // Whisper hears no words
@@ -230,7 +236,7 @@ const FAELLE = {
     await t.zeit(9000);                                  // the time is up while something is being recorded
     assert.ok(t.offen());
     t.verstanden = "";
-    t.ton(0, 40);
+    t.ton(0, 60);
     await warten();
     assert.ok(!t.offen());
     assert.deepStrictEqual(t.ereignisse("ende"), [{ grund: "stille", runde: 0 }]);
@@ -251,6 +257,55 @@ const FAELLE = {
     assert.ok(!t.offen());
     assert.strictEqual(t.ereignisse("ende").length, 2);
     assert.strictEqual(t.hinweise().filter((h) => h.startsWith("Gespräch beendet")).length, 0);
+  },
+  async "a breath in a long answer does not end it; a question round allows a longer one"() {
+    // Ralph, 01.12. 22:45: "Er lässt nur kurze Antworten zu" - 0.8 s of pause ended every answer
+    const t = await browser();
+    await t.bisFolge();
+    t.verstanden = "Claude Code in unserem Projekt Lumora und dazu MPS";
+    t.ton(0.2, 20); t.ton(0, 38); t.ton(0.2, 20);           // 1.2 s breath in the middle
+    await warten();
+    assert.strictEqual(t.fragen.length, 1, "not sent yet");
+    t.antwort = [{ t: "gespraech", id: "g1" }, { t: "delta", text: "Frage zwei?" },        // the round goes on
+      { t: "fertig", text: "Frage zwei?", index: 3, fragerunde: true }];
+    t.ton(0, 60);
+    await warten();
+    assert.strictEqual(t.fragen.length, 2);
+    assert.strictEqual(t.fragen[1].text, "Claude Code in unserem Projekt Lumora und dazu MPS");
+    await t.zeit(800);
+    t.verstanden = "Ich bin DJ";
+    t.ton(0.2, 20); t.ton(0, 60);
+    await warten();
+    assert.strictEqual(t.fragen.length, 2, "1.9 s is no end while a question round waits for the answer");
+    t.ton(0, 20);
+    await warten();
+    assert.strictEqual(t.fragen.length, 3);
+    const s = await browser({ werte: { sprechpause_ms: 3000 } });
+    await s.weckruf();
+    s.ton(0.2, 20); s.ton(0, 80);
+    await warten();
+    assert.strictEqual(s.fragen.length, 0, "the pause is a setting");
+    s.ton(0, 20);
+    await warten();
+    assert.strictEqual(s.fragen.length, 1);
+  },
+  async "the header counts down the follow-up time"() {
+    const t = await browser();
+    await t.bisFolge();
+    assert.strictEqual(t.texte[t.texte.length - 1], "Ich höre noch 8 s zu …");
+    await t.zeit(3000);
+    assert.strictEqual(t.texte[t.texte.length - 1], "Ich höre noch 5 s zu …");
+    t.ton(0.2, 20);                                           // he speaks: no countdown while he does
+    await t.zeit(1000);
+    assert.strictEqual(t.texte[t.texte.length - 1], "Ich höre noch 5 s zu …", "not updated while he speaks");
+    t.verstanden = "";
+    t.ton(0, 60);
+    await warten();
+    await t.zeit(6000);
+    assert.strictEqual(t.zustand(), "bereit", "then plainly no longer listening");
+    const n = t.texte.length;
+    await t.zeit(5000);
+    assert.strictEqual(t.texte.length, n, "the countdown stopped with the conversation");
   },
   async "what counts as a goodbye"() {
     const t = await browser();

@@ -739,7 +739,10 @@
         systemInstruction: { parts: [{ text: r.anweisung }] },
         tools: [{ functionDeclarations: r.werkzeuge }],
         inputAudioTranscription: {}, outputAudioTranscription: {},
-        realtimeInputConfig: { automaticActivityDetection: { disabled: false } },
+        // Gemini's own voice detection ends the turn only after a real pause (setting "sprechpause_ms"), so a long
+        // answer with a breath in it is not cut off. Field names: Live API, BidiGenerateContentSetup.
+        realtimeInputConfig: { automaticActivityDetection: { disabled: false, endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
+          silenceDurationMs: r.pause_ms || 1500 } },
         contextWindowCompression: { slidingWindow: {} },
         sessionResumption: z.handle ? { handle: z.handle } : {},
       };

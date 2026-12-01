@@ -236,6 +236,28 @@ const FAELLE = {
     t.w.Jarvis.liveWeckwort(false);                          // switched off in the settings, or a paired phone
     assert.strictEqual(t.orb.titel, "Klicken für Live");
   },
+  async "while the classic path listens, the orb stops it instead of starting a Live call"() {
+    // Ralph, 01.12. 22:46:03: a click on the orb in the classic follow-up time opened a Live call that heard a dictation
+    const t = await browser({ modus: "klassisch" });
+    const k = t.w.Jarvis.klassisch;
+    assert.strictEqual(k.hoert(), true, "mikro: immer");
+    t.orb.klick();
+    await warten();
+    assert.strictEqual(k.hoert(), false, "he stopped listening");
+    assert.strictEqual(t.L.aktiv(), false, "no Live call");
+    assert.strictEqual(t.sockets.length, 0);
+    t.orb.klick();                                              // not listening: the orb starts a call as before
+    await warten();
+    assert.strictEqual(t.L.aktiv(), true);
+  },
+  async "the Live call is set up to wait for a real pause before it ends the turn"() {
+    const t = await browser({ start: { ok: true, token: "t", sitzung: "s", modell: "m", stimme: "v", anweisung: "",
+      werkzeuge: [], pause_ms: 2500 } });
+    await t.anrufen();
+    t.sockets[0].onopen();
+    assert.deepStrictEqual(t.sockets[0].gesendet[0].setup.realtimeInputConfig, { automaticActivityDetection:
+      { disabled: false, endOfSpeechSensitivity: "END_SENSITIVITY_LOW", silenceDurationMs: 2500 } });
+  },
   async "the classic path has one interface: listen, stop, speak"() {
     const t = await browser({ modus: "klassisch" });
     const k = t.w.Jarvis.klassisch;

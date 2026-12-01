@@ -388,6 +388,7 @@ class GeminiLiveTest(ServerTest):
             s, r, j = self.post("/api/plugin/geminilive/start", {})
         self.assertEqual(s, 200, j)
         self.assertEqual(j["token"], "auth_tokens/kurz")
+        self.assertEqual(j["pause_ms"], 1500, "Gemini waits for a real pause before it ends the turn")
         self.assertNotIn("AIza-geheim", str(j))
         url, kw = anfrage.call_args[0][0], anfrage.call_args[1]
         self.assertEqual(url, self.m.TOKEN_URL)
@@ -504,7 +505,7 @@ class GeminiLiveTest(ServerTest):
                         geminilive_nur_anwesend=False, geminilive_stille_sekunden=30)
         j = self.get("/api/plugin/geminilive/status")[2]
         self.assertEqual(j["weckwort"], {"an": False, "schwelle": 0.2, "nur_anwesend": True})
-        self.assertEqual(j["auflegen"], {"stille": 45, "saetze": ["mach's gut", "bis dann"]})
+        self.assertEqual(j["auflegen"], {"stille": 45, "saetze": ["mach's gut", "bis dann"], "nachhoeren": 8})
 
     def test_sprachmodus(self):
         option = self.app.einstellungen.optionen["sprachmodus"]

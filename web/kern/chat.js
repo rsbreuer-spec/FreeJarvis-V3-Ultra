@@ -618,7 +618,10 @@
           if (e.t === "bot" && e.phase === "start" && (fuellsatz("bot") || true)) hinweis("Bot " + e.name + " arbeitet (" + (e.cloud ? "Cloud" : "lokal") + ", " + e.modell + ") …", false, "bot");
           else if (e.t === "bot" && e.phase === "ende") hinweis("Bot " + e.name + (e.ok ? " fertig" : " mit Fehler") + " nach " + e.dauer + " s", !e.ok, "bot");
           else if (e.t === "fehler") { ergebnis.fehler = e.text || "Fehler"; hinweis(e.text, true); fertigGemeldet = true; Sprecher.fertig = true; zustand("bereit"); }
-          else if (e.t === "fertig") { ergebnis.text = e.text || ""; fertigGemeldet = true; vorlesen(e.text, e.index, opt.fremd); }
+          else if (e.t === "fertig") {
+            window.dispatchEvent(new CustomEvent("jarvis-fragerunde", { detail: { an: !!e.fragerunde } }));    // app/stimme.js
+            ergebnis.text = e.text || ""; fertigGemeldet = true; vorlesen(e.text, e.index, opt.fremd);
+          }
         }
       }
     } catch (x) {

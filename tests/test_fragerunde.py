@@ -124,6 +124,43 @@ class FragerundeTest(ChatBasis):
         self.assertIsNone(self.fr.aktiv())
         self.assertEqual(self.ged.alle(), [])
 
+    def test_ja_mit_zusatz_ergaenzt_und_fragt_erneut(self):
+        # Ralph, 01.12. 22:45: "Ja, passt so, aber ..." was saved as a plain yes and MPS was lost
+        self.ki.folge = {"/api/chat": [
+            "Frage eins?", "Lumora also. Frage zwei?\n[merken: Jetzt | Ralph arbeitet diese Woche an Lumora | bis %s]"
+            % IN_DREI_TAGEN, "Cool.\n[merken: Hobbys | Ralph ist DJ in Clubs in Stuttgart]",
+            "MPS auch, klar.\n[merken: Jetzt | Ralph arbeitet diese Woche an Lumora und MPS | bis %s]\n"
+            "[merken: Hobbys | Ralph ist DJ in Clubs in Stuttgart]" % IN_DREI_TAGEN]}
+        gid = self.gid(self.chat("Fragerunde"))
+        self.chat("Claude Code in unserem Projekt Lumora", gespraech=gid)
+        ev = self.chat("Ich bin DJ in Clubs in Stuttgart", gespraech=gid)
+        self.assertIn("Passt das?", self.text(ev))
+        anfragen = len(self.ki.an("/api/chat"))
+        ev = self.chat("Ja, passt so, aber ich arbeite natürlich auch an dem MPS Projekt.", gespraech=gid)
+        self.assertEqual(len(self.ki.an("/api/chat")), anfragen + 1, "der Zusatz geht an die KI")
+        system = self.system_der_letzten_anfrage()
+        self.assertIn("auch an dem MPS Projekt", system)
+        self.assertIn("[merken: Jetzt | Ralph arbeitet diese Woche an Lumora | bis %s]" % IN_DREI_TAGEN, system)
+        text = self.text(ev)
+        self.assertIn("1. Ralph arbeitet diese Woche an Lumora und MPS (gilt bis", text)
+        self.assertIn("Passt das?", text)
+        self.assertNotIn("merken", text)
+        self.assertEqual(self.ged.alle(), [], "erst nach dem nächsten Ja wird gespeichert")
+        ev = self.chat("Ja", gespraech=gid)
+        letzte = [a["body"]["messages"][-1]["content"] for a in self.ki.an("/api/chat")]
+        self.assertNotIn("Ja", letzte, "das reine Ja braucht keine KI (eine Zusammenfassung im Hintergrund zählt nicht)")
+        self.assertIn("2 Notizen", self.text(ev))
+        self.assertEqual({i["text"] for i in self.ged.alle()},
+                         {"Ralph arbeitet diese Woche an Lumora und MPS", "Ralph ist DJ in Clubs in Stuttgart"})
+        self.assertIsNone(self.fr.aktiv())
+
+    def test_nur_ja(self):
+        from jarvis.module.fragerunde import nur_ja
+        for satz in ("Ja", "Ja, passt so.", "Passt, danke dir!", "Jo, speicher das", "Genau so ist es", "ok, gerne"):
+            self.assertTrue(nur_ja(satz), satz)
+        for satz in ("Ja, passt so, aber ich arbeite auch an MPS", "Ja, und ich bin auch Vater", "Ja, nur dass es Mittwoch ist"):
+            self.assertFalse(nur_ja(satz), satz)
+
     def test_widerspruch_ersetzt_die_alte_notiz(self):
         alt = self.ged.merken("Ralph trinkt am liebsten Tee", thema="Vorlieben")
         self.ki.folge = {"/api/chat": ["Frage eins?", "Kaffee also! Frage zwei?\n[merken: Vorlieben | Ralph trinkt am "

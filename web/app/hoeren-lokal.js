@@ -20,7 +20,7 @@
   // carries ruhe (ms of pause just now), genug (long enough to count) and bisher, the recording so far
   // Speech starts when the level stays clearly above the noise floor and ends after a pause.
   function erkenner(opt) {
-    const c = Object.assign({ vorlauf: 320, anlauf: 90, stille: 800, mindestens: 250, hoechstens: 20000,
+    const c = Object.assign({ vorlauf: 320, anlauf: 90, stille: 800, mindestens: 250, hoechstens: 55000,
       startMin: 0.012, stopMin: 0.008 }, opt);
     let boden = 0.004, aktiv = false, vor = [], satz = [], laut = 0, ruhe = 0, stimmhaft = 0, dauer = 0;
     function zuruecksetzen() { aktiv = false; vor = []; satz = []; laut = ruhe = stimmhaft = dauer = 0; }
@@ -98,8 +98,9 @@
   // Same shape as SpeechRecognition: start(), abort(). Callbacks: onstart, onpegel(0..1), onsprache(bool),
   // onverstehen, ontext(text), onfehler(text), onende (always last, exactly once).
   // fortlaufend: keep listening after an utterance; otherwise one utterance, then the end.
+  // pause: ms of silence that end an utterance (setting "sprechpause_ms"), so that a breath does not cut it off.
   function erkennung(o) {
-    const v = erkenner();
+    const v = erkenner(o.pause > 0 ? { stille: o.pause } : {});
     let strom = null, ac = null, aus = false, wartet = false, zeit = 0;
     let vorab = null, unterwegs = false;           // the early request that still fits the recording; one at a time
 

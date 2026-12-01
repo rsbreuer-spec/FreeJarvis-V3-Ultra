@@ -147,7 +147,7 @@ class Erkennung(Basis):
         self.assertEqual((s, j["text"], self.prozesse), (200, "", []))
 
     def test_ungueltige_aufnahmen(self):
-        for audio in (b"kein wav", wav(0.05), wav(31), wav(kanaele=2)):
+        for audio in (b"kein wav", wav(0.05), wav(61), wav(kanaele=2)):
             self.assertEqual(self.hoere(audio)[0], 400, len(audio))
         for daten in ({}, {"audio": 5}, {"audio": "%%%"}, {"audio": "A" * 5_000_000}):
             self.assertIn(self.post("/api/hoeren", daten)[0], (400, 413))

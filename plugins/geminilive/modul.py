@@ -387,8 +387,23 @@ def weckwort(s):
 
 
 def auflegen(s):
+    """nachhoeren: seconds the call stays open after an answer of Jarvis (setting of the classic conversation mode)."""
+    nach = s.get("gespraech_folge_sekunden")
     return {"stille": int(s.get("geminilive_stille_sekunden") or 0),
-            "saetze": abschiedssaetze(s.get("geminilive_abschied"))}
+            "saetze": abschiedssaetze(s.get("geminilive_abschied")),
+            "nachhoeren": max(0, int(8 if nach is None else nach))}
+
+
+FRAGERUNDE_PLUS = 1000            # ms more pause while a question round waits for an answer
+
+
+def pause_ms(s, fragerunde=False):
+    """How long a pause in speech may be before Gemini ends the user's turn (silenceDurationMs of the Live API)."""
+    try:
+        ms = int(s.get("sprechpause_ms") or 1500)
+    except (TypeError, ValueError):
+        ms = 1500
+    return min(5000, max(600, ms) + (FRAGERUNDE_PLUS if fragerunde else 0))
 
 
 def _log_text(wert, grenze):
@@ -504,6 +519,8 @@ def einrichten(app):
         if not token:
             return 502, {"ok": False, "fehler": "Google hat kein Token geliefert."}
         sid = a.daten.get("sitzung")
+        fr = app.dienste.get("fragerunde")
+        pause = pause_ms(s, bool(fr and fr.aktiv()))        # set once per connection: the API takes it only at setup
         if gehirn(s) == "modell":
             # only the voice: no personality, notes or project list for Google, no tool but the one that asks Jarvis
             name = (aktives_profil(s) or {}).get("assistent") or s.get("name") or "Jarvis"
@@ -511,7 +528,7 @@ def einrichten(app):
             return {"ok": True, "token": token, "sitzung": sid if isinstance(sid, str) and ID_RE.match(sid) else uuid.uuid4().hex,
                     "modell": s.get("geminilive_modell"), "stimme": s.get("geminilive_stimme"),
                     "anweisung": MUND.format(name=name), "werkzeuge": [MUND_WERKZEUG], "name": name, "mund": True,
-                    "aussprache": aussprache_paare(s.get("aussprache"))}
+                    "aussprache": aussprache_paare(s.get("aussprache")), "pause_ms": pause}
         e = sitzungen.holen(sid) if isinstance(sid, str) else None
         if e:
             lauf = e["lauf"]
@@ -527,7 +544,7 @@ def einrichten(app):
         diagnose.server("server.start-antwort", gesamt_ms=dauer(), gehirn="gemini")
         return {"ok": True, "token": token, "sitzung": sid, "modell": s.get("geminilive_modell"),
                 "stimme": s.get("geminilive_stimme"), "anweisung": anweisung,
-                "werkzeuge": LEINWAND + werkzeuge, "name": name}
+                "werkzeuge": LEINWAND + werkzeuge, "name": name, "pause_ms": pause}
 
     def werkzeug(a):
         e = sitzungen.holen(a.daten.get("sitzung"))

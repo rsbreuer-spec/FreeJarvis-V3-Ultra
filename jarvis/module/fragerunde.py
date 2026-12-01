@@ -8,7 +8,8 @@ Ablauf einer Runde (drei Fragen, Einstellung „Fragen pro Runde“):
      sammelt, was die KI mit [merken: Thema | Satz | bis JJJJ-MM-TT | ersetzt: alter Satz] herauszieht. Gespeichert
      wird dabei noch nichts.
   3. Nach der letzten Frage (oder "Stopp") liest Jarvis vor, was er sich merken will, und fragt einmal: "Passt das?"
-     "Ja" speichert alles, "nein" nichts, "ohne 2" oder "nur 1 und 3" einen Teil.
+     "Ja" speichert alles, "nein" nichts, "ohne 2" oder "nur 1 und 3" einen Teil. Ein Ja mit Zusatz ("ja, aber ich
+     arbeite auch an MPS") speichert nicht: die KI arbeitet den Zusatz in die Notizen ein, dann fragt Jarvis erneut.
 
 Von sich aus (Einstellung „selten“) bietet Jarvis eine Runde nur am Ende einer gewöhnlichen Antwort an, wenn schon ein
 paar Worte gewechselt wurden: höchstens einmal am Tag und dreimal in sieben Tagen, nur zwischen „von“ und „bis“ Uhr,
@@ -66,6 +67,10 @@ NEIN_RE = re.compile(r"^(?:nein|nee|ne|nö|nicht\s+jetzt|jetzt\s+nicht|später|k
                      r"lieber\s+nicht|nichts|verwerfen|vergiss\s+(?:es|das)|stimmt\s+nicht|falsch)\b", re.I)
 WEG_RE = re.compile(r"\b(?:ohne|weg|nicht|lösch\w*|raus|außer|streich\w*|bis\s+auf)\b", re.I)
 NUR_RE = re.compile(r"\bnur\b", re.I)
+# Words a plain "yes" may consist of. Anything else after the yes is an addition or a correction.
+NUR_JA = set(("ja jaa jo jep jap yes klar gern gerne ok okay passt so genau stimmt richtig korrekt sicher leg los "
+              "perfekt alles gut super prima top schön danke dir dankeschön bitte jarvis mach das ruhig es ist "
+              "speicher speichere speichern sehr auch").split())
 ZAHLWORT = {"eins": 1, "erste": 1, "ersten": 1, "einen": 1, "zwei": 2, "zweite": 2, "zweiten": 2, "drei": 3, "dritte": 3,
             "dritten": 3, "vier": 4, "vierte": 4, "vierten": 4, "fünf": 5, "fünfte": 5, "fünften": 5}
 ZAHL_WORT = {1: "eine", 2: "zwei", 3: "drei", 4: "vier", 5: "fünf"}
@@ -89,6 +94,21 @@ def _zahlen(text):
     out = [int(z) for z in re.findall(r"\b([1-9])\b", text)]
     out += [n for w, n in ZAHLWORT.items() if re.search(r"\b%s\b" % w, text, re.I)]
     return sorted(set(out))
+
+
+def nur_ja(text):
+    """A plain yes ("Ja, passt so, danke") with nothing added to it."""
+    return all(w in NUR_JA for w in re.findall(r"[^\W\d_]+", text.lower()))
+
+
+def _merken_zeile(x):
+    """A collected note as the AI would write it, so that it can rewrite it."""
+    teile = [x["thema"] or "Notiz", x["text"]]
+    if x.get("bis"):
+        teile.append("bis " + x["bis"])
+    if x.get("alt"):
+        teile.append("ersetzt: " + x["alt"])
+    return "[merken: %s]" % " | ".join(teile)
 
 
 def _datum_de(iso):
@@ -226,6 +246,16 @@ class Fragerunde(object):
                         "stattdessen eine kleine Fragerunde. ")
         else:
             vorspann = ""
+        if r["zug"] == "korrektur":
+            return ("FRAGERUNDE (vom Nutzer gewünscht): Du hast vorgelesen, was du dir merken willst, und der Nutzer hat "
+                    "zugestimmt, aber etwas ergänzt oder korrigiert: „%s“. Bisher gesammelt:\n%s\n"
+                    "Reagiere in höchstens einem kurzen Satz. Hänge dann ganz am Ende die vollständige neue Liste an, je "
+                    "Notiz genau eine Zeile im selben Format [merken: Thema | kurzer Satz in der dritten Person | bis "
+                    "JJJJ-MM-TT | ersetzt: alter Satz] (bis und ersetzt nur, wenn sie schon dastanden oder nötig sind), "
+                    "mit der Ergänzung eingearbeitet. Höchstens fünf Zeilen. Heute ist %s. Nie Passwörter, Kontodaten "
+                    "oder Gesundheitsdaten. Stell keine Frage und fasse nichts zusammen, das macht das Programm. Diese "
+                    "Zeilen werden nicht vorgelesen."
+                    % (r.get("zusatz") or "", "\n".join(_merken_zeile(x) for x in r["gesammelt"]), heute))
         n, k = len(r["fragen"]), r["gestellt"]
         p = ["FRAGERUNDE (vom Nutzer gewünscht): Du lernst deinen Nutzer im Gespräch kennen. Locker, mit deinem Humor, "
              "nie aufdringlich, kurze Sätze. Immer nur eine Frage auf einmal."]
@@ -263,6 +293,14 @@ class Fragerunde(object):
         if not r or not r.get("zug"):
             return None
         zug, r["zug"] = r["zug"], None
+        if zug == "korrektur":         # the whole list again, with the addition worked in; no lines: keep the old one
+            if merken:
+                alt, r["gesammelt"] = r["gesammelt"], []
+                for roh in merken[:5]:
+                    self._sammeln(roh, {}, ged)
+                if not r["gesammelt"]:
+                    r["gesammelt"] = alt
+            return self._ende()
         if zug == "antwort":
             gefragt = r["fragen"][r["gestellt"] - 1] if r["gestellt"] else {}
             for roh in merken[:3]:
@@ -330,6 +368,9 @@ class Fragerunde(object):
             behalten = [n for n in range(1, len(r["gesammelt"]) + 1) if n not in zahlen]
         elif zahlen and JA_RE.match(t) and not NEIN_RE.match(t):     # "ja, 1 und 3"
             behalten = zahlen
+        elif JA_RE.match(t) and not NEIN_RE.match(t) and not zahlen and not nur_ja(t):
+            r["zug"], r["zusatz"], r["nachgefragt"] = "korrektur", t[:500], False     # the AI works it in, then asks again
+            return ""
         elif JA_RE.match(t) and not NEIN_RE.match(t) and not zahlen:
             behalten = list(range(1, len(r["gesammelt"]) + 1))
         elif NEIN_RE.match(t) and not zahlen:

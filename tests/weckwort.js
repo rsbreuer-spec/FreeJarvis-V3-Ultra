@@ -172,6 +172,48 @@ const FAELLE = {
     w.nutzer("bis morgen ", 1000); w.nutzer("alter", 9000);         // old words do not join a new sentence
     assert.strictEqual(w.tick(20000), "");
   },
+  async "after an answer only the short follow-up time, shown as a countdown; a begun sentence may finish"() {
+    // Ralph, 01.12. 22:46: a Live call stayed open 30 s and answered a dictation meant for another program
+    const A = auflegen();
+    const neu = (nach) => {
+      const w = A.waechter(() => ({ stille: 30, saetze: [], nachhoeren: nach }));
+      w.start(0); w.zustand("hoeren", 0);
+      w.nutzer("Wie spät ist es?", 1000); w.zustand("denken", 2000);
+      w.werkzeug("a", true, 2000); w.werkzeug("a", false, 4000);
+      w.zustand("sprechen", 4000);
+      assert.strictEqual(w.rest(5000), null, "no countdown while Jarvis speaks");
+      assert.strictEqual(w.tick(6000), "");
+      w.zustand("hoeren", 7000);
+      return w;
+    };
+    let w = neu(8);
+    assert.strictEqual(w.rest(7000), 8);
+    assert.strictEqual(w.rest(10500), 5);
+    assert.strictEqual(w.tick(14900), "");
+    assert.strictEqual(w.tick(15000), "nachhoeren", "no goodbye line, no 30 s");
+    w = neu(8);                                                  // the microphone hears him begin, the captions come late
+    w.laut(14500);
+    assert.strictEqual(w.tick(15000), "");
+    assert.strictEqual(w.tick(16100), "nachhoeren", "it was only a noise");
+    w = neu(8);
+    for (let t = 14000; t < 40000; t += 500) w.laut(t);           // music never keeps it open for good
+    assert.strictEqual(w.tick(24900), "");
+    assert.strictEqual(w.tick(25000), "nachhoeren");
+    w = neu(8);                                                  // a follow-up question: the next answer counts
+    w.nutzer("Und morgen?", 12000);
+    assert.strictEqual(w.rest(12000), null);
+    assert.strictEqual(w.tick(20000), "");
+    w.zustand("sprechen", 21000); w.zustand("hoeren", 23000);
+    assert.strictEqual(w.tick(30900), "");
+    assert.strictEqual(w.tick(31000), "nachhoeren");
+    w = neu(0);
+    assert.strictEqual(w.tick(7000), "nachhoeren", "0: hang up right after the answer");
+    w = A.waechter(() => ({ stille: 30, saetze: [], nachhoeren: 8 }));   // before any answer: the long rule as before
+    w.start(0); w.zustand("hoeren", 0);
+    assert.strictEqual(w.rest(1000), null);
+    assert.strictEqual(w.tick(29000), "");
+    assert.strictEqual(w.tick(30000), "ansage");
+  },
   async "reasons not to listen"() {
     const w = {};                                                // without a page only the pure function is defined
     w.window = w; vm.createContext(w); lade(w, "weckwort.js");

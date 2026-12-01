@@ -25,7 +25,9 @@ async function browser(opt = {}) {
     uhr: 0, wecker: [], strom: [] };
   const elemente = {}, finde = (id) => (elemente[id] = elemente[id] || new Element());
   const geladen = [], ereignisse = {};
-  const werte = Object.assign({ mikro: "aus", stimme: "gemini", gemini_tts_stimme: "Charon", satzweise: true, weckwort: "Jarvis" }, opt.werte);
+  // sprechpause_ms 800: the block counts below are measured against the short pause (setting of module stimme)
+  const werte = Object.assign({ mikro: "aus", stimme: "gemini", gemini_tts_stimme: "Charon", satzweise: true, weckwort: "Jarvis",
+    sprechpause_ms: 800 }, opt.werte);
   let weckerNr = 0;
   const w = {
     console: { log: console.log, error: console.error, warn: (x) => t.warnungen.push(x) },

@@ -87,7 +87,7 @@
     let r = null;
     const meine = () => M.rec === r;
     r = J.lokalHoeren.erkennung({
-      fortlaufend: fenster() || (!M.einmal && M.werte.mikro !== "aus"),
+      fortlaufend: fenster() || (!M.einmal && M.werte.mikro !== "aus"), pause: pauseMs(),
       onstart: () => { if (meine()) { M.laeuft = true; M.startet = false; knopf(); fensterOffen(); } },
       onpegel: (p) => { if (meine()) window.dispatchEvent(new CustomEvent("jarvis-pegel", { detail: { pegel: p } })); },
       onsprache: (an) => {
@@ -207,7 +207,14 @@
   const fenster = () => !!(M.gespraech && M.gespraech.mikro);        // the follow-up microphone is to be open
   const log = (e, d) => { if (window.JarvisWeckLog) window.JarvisWeckLog.log("folge." + e, d); };
 
-  function uhrenAus(g) { clearTimeout(g.uhr); clearTimeout(g.frist); }
+  function uhrenAus(g) { clearTimeout(g.uhr); clearTimeout(g.frist); clearInterval(g.zaehler); }
+  // A pause in speech this long ends what was said (Whisper); a question round waiting for an answer allows more
+  const pauseMs = () => Math.min(5000, Math.max(600, Number(M.werte.sprechpause_ms) || 1500) + (M.fragerunde ? 1000 : 0));
+  // What the head says while the follow-up microphone is open: that, and how long still
+  function nochText(g) {
+    const rest = Math.max(0, Math.ceil((g.offenSeit + folgeSekunden() * 1000 - Date.now()) / 1000));
+    return g.spricht || g.um ? "Ich höre zu …" : "Ich höre noch " + rest + " s zu …";
+  }
 
   // A click or the wake word asks to be heard: a conversation starts, or the running one gets a new question
   function gespraechNeu() {
@@ -249,11 +256,15 @@
   function fensterOffen() {
     const g = M.gespraech;
     if (!fenster()) return;
-    J.zustand("hoeren", "Ich höre zu …");
-    if (g.offenSeit) return;                               // the browser recognition restarts by itself: no new time
+    if (g.offenSeit) return J.zustand("hoeren", nochText(g));   // the browser recognition restarts by itself: no new time
     g.offenSeit = Date.now();
+    J.zustand("hoeren", nochText(g));
     clearTimeout(g.frist);
     g.frist = setTimeout(fensterAbgelaufen, folgeSekunden() * 1000);
+    clearInterval(g.zaehler);
+    g.zaehler = setInterval(() => {                        // the countdown, so that it is plain when he stops listening
+      if (fenster() && M.zustand === "hoeren" && !g.spricht) J.zustand("hoeren", nochText(g));
+    }, 1000);
     log("offen", { runde: g.runde, sekunden: folgeSekunden() });
   }
   // Someone speaks (true), or what was heard turned out to be nothing (false)
@@ -262,7 +273,7 @@
     if (!fenster()) return;
     g.spricht = an;
     if (!an && g.um) gespraechEnde("stille");
-    else if (!an && M.zustand === "hoeren") J.zustand("hoeren", "Ich höre zu …");
+    else if (!an && M.zustand === "hoeren") J.zustand("hoeren", nochText(g));
   }
   function fensterAbgelaufen() {
     const g = M.gespraech;
@@ -419,6 +430,8 @@
     if (g && M.zustand === "bereit") antwortVorbei();
     abgleichen();
   });
+  // kern/chat.js: does a question round wait for the answer to this message? (more pause allowed, see pauseMs)
+  window.addEventListener("jarvis-fragerunde", (e) => { M.fragerunde = !!(e.detail || {}).an; });
   window.addEventListener("jarvis-vorlesen-ende", () => { M.nachAntwort = true; antwortVorbei(); abgleichen(); nachAnsage(); });
   window.addEventListener("jarvis-mikro", () => {
     vorrangEinbauen(); liveBeobachten();

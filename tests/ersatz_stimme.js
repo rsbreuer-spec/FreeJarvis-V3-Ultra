@@ -30,7 +30,8 @@ async function browser(opt = {}) {
   const elemente = {};
   const finde = (id) => (elemente[id] = elemente[id] || new Element("div"));
   const geladen = [], ereignisse = {};
-  const werte = Object.assign({ mikro: "aus", stimme: "browser", satzweise: true, weckwort: "Jarvis" }, opt.werte);
+  // sprechpause_ms 800: the silences below are measured against the short pause (setting of module stimme)
+  const werte = Object.assign({ mikro: "aus", stimme: "browser", satzweise: true, weckwort: "Jarvis", sprechpause_ms: 800 }, opt.werte);
   const w = {
     console, btoa, setImmediate, setTimeout: (fn, ms) => (ms < 100 ? setImmediate(fn) : 0), clearTimeout: () => {},
     requestAnimationFrame: () => 1, Float32Array, TextDecoder, AbortController,
@@ -150,7 +151,7 @@ const FAELLE = {
     const v = t.w.Jarvis.lokalHoeren.erkenner();
     let bloecke = 0, r;
     do { r = v.block(laut(0.2 + 0.1 * (bloecke % 2)), MS); bloecke++; } while (r.art !== "satz" && bloecke < 2000);
-    assert.ok(bloecke * MS <= 20500, String(bloecke * MS));
+    assert.ok(bloecke * MS <= 55500, String(bloecke * MS));      // under the 60 s Whisper accepts (module hoeren)
     const w = t.w.Jarvis.lokalHoeren.erkenner();
     let enden = 0, letzte;
     for (let i = 0; i < 3000; i++) { letzte = w.block(laut(0.02), MS).art; if (letzte === "satz" || letzte === "verworfen") enden++; }

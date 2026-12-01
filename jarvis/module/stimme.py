@@ -157,7 +157,13 @@ OPTIONEN = [
     Option("gespraech_folge_sekunden", "int", 8, G, "Gesprächsmodus: auf eine Folgefrage warten (Sekunden)",
            "Nach „Hey Jarvis“ oder einem Klick hört Jarvis nach jeder Antwort so lange noch einmal zu, ohne Weckwort. "
            "„Das war’s“ oder „Danke, tschüss“ beendet sofort. 0 = aus. Gilt, wenn das Mikrofon auf „nur auf "
-           "Knopfdruck“ steht.", minimum=0, maximum=60),
+           "Knopfdruck“ steht. Im Live-Gespräch legt Jarvis so lange nach seiner Antwort auf, wenn du nichts mehr "
+           "sagst (0 = gleich nach der Antwort). Danach reagiert er nur noch auf das Weckwort.", minimum=0, maximum=60),
+    Option("sprechpause_ms", "int", 1500, G, "Sprechpause bis zum Satzende (Millisekunden)",
+           "So lange darfst du beim Sprechen Luft holen, bevor Jarvis deine Antwort für fertig hält. Gilt für Whisper "
+           "auf diesem PC und für Gemini Live (ab dem nächsten Gespräch), nicht für die Spracherkennung des Browsers. "
+           "In einer Fragerunde gibt Jarvis dir eine Sekunde mehr. Höher: lange Antworten werden nicht abgeschnitten, "
+           "dafür antwortet Jarvis etwas später.", minimum=600, maximum=4000),
     Option("gespraech_ton", "bool", True, G, "Gesprächsmodus: leiser Ton",
            "Ein Ton, wenn Jarvis wieder zuhört, und zwei fallende, wenn das Gespräch vorbei ist."),
     Option("weckwort_an", "bool", False, G, "Nur auf Weckwort reagieren", "Jarvis reagiert nur, wenn das Wort fällt."),
