@@ -205,12 +205,16 @@
 
     function zeile(x) {
       const li = J.el("li", { "data-id": x.id });
-      const text = (x.thema ? x.thema + ": " : "") + x.text;
+      // "bis": the note holds until that day, after it no AI gets it any more (it stays in this list)
+      const d = new Date(), heute = [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
+      const bis = x.bis ? " (" + (x.bis < heute ? "abgelaufen am " : "gilt bis ") + x.bis.split("-").reverse().join(".") + ")" : "";
+      const text = (x.thema ? x.thema + ": " : "") + x.text + bis;
       if (offen && offen.id === x.id && offen.art === "aendern") {
         const t = J.el("textarea", { rows: 3, maxlength: 300, "aria-label": "Text der Notiz" });
         const th = J.el("input", { type: "text", maxlength: 28, placeholder: "Thema (optional)", "aria-label": "Thema" });
-        t.value = x.text; th.value = x.thema || "";
-        const sichern = () => abschliessen("/api/gedaechtnis/bearbeiten", { id: x.id, text: t.value, thema: th.value });
+        const bi = J.el("input", { type: "date", "aria-label": "Gilt bis (leer: für immer)", title: "Gilt bis (leer: für immer)" });
+        t.value = x.text; th.value = x.thema || ""; bi.value = x.bis || "";
+        const sichern = () => abschliessen("/api/gedaechtnis/bearbeiten", { id: x.id, text: t.value, thema: th.value, bis: bi.value });
         const zurueck = () => { oeffnen(null); fokus(x.id); };
         li.addEventListener("keydown", (e) => {
           if (e.key === "Escape") { e.preventDefault(); zurueck(); }
@@ -218,7 +222,7 @@
         });
         const wahl = J.el("div", { class: "notiz-wahl" });
         wahl.append(knopf("Speichern", "", sichern), knopf("Abbrechen", "leer", zurueck));
-        li.append(t, th, wahl);
+        li.append(t, th, bi, wahl);
         li.className = "bearbeiten";
       } else if (offen && offen.id === x.id) {
         const wahl = J.el("div", { class: "notiz-wahl" });

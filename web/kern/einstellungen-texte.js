@@ -86,6 +86,9 @@
       + "markierte Notizen bleiben auf diesem PC." },
     gemini_rueckfall: { titel: "Bei vollem Gemini lokal antworten", hilfe: "Ist Gemini ausgelastet oder dein Limit "
       + "erreicht, antwortet die KI auf diesem PC, wenn sie läuft. Jarvis sagt das dazu." },
+    fragerunde: { hilfe: "Jarvis fragt dich ein paar Dinge, damit er dich besser kennt, und liest am Ende vor, was er sich "
+      + "merken will. Gespeichert wird erst nach deinem „Ja“. Sag „Fragerunde“ oder „Quiz“. Bei „selten“ bietet er höchstens "
+      + "einmal am Tag eine Runde an, nach einem „Nein“ drei Tage nicht." },
     lern_modus: { hilfe: "Mit Rückfrage: Jarvis fragt, bevor er etwas behält. Automatisch: Er speichert sofort. Aus: nur "
       + "wenn du „Merk dir …“ sagst.", namen: { vorschlag: "mit Rückfrage" } },
     ha_url: { hilfe: "Adresse deines Home Assistant, z. B. http://homeassistant.local:8123" },

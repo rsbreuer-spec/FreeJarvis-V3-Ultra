@@ -10,7 +10,8 @@ Selbst-Lernen (Einstellung „Lernen“):
   automatisch  Jarvis speichert sofort und zeigt es an (wie in 2.1).
   aus          Jarvis lernt nichts selbst, nur „Merk dir …“.
 
-Ablage: daten/gedaechtnis.json, höchstens 300 Einträge.
+Ablage: daten/gedaechtnis.json, höchstens 300 Einträge. Eine Notiz kann ein „gilt bis“ haben (Feld bis, JJJJ-MM-TT):
+danach bekommt sie keine KI mehr, in der Liste bleibt sie, bis du sie änderst oder löschst.
 
 Was eine KI davon bekommt (fuer_ki): immer ein Kurzprofil, dazu alles oder – wenn das zu viel ist – die Notizen, die
 zur Frage passen, aufgefüllt mit den neuesten. Cloud-KI nur mit „Gedächtnis auch an Cloud-KI“ und ohne Privates.
@@ -71,7 +72,44 @@ _STOPP = frozenset(
 
 
 def zeile(it):
-    return "- %s%s (%s)" % ("[%s] " % it["thema"] if it.get("thema") else "", it["text"], it.get("datum", ""))
+    return "- %s%s (%s%s)" % ("[%s] " % it["thema"] if it.get("thema") else "", it["text"], it.get("datum", ""),
+                              ", gilt bis %s" % it["bis"] if it.get("bis") else "")
+
+
+DATUM_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def datum_pruefen(wert):
+    """'2026-12-05' if that is a real date, else ''."""
+    wert = str(wert or "").strip()
+    if not DATUM_RE.match(wert):
+        return ""
+    try:
+        return datetime.date.fromisoformat(wert).isoformat()
+    except ValueError:
+        return ""
+
+
+def gueltig(it, heute=None):
+    """False once the day in "bis" (valid until) has passed: such a note no longer goes to any AI."""
+    return not it.get("bis") or it["bis"] >= (heute or datetime.date.today().isoformat())
+
+
+def zusatz_trennen(text):
+    """'Er hat Freitag Messe | bis 2026-12-05 | ersetzt: Er hat keine Termine' -> (satz, bis, ersetzt).
+    The AI may add both parts to a [merken: …] line; anything else after a | stays part of the sentence."""
+    teile = [t.strip() for t in str(text or "").split("|")]
+    satz, bis, ersetzt = [teile[0]], "", ""
+    for t in teile[1:]:
+        m = re.match(r"(?i)^(?:gilt\s+)?bis\s*:?\s*(\S+)$", t)
+        e = re.match(r"(?i)^(?:ersetzt|statt)\s*:?\s*(.+)$", t)
+        if m and datum_pruefen(m.group(1)):
+            bis = datum_pruefen(m.group(1))
+        elif e:
+            ersetzt = e.group(1).strip(" „“\"")
+        else:
+            satz.append(t)
+    return " | ".join(x for x in satz if x), bis, ersetzt
 
 
 def _worte(text):
@@ -171,7 +209,8 @@ class Gedaechtnis(object):
         d = dateien.json_lesen(self.pfad, [])
         return [i for i in d if isinstance(i, dict) and isinstance(i.get("text"), str)] if isinstance(d, list) else []
 
-    def merken(self, text, quelle="nutzer", thema=""):
+    def merken(self, text, quelle="nutzer", thema="", bis=""):
+        """bis: last day the note holds ('2026-12-05'), empty for good."""
         text = re.sub(r"\s+", " ", str(text or "")).strip(" .,:;-")[:300]
         if len(text) < 3:
             return None
@@ -183,11 +222,14 @@ class Gedaechtnis(object):
                     return it
             it = {"id": uuid.uuid4().hex[:8], "text": text[0].upper() + text[1:],
                   "datum": datetime.date.today().isoformat(), "quelle": quelle, "thema": (thema or "")[:28]}
+            if datum_pruefen(bis):
+                it["bis"] = datum_pruefen(bis)
             items.append(it)
             dateien.json_schreiben(self.pfad, items[-MAX:])
             return it
 
-    def bearbeiten(self, mid, text=None, thema=None):
+    def bearbeiten(self, mid, text=None, thema=None, bis=None):
+        """bis: None leaves it, "" removes it, a date sets it."""
         with self.sperre:
             items = self.alle()
             for it in items:
@@ -199,6 +241,12 @@ class Gedaechtnis(object):
                         it["text"] = t
                     if thema is not None:
                         it["thema"] = re.sub(r"[^\wäöüÄÖÜß \-]", "", str(thema)).strip()[:28]
+                    if bis is not None:
+                        if str(bis).strip() and not datum_pruefen(bis):
+                            raise JarvisFehler(400, "Ungültiges Datum (JJJJ-MM-TT).")
+                        it.pop("bis", None)
+                        if datum_pruefen(bis):
+                            it["bis"] = datum_pruefen(bis)
                     dateien.json_schreiben(self.pfad, items)
                     return it
         raise JarvisFehler(404, "Notiz nicht gefunden.")
@@ -228,7 +276,7 @@ class Gedaechtnis(object):
         anbieter and cloud describe the AI that answers. grenze: characters for the notes beyond the profile."""
         if cloud and not s.get("gedaechtnis_cloud"):
             return None
-        items = [i for i in self.alle() if not cloud or darf_in_cloud(s, i)]
+        items = [i for i in self.alle() if gueltig(i) and (not cloud or darf_in_cloud(s, i))]
         if not items:
             return "", ""
         if grenze is None:
@@ -253,7 +301,7 @@ class Gedaechtnis(object):
 
     def nachschlagen(self, s, suche="", grenze=3000, cloud=False):
         """For the tool gedaechtnis_lesen: the notes that fit the search words, then the newest."""
-        items = [i for i in self.alle() if not cloud or darf_in_cloud(s, i)]
+        items = [i for i in self.alle() if gueltig(i) and (not cloud or darf_in_cloud(s, i))]
         wahl = _fuellen(passend(items, suche, s.get("nutzer") or "") + items[::-1], grenze)
         drin = {id(i) for i in wahl}
         return "\n".join(zeile(i) for i in (wahl if suche else items) if id(i) in drin)
@@ -272,10 +320,11 @@ class Gedaechtnis(object):
     def lernen(self, roh, modus, senden):
         """Eine Steuerzeile [merken: Thema | Satz] der KI verarbeiten, je nach Lern-Modus."""
         thema, text = thema_trennen(roh)
+        text, bis, _ = zusatz_trennen(text)
         if modus == "aus" or len(text) < 3 or VERBOTEN_RE.search(text):
             return None
         if modus == "automatisch":
-            it = self.merken(text, quelle="ki", thema=thema)
+            it = self.merken(text, quelle="ki", thema=thema, bis=bis)
             if it:
                 senden({"t": "aktion", "typ": "gedaechtnis", "aktion": "gelernt", "text": it["text"], "thema": it["thema"]})
             return it
@@ -286,7 +335,7 @@ class Gedaechtnis(object):
                 del self.vorschlaege[k]
             if len(self.vorschlaege) >= 50:
                 return None
-            self.vorschlaege[vid] = {"text": text[:300], "thema": thema, "zeit": jetzt}
+            self.vorschlaege[vid] = {"text": text[:300], "thema": thema, "bis": bis, "zeit": jetzt}
         senden({"t": "aktion", "typ": "lernvorschlag", "id": vid, "text": text[:300], "thema": thema})
         return vid
 
@@ -295,7 +344,7 @@ class Gedaechtnis(object):
             v = self.vorschlaege.pop(vid, None)
         if not v:
             raise JarvisFehler(404, "Vorschlag nicht gefunden oder abgelaufen.")
-        return self.merken(v["text"], quelle="ki", thema=v["thema"]) if ok else None
+        return self.merken(v["text"], quelle="ki", thema=v["thema"], bis=v.get("bis", "")) if ok else None
 
     def befehl(self, text):
         """Erkennt 'Merk dir …' und 'Vergiss …'. Gibt (antwort, ereignis) zurück oder None."""
@@ -331,10 +380,10 @@ def einrichten(app):
         return {"ok": True, "eintrag": it}
 
     def bearbeiten(a):
-        text, thema = a.daten.get("text"), a.daten.get("thema")
-        if text is not None and not isinstance(text, str) or thema is not None and not isinstance(thema, str):
-            raise JarvisFehler(400, "Text und Thema müssen Text sein.")
-        return {"ok": True, "eintrag": g.bearbeiten(kennung(a), text, thema)}
+        text, thema, bis = a.daten.get("text"), a.daten.get("thema"), a.daten.get("bis")
+        if any(x is not None and not isinstance(x, str) for x in (text, thema, bis)):
+            raise JarvisFehler(400, "Text, Thema und Datum müssen Text sein.")
+        return {"ok": True, "eintrag": g.bearbeiten(kennung(a), text, thema, bis)}
 
     def vorschlag(a):
         it = g.vorschlag_beantworten(kennung(a), a.daten.get("ok") is True)

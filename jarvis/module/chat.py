@@ -350,6 +350,13 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
             senden(b[1])
             return fertig_ohne_ki(b[0])
 
+    # 1'. Fragerunde: start, "Stopp" and the "yes" to the summary need no AI; "" = the AI goes on with the round
+    fr = app.dienste.get("fragerunde")
+    if fr:
+        antwort = fr.eingang(s, text, ged, senden)
+        if antwort:
+            return fertig_ohne_ki(antwort)
+
     # 1a. Room watcher (plugin anwesenheit): "Wächter an", "Privatmodus" switch the camera. Only from this PC
     anwesenheit = app.dienste.get("anwesenheit")
     if anwesenheit and am_pc:
@@ -517,6 +524,9 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
     if not cloud:                                    # lokal: Cloud-Bots tauchen im Team-Hinweis gar nicht erst auf
         sichtbar = [b for b in sichtbar if not team.ist_cloud(s, b)]
     kontext = (list(erg.kontext) if erg else []) + pc_kontext
+    runde = fr.anweisung(s, cloud, mem_ok) if fr else ""
+    if runde:
+        kontext.append(runde)
     if gesprochen:                                   # who answers and which voice reads it out (jarvis/ki/sprachweg.py)
         kontext.append(sprachweg.sprech_hinweis(s, a, modell, mund))
     def projekt_holen():     # a project question: its state from the folder, not from the model's memory
@@ -738,7 +748,11 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
         if not weiter:
             break
 
-    if s.get("auto_merken") and mem_ok and ged:
+    zusatz = fr.nach_ki(filt.gesammelt["merken"], ged) if fr else None    # None: no round turn
+    if zusatz:
+        luecke()
+        sagen(zusatz)
+    elif zusatz is None and s.get("auto_merken") and mem_ok and ged:
         for m in filt.gesammelt["merken"][:2]:
             ged.lernen(m, s.get("lern_modus") or "vorschlag", senden)
 
@@ -782,6 +796,11 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
                 fehler = frage_ki(prompt.system(s, mem, kontext + [extra], passend=passende), Filter())
                 if fehler and res:
                     sagen(res)
+    elif fr and zusatz is None and not gruende and not schritt and not pcb and not (erg and erg.aktionen):
+        angebot = fr.angebot(s, len(g["nachrichten"]))      # an ordinary answer: offer a round now and then
+        if angebot:
+            luecke()
+            sagen(angebot)
     antwort = sichern()
     zusammenfasser = app.dienste.get("zusammenfassung")
     if zusammenfasser:

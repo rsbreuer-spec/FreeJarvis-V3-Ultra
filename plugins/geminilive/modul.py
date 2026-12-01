@@ -20,7 +20,7 @@ from jarvis.ki.prompt import aktives_profil
 from jarvis.kern import netz, protokoll, sicherheit
 from jarvis.kern.einstellungen import Option
 from jarvis.module.kosten import PREISE_LIVE
-from jarvis.module.gedaechtnis import VERBOTEN_RE, profil_notizen
+from jarvis.module.gedaechtnis import VERBOTEN_RE, gueltig, profil_notizen
 from jarvis.module.stimme import aussprache_paare
 
 NAME = "geminilive"
@@ -294,7 +294,7 @@ def notizen_block(app, s):
     g = app.dienste.get("gedaechtnis")
     if not (g and s.get("geminilive_gedaechtnis") and s.get("gedaechtnis_cloud")):
         return ""
-    erlaubt = [it for it in g.alle() if _zeile(it["text"])
+    erlaubt = [it for it in g.alle() if gueltig(it) and _zeile(it["text"])
                and _darf_raus(s, _zeile(it.get("thema")), _zeile(it["text"]))]
     profil = profil_notizen(erlaubt)
     drin = {id(it) for it in profil}
