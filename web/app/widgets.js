@@ -27,6 +27,15 @@
     return name || cloud.modell || "Cloud";
   };
 
+  // Where the big number of the cost widget comes from; the provider's US dollars stand behind it. Pure, so it can be
+  // tested without a browser (tests/fenster.js).
+  J.kostenQuelle = function (s, eur) {
+    if (!s.abrechnung) return "gesamt · von Jarvis geschätzt";
+    const usd = s.usd > 0 && s.usd < 0.005 ? "< 0,01" : (s.usd || 0).toFixed(2).replace(".", ",");
+    const rest = s.rest_geschaetzt >= 0.005 ? " · davon " + eur(s.rest_geschaetzt) + " geschätzt" : "";
+    return "gesamt · OpenRouter laut Abrechnung (" + usd + " $)" + rest;
+  };
+
   // ------------------------------------------------------------------ weather: now, the next hours, the next days
   function wetterZeigen(box, w) {
     const jetzt = J.el("div", { class: "wetter-jetzt" }), werte = J.el("div"), blick = J.el("div", { class: "wetter-blick" });
@@ -335,14 +344,14 @@
         if (!k.ok) return;
         const eur = (v) => (v || 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
         const oben = J.el("div", { class: "kosten-oben" }), summe = J.el("div"), zahlen = J.el("div", { class: "kosten-zahlen" });
-        // sums: what the provider booked where it says so, else Jarvis' own count
+        // big number: the total, billed by the provider where it says so; the periods are Jarvis' count (German time)
         // (without k.summen: the page is newer than the running server, which reads this file from disk)
-        const s = k.summen || { monat: k.monat.eur, heute: k.heute.eur, woche: k.woche.eur }, anbieter = k.anbieter || [];
-        const quelle = s.abrechnung ? "OpenRouter laut Abrechnung, der Rest von Jarvis gezählt" : "von Jarvis geschätzt";
-        summe.title = quelle + (s.gesamt == null ? "" : ". Gesamt: " + eur(s.gesamt));
-        summe.append(J.el("div", { class: "gross" }, eur(s.monat)), J.el("small", {}, "diesen Monat"));
-        for (const [name, v, titel] of [["Stunde", k.stunde.eur, "von Jarvis geschätzt"], ["Heute", s.heute, quelle], ["Woche", s.woche, quelle]]) {
-          const z = J.el("div", { title: titel }); z.append(J.el("b", {}, eur(v)), J.el("small", {}, name)); zahlen.appendChild(z);
+        const s = k.summen || { gesamt: k.monat.eur, monat: k.monat.eur, heute: k.heute.eur, woche: k.woche.eur }, anbieter = k.anbieter || [];
+        const quelle = J.kostenQuelle(s, eur);
+        summe.append(J.el("div", { class: "gross" }, eur(s.gesamt)), J.el("small", {}, quelle));
+        const zeitTitel = "Von Jarvis geschätzt, nach deutscher Zeit";
+        for (const [name, v] of [["Stunde", k.stunde.eur], ["Heute", s.heute], ["Woche", s.woche], ["Monat", s.monat]]) {
+          const z = J.el("div", { title: zeitTitel }); z.append(J.el("b", {}, eur(v)), J.el("small", {}, name)); zahlen.appendChild(z);
         }
         oben.append(summe, zahlen);
         box.appendChild(oben);

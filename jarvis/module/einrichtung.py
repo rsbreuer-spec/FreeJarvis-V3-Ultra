@@ -176,6 +176,14 @@ def _projekte(app, s):
     return d
 
 
+def _gemini_ohne_preis(app, s):
+    """Is a Gemini model in use whose price Jarvis does not know?"""
+    k = app.dienste.get("kosten")
+    modelle = [s.get(m) for a, m in (("anbieter", "modell"), ("lokalki_cloud_anbieter", "lokalki_cloud_modell"))
+               if s.get(a) == "gemini"]
+    return bool(k) and any(k.preis("gemini", m) is None for m in modelle)
+
+
 def stand_lesen(app, am_pc=True):
     """Real state of every step: {"erkannt": {step: bool}, "daten": {step: {...}}}."""
     s = app.einstellungen.alle()
@@ -209,8 +217,7 @@ def stand_lesen(app, am_pc=True):
                        "strikt": bool(s.get("strikt_lokal"))},
         "projekte": projekte,
         # with a limit, Jarvis refuses cloud chat models whose price it does not know (module kosten)
-        "kosten": {"gemini_ohne_preis": "gemini" in (s.get("anbieter"), s.get("lokalki_cloud_anbieter"))
-                   and "gemini" not in (s.get("kosten_preise") or "").lower()},
+        "kosten": {"gemini_ohne_preis": _gemini_ohne_preis(app, s)},
         "kamera": {"geladen": waechter, "personen": personen},
         "weckwort": {"geladen": live["geladen"], "profil": profil},
     })

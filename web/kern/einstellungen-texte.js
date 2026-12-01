@@ -77,6 +77,11 @@
     vorwaermen: { titel: "Ollama: Modell vorab laden" },
     lokal_modell: { titel: "Ollama-Modell für Privates", hilfe: "Nur mit dem Programm Ollama: welches Modell private "
       + "Nachrichten beantwortet. Leer = das erste vorhandene." },
+    chat_wissen_cloud: { titel: "Gedächtnis an Cloud-Modelle im Chat geben", hilfe: "Dann kennen dich auch Gemini, "
+      + "OpenRouter und Claude: Kurzprofil, passende Notizen und deine Projekte gehen dafür ins Internet. Als privat "
+      + "markierte Notizen bleiben auf diesem PC." },
+    gemini_rueckfall: { titel: "Bei vollem Gemini lokal antworten", hilfe: "Ist Gemini ausgelastet oder dein Limit "
+      + "erreicht, antwortet die KI auf diesem PC, wenn sie läuft. Jarvis sagt das dazu." },
     lern_modus: { hilfe: "Mit Rückfrage: Jarvis fragt, bevor er etwas behält. Automatisch: Er speichert sofort. Aus: nur "
       + "wenn du „Merk dir …“ sagst.", namen: { vorschlag: "mit Rückfrage" } },
     ha_url: { hilfe: "Adresse deines Home Assistant, z. B. http://homeassistant.local:8123" },
@@ -141,12 +146,14 @@
   const immer = () => true;
   const ohneOllama = (v) => !nutzt(v, "ollama");
   const ohneEleven = (v) => v.stimme !== "elevenlabs";
+  const ohneFlash = (v) => v.stimme !== "gemini";
   const ERWEITERT = {
     ollama_url: ohneOllama, ollama_halten: ohneOllama, vorwaermen: ohneOllama, lokal_modell: ohneOllama,
     claude_key: (v) => !v.claude_key && !nutzt(v, "claude"), prompt_cache: (v) => !nutzt(v, "claude"),
     openai_key: (v) => !v.openai_key && lokaleAdresse(v.openai_url),
     denken_budget: immer, denken_cloud_anbieter: (v) => !v.denken_cloud, denken_cloud_modell: (v) => !v.denken_cloud,
     verlauf_zusammenfassen: immer,
+    gemini_tts_stimme: ohneFlash, gemini_tts_stil: ohneFlash, gemini_tts_limit: immer,
     stimme_lokal_cloud: ohneEleven, eleven_key: (v) => ohneEleven(v) && !v.eleven_key, eleven_voice: ohneEleven,
     eleven_modell: ohneEleven,
     piper_pfad: (v) => !(v.stimme === "piper" && !v.piper_pfad),

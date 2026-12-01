@@ -12,25 +12,36 @@
   let zurufWer = null, zurufUhr = 0;
   function zuruf(stimme) {
     clearTimeout(zurufUhr);
-    zurufWer = stimme === "anton" || stimme === "jette" ? stimme : null;
+    zurufWer = stimme === "anton" || stimme === "jette" || stimme === "flash" ? stimme : null;
     if (zurufWer) zurufUhr = setTimeout(() => zuruf(null), ZURUF_MS);
     window.dispatchEvent(new CustomEvent("jarvis-stimme-zuruf", { detail: { stimme: zurufWer } }));
   }
-  const zurufStimme = () => zurufWer || undefined;
+  const zurufStimme = () => (zurufWer !== "flash" && zurufWer) || undefined;       // a called Phonon voice
+  // Does Gemini Flash (kern/stimme-gemini.js) read the answers: chosen, or called by name?
+  const mitGemini = () => !!J.geminiTon && !botStimme && (zurufWer === "flash" || (!zurufWer && werte.stimme === "gemini"));
+  // Which voice reads the answer out, in words for the model ("Mit welcher Stimme sprichst du?")
+  const gross = (t) => (t ? t[0].toUpperCase() + t.slice(1) : "");
+  function mundName() {
+    if (live()) return "Gemini Live, Stimme " + ((window.JarvisLive.stimme && window.JarvisLive.stimme()) || "von Google");
+    if (mitGemini()) return "Gemini Flash TTS, Stimme " + (werte.gemini_tts_stimme || "Charon") + (zurufWer ? " (auf Zuruf)" : "");
+    if (zurufWer) return "Phonon, Stimme " + gross(zurufWer) + " (auf Zuruf)";
+    if (werte.stimme === "phonon") return "Phonon, Stimme " + gross(werte.phonon_stimme || "anton");
+    return { browser: "Stimme des Browsers", piper: "Piper", elevenlabs: "ElevenLabs", aus: "keine, die Stimme ist aus" }[werte.stimme] || "";
+  }
 
   // During a Live call (plugin geminilive) the classic chat stays silent and leaves the state display to the call.
   const live = () => !!(window.JarvisLive && window.JarvisLive.aktiv());
 
-  // The browser voice standing in for the chosen voice: only as the last resort, and always with the reason in the
-  // console and (Zentrale with plugin geminilive) in daten/logs/weckwort.log
-  function notnagel(grund) {
-    console.warn("Browser-Stimme als Notnagel: " + grund);
+  // Another voice standing in for the chosen one (the browser voice only as the last resort), always with the reason
+  // in the console and (Zentrale with plugin geminilive) in daten/logs/weckwort.log
+  function notnagel(grund, wer) {
+    console.warn((wer || "Browser-Stimme") + " als Notnagel: " + grund);
     if (window.JarvisWeckLog) window.JarvisWeckLog.log("stimme.notnagel", { grund, stimme: werte.stimme || "" });
   }
 
   // Füllsätze: nur zu echten Arbeitsschritten, höchstens 4 je Antwort, keine Wiederholung, nie während Jarvis antwortet
   function fuellsatz(art) {
-    if (!fuell.an || werte.stimme === "aus" || antwortDa || fuellZaehler >= 4 || live()) return;
+    if (!fuell.an || werte.stimme === "aus" || antwortDa || fuellZaehler >= 4 || live() || mitGemini()) return;   // Flash: requests are scarce
     if ("speechSynthesis" in window && speechSynthesis.speaking) return;
     const liste = (fuell.saetze[art] || []).filter((x) => !fuellGesagt.has(x));
     if (!liste.length) return;
@@ -207,7 +218,8 @@
   }
   // Does a local voice on this PC (Phonon or Piper, the server decides) read out? Either chosen as the voice, or as the
   // offline fallback instead of the browser voice. The names with "piper" below mean this local voice.
-  const mitPiper = () => !!zurufWer || werte.stimme === "phonon" || werte.stimme === "piper" || (ersatzStimme && werte.stimme === "browser");
+  // (With Gemini Flash chosen, it reads everything that must not or cannot go to Google.)
+  const mitPiper = () => !!zurufWer || werte.stimme === "phonon" || werte.stimme === "piper" || werte.stimme === "gemini" || (ersatzStimme && werte.stimme === "browser");
   const ersatzWunsch = () => (ersatzStimme && werte.stimme !== "elevenlabs") || undefined;
 
   function aeusserung(text, v) {
@@ -283,8 +295,50 @@
   function verstummen() {
     laden = spielen = Promise.resolve();
     fuellsatzStoppen();
+    clearTimeout(Sprecher.uhr);
+    if (J.geminiTon) J.geminiTon.stop();
+    if (window.JarvisLive && window.JarvisLive.ansageStopp) window.JarvisLive.ansageStopp();
     if (serverAudio) serverAudio.pause();
     if ("speechSynthesis" in window) speechSynthesis.cancel();
+  }
+
+  // Gemini Flash: one request per piece; it is asked at once and played when the pieces before it are over. If it
+  // fails (limit, no internet, private text), the local voice reads the piece and nur() makes it read the rest too.
+  const VORRAT = 2;                     // s: with less than this left to hear, the sentences that wait are asked for
+  const HAEPPCHEN = 600;                // characters per request at most (a longer single sentence stays whole)
+  function haeppchen(text) {
+    const teile = [];
+    for (const satz of inSaetze(text)) {
+      if (teile.length && teile[teile.length - 1].length + satz.length < HAEPPCHEN) teile[teile.length - 1] += " " + satz;
+      else teile.push(satz);
+    }
+    return teile;
+  }
+  function flashSagen(text, nr, lokal, nur) {
+    const t = lokal ? null : J.geminiTon.teil(text, zurufWer === "flash");
+    const vorab = lokal ? piperHolen(text).catch(() => null) : null;
+    const fertig = spielen = spielen.then(async () => {
+      if (nr !== Sprecher.nr || live()) return;
+      if (t) {
+        const r = await t.spielen(werte.lautstaerke ?? 1, () => { if (nr === Sprecher.nr) zustand("sprechen"); });
+        if (r.ok || nr !== Sprecher.nr) return;
+        if (nur) nur();
+        notnagel("Gemini Flash: " + r.fehler, "lokale Stimme");
+        if (r.gehoert) return;          // part of it was heard: not again from the start
+      }
+      const blob = await (vorab || piperHolen(text).catch(() => null));
+      if (nr !== Sprecher.nr || blob === false) return;
+      if (!blob) notnagel("lokale Stimme hat diesen Satz nicht geliefert");
+      await (blob ? abspielen(blob, nr) : browserSatz(text));
+    }).catch(() => { /* this piece stays silent, the next one follows */ });
+    return { teil: t, fertig };
+  }
+  async function flashAnsage(text) {
+    Sprecher.nr++; Sprecher.aktiv = false; verstummen();
+    const nr = Sprecher.nr;
+    zustand("sprechen");                                // at once, so the microphone does not hear it
+    await flashSagen(text, nr, false).fertig;
+    if (nr === Sprecher.nr) vorlesenEnde();
   }
 
   // A whole text at once (announcements, answers about a photo or from Twitch): the local voice if it is chosen or
@@ -300,15 +354,49 @@
     await letzter;
     if (nr === Sprecher.nr) vorlesenEnde();
   }
+  // An announcement in Gemini's voice, without a call (live-kern.js). false: it was not heard, another voice has to.
+  async function geminiSagen(text) {
+    Sprecher.nr++; Sprecher.aktiv = false; verstummen();
+    const nr = Sprecher.nr;
+    zustand("sprechen");                                // at once, so the microphone does not hear it
+    const gesagt = await window.JarvisLive.ansage(text);
+    if (nr !== Sprecher.nr) return true;                // something else is being said by now
+    if (gesagt) vorlesenEnde();
+    return gesagt;
+  }
+
   const Sprecher = {
     nr: 0, aktiv: false, puffer: "", gesprochen: 0, offen: 0, fertig: false, stimme: null, piper: false, unterbrochen: false,
+    gemini: false, geminiAus: false, warte: "", letzter: null, uhr: 0,
     start() {
       this.nr++; this.puffer = ""; this.gesprochen = 0; this.offen = 0; this.fertig = false; this.unterbrochen = false;
+      this.geminiAus = false; this.warte = ""; this.letzter = null; clearTimeout(this.uhr);
       const satzweise = werte.satzweise !== false;
-      this.piper = satzweise && mitPiper() && !botStimme && !live();
-      this.stimme = !this.piper && satzweise && werte.stimme === "browser" ? stimmeWaehlen() : null;
-      this.aktiv = this.piper || !!this.stimme;
+      this.gemini = mitGemini() && !live();
+      this.piper = !this.gemini && satzweise && mitPiper() && !botStimme && !live();
+      this.stimme = !this.gemini && !this.piper && satzweise && werte.stimme === "browser" ? stimmeWaehlen() : null;
+      this.aktiv = this.gemini || this.piper || !!this.stimme;
       if (this.aktiv) verstummen();
+    },
+    // Gemini Flash: the first sentence at once, what follows in as few requests as possible (Google limits them per
+    // minute) but early enough that there is no pause
+    nachlegen(alles) {
+      clearTimeout(this.uhr);
+      if (!this.warte || this.unterbrochen) return;
+      const satzweise = werte.satzweise !== false, l = this.letzter;
+      if (!alles && !(satzweise && (!l || (l.geladen() && l.rest() < VORRAT)))) {
+        const nr = this.nr;
+        if (satzweise) this.uhr = setTimeout(() => { if (nr === this.nr) this.nachlegen(); }, 200);
+        return;
+      }
+      const text = this.warte; this.warte = "";
+      for (const stueck of haeppchen(text)) {
+        const nr = this.nr;
+        this.offen++;
+        const x = flashSagen(stueck, nr, this.geminiAus, () => { if (nr === this.nr) this.geminiAus = true; });
+        this.letzter = x.teil;
+        x.fertig.then(() => { if (nr !== this.nr) return; this.offen--; if (this.offen <= 0 && this.fertig) vorlesenEnde(); });
+      }
     },
     delta(t) {
       if (!this.aktiv || this.unterbrochen) return;
@@ -320,6 +408,7 @@
       text = text.trim();
       if (!text) return;
       fuellsatzStoppen();
+      if (this.gemini) { this.warte += (this.warte ? " " : "") + text; this.nachlegen(); return; }
       const nr = this.nr;
       const gesagt = () => { if (nr !== this.nr) return; this.offen--; if (this.offen <= 0 && this.fertig) vorlesenEnde(); };
       this.offen++;
@@ -334,6 +423,7 @@
       // Den Rest sprechen. Endtext und Strom stimmen normalerweise überein; wenn nicht, nur den Rest des Stroms.
       const quelle = text && text.startsWith(this.puffer.slice(0, this.gesprochen)) ? text : this.puffer;
       this.sagen(quelle.slice(this.gesprochen));
+      if (this.gemini) this.nachlegen(true);
       this.gesprochen = quelle.length; this.fertig = true;
       if (this.offen <= 0) vorlesenEnde();
     },
@@ -458,7 +548,7 @@
       const r = await fetch("/api/chat", {
         method: "POST", cache: "no-store",
         headers: { "Content-Type": "application/json", "X-Jarvis": "1" },
-        body: JSON.stringify(Object.assign(gespraech ? { text, gespraech } : { text }, opt.gesprochen ? { gesprochen: true } : {})),
+        body: JSON.stringify(Object.assign(gespraech ? { text, gespraech } : { text }, opt.gesprochen ? { gesprochen: true, mund: mundName() } : {})),
         signal: abbruch.signal,
       });
       if (!r.ok || !r.body) {
@@ -479,8 +569,13 @@
           let e; try { e = JSON.parse(zeile); } catch (x) { continue; }
           if (e.t === "aktion" || (e.t === "mission" && e.phase === "werkzeug")) window.dispatchEvent(new CustomEvent("jarvis-werkzeug", { detail: { name: e.typ || e.werkzeug || "" } }));   // für die Oberflächen (kurzer Lichtimpuls)
           if (e.t === "gespraech") gespraech = e.id;
+          else if (e.t === "zwischen") {                 // a tool takes a moment: say so (Live: Gemini reads it)
+            hinweis(e.text || "", false, "werkzeug");
+            if (opt.zwischen) opt.zwischen(e.text || "");
+            else if (!live() && Sprecher.aktiv) Sprecher.sagen(e.text || "");
+          }
           else if (e.t === "modell") { ort(e.cloud); $("modell").textContent = e.modell; }
-          else if (e.t === "privat") hinweis("Private Daten erkannt (" + e.gruende.join(", ") + "): Antwort kommt von der lokalen KI.");
+          else if (e.t === "privat") { Sprecher.geminiAus = true; hinweis("Private Daten erkannt (" + e.gruende.join(", ") + "): Antwort kommt von der lokalen KI."); }   // and stays on this PC when read out
           else if (e.t === "delta") { antwortDa = true; clearTimeout(fuellStart); if (!ziel) ziel = blase("assistant", ""); ziel.textContent += e.text; $("nachrichten").scrollTop = $("nachrichten").scrollHeight; Sprecher.delta(e.text); }
           else if (e.t === "aktion") { if (e.typ === "suche") fuellsatz(e.treffer ? "treffer" : "suche"); aktion(e); }
           else if (e.t === "mission") { if (e.phase === "werkzeug") fuellsatz(e.werkzeug === "websuche" ? "suche" : "werkzeug"); mission(e); }
@@ -515,7 +610,7 @@
     opt = opt || {};
     if (abbrecher) abbrecher.abort();
     for (let i = 0; laeuft && i < 100; i++) await new Promise((fertig) => setTimeout(fertig, 30));
-    const r = await senden(text, { gesprochen: true, signal: opt.signal });
+    const r = await senden(text, { gesprochen: true, signal: opt.signal, zwischen: opt.zwischen });
     if (r.fehler && !r.text) throw new Error(r.fehler);
     return r.text;
   }
@@ -524,8 +619,17 @@
 
   // Short announcements of other parts of the page (e.g. the room watcher): the local voice of this PC, the browser voice
   // where that is not possible. Silent while the voice is off or Gemini Live is talking.
+  // opt.gewaehlt: in Gemini's voice while that is the chosen one. The text then goes to Google, so only callers whose
+  // text may do that ask for it (not e.g. what the local vision AI saw).
   window.JarvisStimme = {
-    sagen: (text) => (werte.stimme === "aus" || live() ? Promise.resolve() : ansagen(text, ersatzStimme || mitPiper())),
+    sagen: async (text, opt) => {
+      if (!text || werte.stimme === "aus" || live()) return;
+      const gemini = opt && opt.gewaehlt && !zurufWer && J.liveIstStimme && J.liveIstStimme();
+      if (gemini && await geminiSagen(text)) return;
+      if (opt && opt.gewaehlt && mitGemini()) return flashAnsage(text);
+      if (!ersatzStimme && !mitPiper() && werte.stimme !== "browser") notnagel("Ansage: keine lokale Stimme eingerichtet");
+      return ansagen(text, ersatzStimme || mitPiper());
+    },
   };
 
   document.addEventListener("DOMContentLoaded", async () => {

@@ -482,6 +482,21 @@ class GeminiLiveTest(ServerTest):
         _, _, j = self.post("/api/plugin/geminilive/kosten", {"ein": 60, "aus": 60, "bild": 99999})
         self.assertAlmostEqual(j["usd"], 0.023, places=6)
 
+    def test_kosten_aus_token(self):
+        k = self.app.dienste["kosten"]
+        k.tage.clear()
+        token = {"text_ein": 1_000_000, "audio_ein": 1_000_000, "bild_ein": 1_000_000, "text_aus": 1_000_000,
+                 "audio_aus": 1_000_000, "anderes": 5, "x_aus": "viel"}
+        _, _, j = self.post("/api/plugin/geminilive/kosten", {"token": token, "aus": 600})
+        self.assertEqual(j["usd"], 0, "free tier")
+        self.setzen(geminilive_kostenlos=False)
+        _, _, j = self.post("/api/plugin/geminilive/kosten", {"token": token, "aus": 600})
+        self.assertAlmostEqual(j["usd"], 0.75 + 3 + 1 + 4.5 + 12, places=6)          # tokens only, not the seconds
+        eintrag = [e for es in k.tage.values() for e in es.values()][0]
+        self.assertEqual((eintrag["ein"], eintrag["aus"]), (3_000_000, 2_000_000))
+        _, _, j = self.post("/api/plugin/geminilive/kosten", {"token": {"text_ein": -5, "audio_aus": True}})
+        self.assertEqual(j["usd"], 0)
+
     def test_status_nennt_weckwort_und_auflegen(self):
         self.setzen(geminilive_weckwort=False, geminilive_empfindlichkeit=8, geminilive_nur_anwesend=True,
                     geminilive_stille_sekunden=45, geminilive_abschied="mach's gut; bis dann")

@@ -189,7 +189,7 @@ html[data-bewegung="wenig"] .wetter-jetzt .wb * { animation: none !important; }
 /* costs */
 .kachel .w-kosten .gross { font-size: clamp(26px, min(14cqw, 24cqh), 92px); white-space: nowrap; }
 .w-kosten small { font-size: clamp(11px, 3cqw, 15px); }
-.kachel .kosten-zahlen { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; }
+.kachel .kosten-zahlen { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin: 8px 0; }
 .kosten-zahlen div { display: flex; flex-direction: column; }
 .kosten-zahlen b { font-size: clamp(14px, 4.6cqw, 34px); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .kosten-bild { display: flex; flex-direction: column; }
@@ -207,6 +207,7 @@ html[data-bewegung="wenig"] .wetter-jetzt .wb * { animation: none !important; }
   .kachel .kosten-zahlen { grid-template-columns: 1fr; gap: 0; }
   .kosten-zahlen div { flex-direction: row-reverse; justify-content: space-between; align-items: baseline; }
 }
+@container fenster (min-width: 340px) { .kachel .kosten-zahlen { grid-template-columns: repeat(4, 1fr); } }
 @container fenster (min-width: 420px) {
   .w-kosten .kosten-oben { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; }
   .kachel .w-kosten .gross { font-size: clamp(30px, min(10cqw, 24cqh), 92px); }

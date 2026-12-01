@@ -1,5 +1,5 @@
 # Project FreeJarvis · © Max Kröner · Lizenz: PolyForm Noncommercial 1.0.0 (siehe LICENSE)
-"""Modul stimme: Vorlesen mit der Browser-Stimme, einer lokalen Stimme (Phonon, Piper) oder ElevenLabs.
+"""Modul stimme: Vorlesen mit der Browser-Stimme, einer lokalen Stimme (Phonon, Piper), Gemini Flash oder ElevenLabs.
 
 Lokale Stimme: Phonon (jarvis/kern/phonon.py) bzw. Piper. Fehlt Phonon oder scheitert es, spricht Piper. Text und Ton
 bleiben auf dem PC.
@@ -7,6 +7,11 @@ bleiben auf dem PC.
 Browser-Stimme: läuft im Browser. Achtung, manche Browser-Stimmen (z. B. „Google Deutsch“ in Chrome) sind Online-Stimmen
 und schicken den Text an den Hersteller. Bei „Strikt lokal“ nimmt Jarvis nur Stimmen, die der Browser als lokal meldet,
 sonst bleibt er stumm.
+
+Gemini Flash (jarvis/kern/gemini_tts.py): Der Antworttext geht an Google, auch der der lokalen KI; wer die Stimme
+wählt oder ruft, will das. Nicht an Google gehen: alles bei „Strikt lokal“, Zugangsdaten und als privat erkannte
+Texte (wie beim Gedächtnis für Gemini Live), Ansagen ohne ausdrückliche Freigabe. Dann, und wenn Google ablehnt oder
+das Anfrage- oder Kostenlimit greift, liest die lokale Stimme (POST /api/stimme).
 
 ElevenLabs: Der Text geht an ElevenLabs (Cloud). Deshalb:
 - bei „Strikt lokal“ gesperrt
@@ -16,6 +21,7 @@ ElevenLabs: Der Text geht an ElevenLabs (Cloud). Deshalb:
   gesprochenen Text und liegen in daten/stimme_cache/.
 """
 import atexit
+import base64
 import hashlib
 import os
 import re
@@ -24,10 +30,11 @@ import uuid
 import urllib.error
 import urllib.parse
 
-from jarvis.ki import anbieter
-from jarvis.kern import netz, phonon, protokoll, sprechtext
+from jarvis.ki import anbieter, privat
+from jarvis.kern import gemini_tts, netz, phonon, protokoll, sprechtext
 from jarvis.kern.einstellungen import Option
-from jarvis.kern.http import JarvisFehler
+from jarvis.kern.http import Abgebrochen, JarvisFehler
+from jarvis.module.gedaechtnis import VERBOTEN_RE
 
 NAME = "stimme"
 TITEL = "Stimme"
@@ -67,6 +74,39 @@ Dauert einen Moment länger, bleib dran."""
 FUELL_ARTEN = ("start", "suche", "treffer", "werkzeug", "bot", "warten")
 
 
+def aussprache_paare(text):
+    """The setting "aussprache" as [(written, spoken)]: lines (or ;) of "Ralph = Ralf", at most 100."""
+    paare = []
+    for zeile in re.split(r"[\n;]", str(text or "")):
+        if "=" in zeile and not zeile.strip().startswith("#"):
+            a, b = (x.strip() for x in zeile.split("=", 1))
+            if a and b and len(paare) < 100:
+                paare.append((a[:60], b[:60]))
+    return paare
+
+
+def aussprechen(text, paare):
+    """The spoken form: every written word of the list replaced as a whole word (also with a genitive s: Ralphs),
+    case ignored."""
+    for a, b in paare:
+        text = re.sub(r"(?<!\w)%s(?=(?:s|es)?(?!\w))" % re.escape(a), b.replace("\\", "\\\\"), text, flags=re.I)
+    return text
+
+
+def darf_an_google(s, text):
+    """Why this text must not go to Google for reading out, or "". The same rule as the memory notes of Gemini Live
+    (a help, no guarantee): credentials and entries marked private never, with the privacy switch on nothing that
+    looks private."""
+    if s.get("strikt_lokal"):
+        return "Strikt lokal ist an: Gemini Flash ist gesperrt."
+    if VERBOTEN_RE.search(text):
+        return "Klingt nach Zugangsdaten: bleibt auf dem PC."
+    gruende = privat.erkennen(text, s.get("privat_woerter"))
+    if "als privat markiert" in gruende or (gruende and s.get("privat_weiche")):
+        return "Als privat erkannt (%s): bleibt auf dem PC." % ", ".join(gruende)
+    return ""
+
+
 def fuellsaetze_lesen(text):
     out, art = {}, "start"
     for zeile in str(text or "").splitlines():
@@ -86,11 +126,20 @@ OPTIONEN = [
     Option("stimme", "wahl", "browser", G, "Stimme",
            "Wer vorliest. Phonon: die neue Stimme auf diesem PC (Anton oder Jette). Piper: die ältere Stimme auf diesem "
            "PC; sie springt auch ein, wenn Phonon fehlt. Browser: Stimme des Browsers (ist die Ersatz-Stimme an, liest "
-           "stattdessen Phonon bzw. Piper vor, außer „Ersatz-Stimme statt Browser-Stimme“ ist aus). ElevenLabs: Stimme "
-           "aus dem Internet.",
-           wahl=["browser", "phonon", "piper", "elevenlabs", "aus"],
+           "stattdessen Phonon bzw. Piper vor, außer „Ersatz-Stimme statt Browser-Stimme“ ist aus). Gemini Flash: "
+           "natürliche Stimme von Google, der Antworttext geht dorthin; fällt sie aus, liest die lokale Stimme. "
+           "ElevenLabs: Stimme aus dem Internet.",
+           wahl=["browser", "phonon", "piper", "gemini", "elevenlabs", "aus"],
            namen={"browser": "Browser", "phonon": "Phonon (lokal)", "piper": "Piper (lokal)",
-                  "elevenlabs": "ElevenLabs (Cloud)", "aus": "aus"}),
+                  "gemini": "Gemini Flash (Cloud)", "elevenlabs": "ElevenLabs (Cloud)", "aus": "aus"}),
+    Option("gemini_tts_stimme", "wahl", gemini_tts.STIMMEN[0], G, "Gemini Flash: Stimme",
+           "Wer spricht, wenn Gemini Flash vorliest oder du „Flash“ rufst. Wirkt ab dem nächsten Satz.",
+           wahl=gemini_tts.STIMMEN),
+    Option("gemini_tts_stil", "text", gemini_tts.STIL, G, "Gemini Flash: Sprechstil",
+           "In eigenen Worten, wie gesprochen werden soll. Wird nicht vorgelesen. Leer = ohne Vorgabe.", max_laenge=300),
+    Option("gemini_tts_limit", "int", 10, G, "Gemini Flash: Anfragen je Minute",
+           "So oft fragt Jarvis die Stimme höchstens in einer Minute, danach liest die lokale Stimme. Google lehnt "
+           "darüber hinaus ab. Dein Limit steht in AI Studio unter „Rate limits“.", minimum=1, maximum=1000),
     Option("phonon_stimme", "wahl", "anton", G, "Lokale Stimme (Phonon)",
            "Wer spricht, wenn Phonon vorliest. Wirkt ab dem nächsten Satz.",
            wahl=list(phonon.STIMMEN), namen={"anton": "Anton (männlich)", "jette": "Jette (weiblich)"}),
@@ -122,6 +171,10 @@ OPTIONEN = [
            "lokalen Stimme."),
     Option("fuellsaetze", "text", FUELL_STANDARD, G, "Füllsätze je Arbeitsschritt",
            "Abschnitte [start], [suche], [treffer], [werkzeug], [bot], [warten]. Eine Zeile je Satz.", max_laenge=4000),
+    Option("aussprache", "text", "Ralph = Ralf", G, "Aussprache",
+           "Wie Wörter gesprochen werden, eine Zeile je Wort: geschrieben = gesprochen, z. B. Ralph = Ralf. Gilt nur "
+           "für das Vorlesen (Phonon, Piper, Gemini Live als Stimme), im Chat bleibt die Schreibweise.",
+           max_laenge=3000),
     Option("stimme_cache", "bool", False, G, "Stimmen-Zwischenspeicher",
            "Gleiche Sätze kosten nur einmal. Die Audiodateien liegen in daten/stimme_cache."),
 ]
@@ -179,6 +232,7 @@ class Stimme(object):
         self.ordner = os.path.join(app.daten, "stimme_cache")
         self.ordner_tmp = os.path.join(app.daten, "stimme_tmp")
         self.phonon = phonon.Phonon(lambda: STIMME_ORDNER)
+        self.gemini_grenze = gemini_tts.Grenze()
 
     def _cache_pfad(self, s, text):
         h = hashlib.sha256(("%s|%s|%s" % (s.get("eleven_voice"), s.get("eleven_modell"), text)).encode("utf-8")).hexdigest()[:40]
@@ -229,7 +283,7 @@ class Stimme(object):
 
     @staticmethod
     def _sprechbar(s, text):
-        text = text.strip()[:MAX_TEXT]
+        text = aussprechen(text.strip()[:MAX_TEXT], aussprache_paare(s.get("aussprache")))
         if (s.get("sprache") or "de-DE").startswith("de"):
             text = sprechtext.sprechtext(text)
         if not text:
@@ -260,6 +314,34 @@ class Stimme(object):
                 os.remove(ziel)
             except OSError:
                 pass
+
+    def gemini(self, s, text):
+        """Starts reading out with Gemini Flash. Returns (spoken text, open answer); JarvisFehler if it may not or
+        cannot: then nothing was sent, or Google refused (nothing to pay)."""
+        roh = text.strip()[:MAX_TEXT]
+        grund = darf_an_google(s, roh)
+        if grund:
+            raise JarvisFehler(403, grund)
+        if not s.get("gemini_key"):
+            raise JarvisFehler(409, "Gemini Flash: Kein Gemini-Schlüssel eingetragen.")
+        gesprochen = sprechtext.ohne_zeichen(aussprechen(roh, aussprache_paare(s.get("aussprache"))))
+        gesprochen = " ".join(gesprochen.replace("<", " ").split())      # Gemini takes <…> for a stage direction
+        if not gesprochen:
+            raise JarvisFehler(400, "Nichts zum Vorlesen.")
+        kosten = self.app.dienste.get("kosten")
+        sperre = kosten.sperre_grund("gemini", gemini_tts.MODELL) if kosten else ""
+        if sperre:
+            raise JarvisFehler(409, sperre)
+        return gesprochen, gemini_tts.oeffnen(s, gesprochen, self.gemini_grenze)
+
+    def gemini_buchen(self, gesprochen, verbrauch):
+        kosten = self.app.dienste.get("kosten")
+        z = gemini_tts.abrechnung(gesprochen, verbrauch)
+        if kosten and z:
+            try:
+                kosten.buchen("gemini", gemini_tts.MODELL, z, True)
+            except OSError as e:
+                protokoll.fehler("Kosten konnten nicht gespeichert werden: %s" % e)
 
     def erzeugen(self, s, text, immer_cache=False):
         if s.get("strikt_lokal"):
@@ -309,6 +391,8 @@ def einrichten(app):
             if zuruf not in phonon.STIMMEN:
                 raise JarvisFehler(400, "Unbekannte Stimme.")
             s["phonon_stimme"], art = zuruf, "phonon"
+        if art == "gemini":
+            art = "phonon"          # this route never goes to Google: the local voice stands in and reads announcements
         # The offline fallback voice speaks locally, whatever the usual voice is (unless voice output is off)
         if a.daten.get("ersatz") is True and s.get("ersatz_an") and art not in ("aus", "piper") and not nur_browser(s):
             art = "phonon"
@@ -369,6 +453,37 @@ def einrichten(app):
             a.binaer(st.erzeugen(s, text), "audio/mpeg", extra)
         return None
 
+    def gemini(a):
+        """One piece of text, read by Gemini Flash: lines {"t": "ton", "d": base64 PCM} while it is made, then
+        {"t": "ende"}; {"t": "fehler"} if it breaks off. Refused before the first sound: an HTTP error."""
+        s = app.einstellungen.alle()
+        if s.get("stimme") != "gemini" and a.daten.get("zuruf") is not True:
+            raise JarvisFehler(409, "Gemini Flash ist weder gewählt noch gerufen.")
+        text = a.daten.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise JarvisFehler(400, "Text fehlt.")
+        gesprochen, antwort = st.gemini(s, text)
+        verbrauch = {}
+        try:
+            with antwort:
+                stuecke = gemini_tts.ton(antwort, verbrauch)
+                erstes = next(stuecke)              # an error up to here still gets a proper status
+                senden = a.strom()
+                try:
+                    senden({"t": "ton", "d": base64.b64encode(erstes).decode("ascii")})
+                    for pcm in stuecke:
+                        senden({"t": "ton", "d": base64.b64encode(pcm).decode("ascii")})
+                    senden({"t": "ende"})
+                except JarvisFehler as e:
+                    protokoll.fehler(e.text)
+                    senden({"t": "fehler", "text": e.text})
+        except Abgebrochen:
+            pass                                    # interrupted: what Google has sent so far is still booked
+        finally:
+            st.gemini_buchen(gesprochen, verbrauch)
+        return None
+
     app.route("POST", "/api/stimme", sprechen)
+    app.route("POST", "/api/stimme/gemini", gemini)
     app.route("GET", "/api/fuellsaetze", lambda a: {"ok": True, "an": app.einstellungen.wert("fuellsaetze_an"),
                                                     "saetze": fuellsaetze_lesen(app.einstellungen.wert("fuellsaetze"))})

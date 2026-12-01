@@ -43,7 +43,7 @@ NAME_RE = re.compile(r"^[^\x00-\x1f<>]{1,40}$")
 
 # Was ein Gerät ohne besondere Rechte schreiben darf (POST). Alles andere braucht „einstellungen“.
 NUTZUNG = frozenset(("/api/chat", "/api/chat/loeschen", "/api/gedaechtnis/vorschlag", "/api/missionen",
-                     "/api/missionen/stopp", "/api/sehen", "/api/stimme", "/api/workflows/starten",
+                     "/api/missionen/stopp", "/api/sehen", "/api/stimme", "/api/stimme/gemini", "/api/workflows/starten",
                      "/api/workflows/stopp", "/api/gesicht/erkennen", "/api/ki/vorwaermen", "/api/hoeren",
                      "/api/hoeren/start"))
 NUR_PC_RECHT = frozenset(("/api/freigabe", "/api/pc/antwort", "/api/pc/waehlen", "/api/pc/log"))

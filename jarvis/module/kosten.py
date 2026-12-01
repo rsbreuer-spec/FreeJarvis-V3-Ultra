@@ -5,11 +5,14 @@ Alles, was du siehst und einträgst, ist in Euro. Die Anbieter rechnen in US-Dol
 US-Dollar und rechnet mit dem eingestellten Kurs (euro_kurs) um.
 
 Gezählt wird, was der Anbieter meldet. Meldet er nichts, wird geschätzt (3,5 Zeichen je Token) und so markiert.
+Für Gemini gelten Googles Listenpreise (PREISE_GEMINI), im Gratis-Tarif (Einstellung „Kostenloser Tarif“) 0.
 Lokale KI kostet nichts, wird aber zur Übersicht mitgezählt.
 Ist ein Limit gesetzt, wird für ein Cloud-Modell ohne bekannten Preis nichts gesendet: sonst würde mit 0 gerechnet
 und das Limit griffe nie.
 Die Übersicht stellt daneben, was der Anbieter selbst gebucht hat (nur OpenRouter, siehe jarvis/ki/abrechnung.py).
 Das Limit rechnet weiter mit der eigenen Zählung.
+Stunde, Tag, Woche und Monat zählt Jarvis nach deutscher Zeit. OpenRouter grenzt nach UTC ab, deshalb zeigt die
+Übersicht von dort nur „gesamt“ und „heute laut Anbieter (UTC)“ und mischt dessen Tageswert nie in eigene Summen.
 """
 import datetime
 import os
@@ -43,14 +46,54 @@ PREISE = [("fable-5-2", 8, 40), ("mythos-5-2", 8, 40), ("fable-5", 10, 50), ("my
           ("opus-5-5", 4, 20), ("opus-5", 5, 25), ("opus-4-8", 5, 25), ("opus-4-7", 5, 25), ("opus-4-6", 5, 25),
           ("opus-4-5", 5, 25), ("opus-4", 15, 75), ("sonnet-5", 2, 10), ("sonnet-4", 3, 15), ("haiku-5-5", 0.10, 0.50),
           ("haiku-4-5", 1, 5)]
+# Gemini, paid tier, US dollars per 1M tokens (input, output including thinking), source Google AI Studio. Exact model
+# ids ("." written as "-"). Each entry: from which day the price holds; None: from then on Jarvis knows none.
+PREISE_GEMINI_STAND = "01.12.2026"
+PREISE_GEMINI = {
+    "gemini-4-neon": (("", (3.00, 15.00)),),
+    "gemini-4-hydrogen": (("", (1.50, 7.50)),),
+    "gemini-4-carbon": (("", (2.00, 10.00)), ("2026-12-01", None)),
+    "gemini-4-argon": (("", (2.00, 10.00)), ("2026-12-01", None)),
+    "gemini-3-8-flash": (("", (0.75, 3.75)), ("2027-01-01", (1.50, 7.50))),
+    "gemini-3-8-flash-tts": (("", (0.50, 9.00)), ("2027-01-01", (1.00, 18.00))),               # text in, audio out
+    "gemini-3-8-flash-lite-tts": (("", (0.50, 6.00)), ("2027-01-01", (1.00, 12.00))),
+    "gemini-3-1-flash-tts-preview": (("", (1.00, 20.00)),),
+}
+# gemini-3.8-live, US dollars per 1M tokens, by what Google counts separately
+PREISE_LIVE = {"text_ein": 0.75, "audio_ein": 3.00, "bild_ein": 1.00, "text_aus": 4.50, "audio_aus": 12.00}
 SUCHE_USD = 0.01
 ZEITRAEUME = ("heute", "woche", "monat", "gesamt")
+LEER = {"usd": 0.0, "anfragen": 0, "ein": 0, "aus": 0}
 ANBIETER_NAMEN = {"openrouter": "OpenRouter", "gemini": "Gemini", "claude": "Claude", "openai": "ChatGPT",
                   "tavily": "Tavily"}
-HINWEIS_GEMINI = ("Google liefert ohne Cloud-Billing-Zugang keine Abrechnung. Selbst nachsehen: "
-                  "aistudio.google.com/usage")
+HINWEIS_GEMINI = ("Die echte Abrechnung steht nur in der Google-Cloud-Konsole unter „Abrechnung“. Sie abzurufen "
+                  "bräuchte einen Cloud-Billing-Zugang mit Dienstkonto, den Jarvis nicht einrichtet.")
 HINWEIS_CLAUDE = ("Abrechnung nicht abrufbar: Anthropic verlangt dafür einen Admin-Zugang einer Organisation. "
                   "Selbst nachsehen: platform.claude.com")
+
+
+def berlin(utc):
+    """German time (Europe/Berlin) for a naive UTC time. Windows ships no data for zoneinfo, so the EU rule is written
+    out: summer time from the last Sunday of March to the last Sunday of October, switching at 01:00 UTC."""
+    def letzter_sonntag(monat):
+        ende = datetime.datetime(utc.year, monat, 31, 1)
+        return ende - datetime.timedelta(days=(ende.weekday() + 1) % 7)
+    return utc + datetime.timedelta(hours=2 if letzter_sonntag(3) <= utc < letzter_sonntag(10) else 1)
+
+
+def jetzt():
+    return berlin(datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None))
+
+
+def gemini_preis(modell, tag):
+    """(input, output) in US dollars per 1M tokens on that day ("YYYY-MM-DD"), None if unknown."""
+    name = str(modell or "").lower().replace(".", "-").split("/")[-1]
+    gilt = [preis for ab, preis in PREISE_GEMINI.get(name, ()) if ab <= tag]
+    return gilt[-1] if gilt else None
+
+
+def _zahl(n):
+    return format(int(n), ",d").replace(",", ".")
 
 
 def _geld(v, zeichen):
@@ -95,7 +138,7 @@ class Kosten(object):
 
     def _stunde_buchen(self, usd, cloud):
         if cloud and usd:
-            k = datetime.datetime.now().strftime("%Y-%m-%dT%H")
+            k = jetzt().strftime("%Y-%m-%dT%H")
             self.stunden[k] = round(self.stunden.get(k, 0.0) + usd, 6)
 
     # ------------------------------------------------------------------ Euro (Anzeige) und US-Dollar (intern)
@@ -111,6 +154,10 @@ class Kosten(object):
     def usd_von(self, eur):
         return float(eur or 0) / self.kurs()
 
+    def _doppelt(self, usd):
+        """An amount the provider reports in US dollars: Euro first, the dollars behind it."""
+        return "%s (%s)" % (_geld(self.eur(usd), "€"), _geld(usd, "$"))
+
     def limit_usd(self):
         return self.usd_von(self.app.einstellungen.wert("kosten_limit") or 0)
 
@@ -125,6 +172,10 @@ class Kosten(object):
                             self.usd_von(float(m.group(3).replace(",", "."))))
                 except ValueError:
                     continue
+        if anbieter == "gemini":
+            if self.app.einstellungen.alle().get("geminilive_kostenlos"):   # None without the plugin: tariff unknown
+                return 0.0, 0.0
+            return gemini_preis(modell, jetzt().date().isoformat())
         if anbieter == "claude":
             for teil, ein, aus in PREISE:
                 if teil in name:
@@ -135,7 +186,7 @@ class Kosten(object):
         return None
 
     def _monat_usd(self):
-        monat = datetime.date.today().strftime("%Y-%m")
+        monat = jetzt().strftime("%Y-%m")
         return sum(e.get("usd", 0) for tag, es in self.tage.items() if tag.startswith(monat)
                    for e in es.values() if not e.get("lokal"))
 
@@ -143,13 +194,15 @@ class Kosten(object):
         with self.sperre:
             return self._monat_usd()
 
-    def buchen_fest(self, anbieter, modell, usd, cloud):
-        """Fester Preis statt Token (z. B. ein Bild)."""
+    def buchen_fest(self, anbieter, modell, usd, cloud, ein=0, aus=0):
+        """A price worked out by the caller (e.g. a picture, or a Live call with its own token prices)."""
         with self.sperre:
             self._guthaben_pruefen()
-            tag = self.tage.setdefault(datetime.date.today().isoformat(), {})
+            tag = self.tage.setdefault(jetzt().date().isoformat(), {})
             e = tag.setdefault("%s|%s" % (anbieter, modell), {"ein": 0, "aus": 0, "anfragen": 0, "suchen": 0, "usd": 0.0})
             e["anfragen"] += 1
+            e["ein"] += ein
+            e["aus"] += aus
             e["usd"] = round(e["usd"] + usd, 6)
             e["lokal"] = not cloud
             self.seitdem = round(self.seitdem + usd, 6)
@@ -186,7 +239,7 @@ class Kosten(object):
                 + suchen * SUCHE_USD
         with self.sperre:
             self._guthaben_pruefen()
-            tag = self.tage.setdefault(datetime.date.today().isoformat(), {})
+            tag = self.tage.setdefault(jetzt().date().isoformat(), {})
             e = tag.setdefault("%s|%s" % (anbieter, modell), {"ein": 0, "aus": 0, "anfragen": 0, "suchen": 0, "usd": 0.0})
             e["ein"] += ein
             e["aus"] += aus
@@ -210,11 +263,13 @@ class Kosten(object):
         g = self.app.einstellungen.wert("kosten_guthaben")
         if g != self.guthaben_alt:
             self.guthaben_alt = g
-            self.ab = datetime.datetime.now().strftime("%d.%m.%Y %H:%M")
+            self.ab = jetzt().strftime("%d.%m.%Y %H:%M")
             self.seitdem = 0.0
 
     def stand(self):
-        heute, monat = datetime.date.today().isoformat(), datetime.date.today().strftime("%Y-%m")
+        nun = jetzt()
+        d0 = nun.date()
+        heute, monat = d0.isoformat(), d0.strftime("%Y-%m")
 
         def leer():
             return {"ein": 0, "aus": 0, "anfragen": 0, "suchen": 0, "usd": 0.0}
@@ -237,13 +292,11 @@ class Kosten(object):
                         if e.get("ohne_preis"):
                             ohne.add(name.split("|", 1)[-1])
             seitdem, ab = self.seitdem, self.ab
-            jetzt = datetime.datetime.now()
-            stunde_usd = self.stunden.get(jetzt.strftime("%Y-%m-%dT%H"), 0.0)
+            stunde_usd = self.stunden.get(nun.strftime("%Y-%m-%dT%H"), 0.0)
             heute_stunden = [self.stunden.get("%sT%02d" % (heute, s), 0.0) for s in range(24)]
 
             def tag_usd(t):
                 return sum(e.get("usd", 0) for e in self.tage.get(t, {}).values() if not e.get("lokal"))
-            d0 = datetime.date.today()
             woche_usd = sum(tag_usd((d0 - datetime.timedelta(days=i)).isoformat()) for i in range(d0.weekday() + 1))
             verlauf = [((d0 - datetime.timedelta(days=i)).isoformat(), tag_usd((d0 - datetime.timedelta(days=i)).isoformat()))
                        for i in range(13, -1, -1)]
@@ -263,8 +316,8 @@ class Kosten(object):
 
     # ------------------------------------------------------------------ per provider: billed by them, counted by Jarvis
     def _zaehlung(self):
-        """Jarvis' own cloud count per provider: {id: {period: {"usd", "anfragen"}}}, local dates."""
-        d0 = datetime.date.today()
+        """Jarvis' own cloud count per provider: {id: {period: {"usd", "anfragen", "ein", "aus"}}}, German dates."""
+        d0 = jetzt().date()
         heute, monat = d0.isoformat(), d0.strftime("%Y-%m")
         montag = (d0 - datetime.timedelta(days=d0.weekday())).isoformat()
         out = {}
@@ -274,38 +327,42 @@ class Kosten(object):
                 for name, e in eintraege.items():
                     if e.get("lokal"):
                         continue
-                    z = out.setdefault(name.split("|", 1)[0], {p: {"usd": 0.0, "anfragen": 0} for p in ZEITRAEUME})
+                    z = out.setdefault(name.split("|", 1)[0], {p: dict(LEER) for p in ZEITRAEUME})
                     for zeitraum, drin in zip(ZEITRAEUME, passt):
                         if drin:
-                            z[zeitraum]["usd"] += e.get("usd", 0)
-                            z[zeitraum]["anfragen"] += e.get("anfragen", 0)
+                            for feld in LEER:
+                                z[zeitraum][feld] += e.get(feld, 0)
         return out
 
     def _openrouter_zeilen(self, abruf, geschaetzt):
-        """Headline, visible lines, explanation (tooltip) and the billed numbers in US dollars (or None)."""
+        """Headline, visible lines, explanation (tooltip) and what OpenRouter booked (or None). Only "total" and "today"
+        are taken over: week and month there start at midnight UTC and would contradict Jarvis' German dates."""
         w, fehler = abruf["werte"], abruf["fehler"]
         schaetzung = "Von Jarvis geschätzt: heute %s · gesamt %s" % (
             _geld(geschaetzt["heute"], "€"), _geld(geschaetzt["gesamt"], "€"))
         if not w:
             return "OpenRouter (laut Abrechnung): gerade nicht abrufbar. %s" % fehler, [schaetzung], [], None
-        dollar = {p: _geld(w[p], "$") for p in ZEITRAEUME}
-        titel = "OpenRouter (laut Abrechnung): %s gesamt · heute %s" % (dollar["gesamt"], dollar["heute"])
-        zeilen = ["Woche %s · Monat %s" % (dollar["woche"], dollar["monat"]), schaetzung]
-        info = ["Gesamt ≈ %s." % _geld(self.eur(w["gesamt"]), "€"),
-                "Nur dieser Schlüssel. Tag, Woche und Monat nach UTC. Stand %s Uhr." % w["zeit"]]
+        titel = "OpenRouter (laut Abrechnung): %s gesamt · heute laut Anbieter (UTC) %s" % (
+            self._doppelt(w["gesamt"]), self._doppelt(w["heute"]))
+        zeilen = [schaetzung]
+        info = ["Nur dieser Schlüssel. Stand %s Uhr." % w["zeit"],
+                "Der Tag beginnt bei OpenRouter um Mitternacht UTC, also um 1 Uhr deutscher Zeit (Sommerzeit: 2 Uhr)."]
+        usd = {"gesamt": w["gesamt"], "heute_utc": w["heute"], "limit": w["limit"], "rest": w["rest"]}
         if w["limit"] is not None and w["rest"] is not None:
             je = {"daily": " (je Tag)", "weekly": " (je Woche)", "monthly": " (je Monat)"}.get(w["limit_reset"], "")
-            zeilen.append("Rest am Schlüssel: %s von %s%s" % (_geld(w["rest"], "$"), _geld(w["limit"], "$"), je))
+            zeilen.append("Rest am Schlüssel: %s von %s%s" % (self._doppelt(w["rest"]), self._doppelt(w["limit"]), je))
         else:
             zeilen.append("Kein Limit am Schlüssel.")
         info.append("Das Kontoguthaben steht auf openrouter.ai/settings/credits (die Abfrage braucht einen "
                     "Verwaltungsschlüssel).")
         if fehler:
             zeilen.append("Stand %s Uhr, neuer Abruf fehlgeschlagen: %s" % (w["zeit"], fehler))
-        return titel, zeilen, info, w
+        eur = {n: None if v is None else self.eur(v) for n, v in usd.items()}
+        return titel, zeilen, info, {"eur": eur, "usd": usd, "stand": w["zeit"]}
 
     def uebersicht(self, neu=False):
-        """stand() plus one entry per provider and the sums: billed numbers where known, else Jarvis' count."""
+        """stand() plus one entry per provider and the sums. Today, week and month are Jarvis' count (German dates);
+        the total takes what the provider booked where known."""
         s = self.app.einstellungen.alle()
         zaehlung = self._zaehlung()
         abruf = self.openrouter.stand(s, neu)
@@ -313,10 +370,10 @@ class Kosten(object):
         ids = ["openrouter", "gemini", "claude"]
         ids = [i for i in ids if i in zaehlung or s.get(i + "_key")] + sorted(set(zaehlung) - set(ids))
         summen = dict.fromkeys(ZEITRAEUME, 0.0)
-        liste, abrechnung_dabei = [], False
+        liste, gebucht = [], None                               # gebucht: what OpenRouter booked
         for i in ids:
             name = ANBIETER_NAMEN.get(i, i)
-            z = zaehlung.get(i) or {p: {"usd": 0.0, "anfragen": 0} for p in ZEITRAEUME}
+            z = zaehlung.get(i) or {p: dict(LEER) for p in ZEITRAEUME}
             geschaetzt = {p: self.eur(z[p]["usd"]) for p in ZEITRAEUME}
             anfragen = z["heute"]["anfragen"]
             gilt, echt = geschaetzt, None
@@ -324,13 +381,17 @@ class Kosten(object):
                 name, _geld(geschaetzt["monat"], "€"), _geld(geschaetzt["heute"], "€"))
             zeilen, info = [], ["Heute von Jarvis gezählte Anfragen: %d." % anfragen]
             if i == "openrouter" and abruf:
-                titel, zeilen, info, w = self._openrouter_zeilen(abruf, geschaetzt)
-                if w:
-                    echt = {"usd": {p: w[p] for p in ZEITRAEUME}, "limit": w["limit"], "rest": w["rest"],
-                            "stand": w["zeit"]}
-                    gilt, abrechnung_dabei = {p: self.eur(w[p]) for p in ZEITRAEUME}, True
+                titel, zeilen, info, echt = self._openrouter_zeilen(abruf, geschaetzt)
+                if echt:
+                    gebucht = echt
+                    gilt = dict(geschaetzt, gesamt=echt["eur"]["gesamt"])
             elif i == "gemini":
-                zeilen = ["Google liefert keine Abrechnung."]
+                titel = "Gemini (geschätzt aus Token-Zählung): %s diesen Monat · heute %s" % (
+                    _geld(geschaetzt["monat"], "€"), _geld(geschaetzt["heute"], "€"))
+                zeilen = ["Echte Abrechnung: Google-Cloud-Konsole, „Abrechnung“."]
+                info = ["Heute gezählt: %d Buchungen, %s Token Eingabe, %s Token Ausgabe." % (
+                    anfragen, _zahl(z["heute"]["ein"]), _zahl(z["heute"]["aus"])),
+                    "Gerechnet mit Googles Listenpreisen, Stand %s; eigene Preise gehen vor." % PREISE_GEMINI_STAND]
                 if gratis:
                     gilt = dict.fromkeys(ZEITRAEUME, 0.0)
                     titel = "Gemini: 0 € im Gratis-Tarif · Anfragen heute: %d" % anfragen
@@ -345,8 +406,11 @@ class Kosten(object):
                 summen[p] += gilt[p]
             liste.append({"id": i, "name": name, "titel": titel, "zeilen": zeilen, "info": info, "echt": echt,
                           "geschaetzt": geschaetzt, "anfragen_heute": anfragen})
-        return dict(self.stand(), anbieter=liste,
-                    summen=dict({p: round(v, 6) for p, v in summen.items()}, abrechnung=abrechnung_dabei))
+        summen = {p: round(v, 6) for p, v in summen.items()}
+        abgerechnet = gebucht["eur"]["gesamt"] if gebucht else 0.0
+        summen.update(abrechnung=bool(gebucht), usd=gebucht["usd"]["gesamt"] if gebucht else None,
+                      rest_geschaetzt=round(summen["gesamt"] - abgerechnet, 6))     # the part of the total that is estimated
+        return dict(self.stand(), anbieter=liste, summen=summen)
 
 
 def einrichten(app):

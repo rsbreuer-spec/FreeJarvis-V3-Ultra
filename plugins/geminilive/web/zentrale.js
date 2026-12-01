@@ -168,18 +168,21 @@
     orb();
     verdrahten();
     // Voice only: the chosen model answers through the chat panel (approvals, actions and history as when typing)
-    L.gehirn = async (text, signal) => {
+    // Is Gemini's voice the chosen one right now? Then it also reads the page's announcements (kern/chat.js)
+    J.liveIstStimme = () => modus === "gemini_live" && !ausfall;
+    L.gehirn = async (text, signal, id, zwischen) => {
       const zuruf = J.stimmeAusZuruf ? J.stimmeAusZuruf(text) : { stimme: null, rest: text };
-      if (zuruf.stimme === "anton" || zuruf.stimme === "jette") {
-        // "Jette, ...": the local voice takes over this conversation; Gemini hangs up, the chat reads the answer out
-        log("zuruf.lokal", { stimme: zuruf.stimme });
+      const andere = { anton: "Anton", jette: "Jette", flash: "Gemini Flash" }[zuruf.stimme];
+      if (andere) {
+        // "Jette, ...", "Flash, ...": that voice takes over this conversation; Gemini Live hangs up, the chat reads out
+        log("zuruf.andere", { stimme: zuruf.stimme });
         chat().zuruf(zuruf.stimme);
-        L.stop("Stimme gewechselt: " + (zuruf.stimme === "jette" ? "Jette" : "Anton") + ".");
+        L.stop("Stimme gewechselt: " + andere + ".");
         if (zuruf.rest.trim()) setTimeout(() => chat().senden(zuruf.rest), 0);
         else if (J.klassisch) J.klassisch.zuhoeren();
         return "";
       }
-      return chat().fragen(zuruf.stimme ? zuruf.rest : text, { signal });
+      return chat().fragen(zuruf.stimme ? zuruf.rest : text, { signal, zwischen });
     };
     // A call silences everything the classic chat would say out loud
     L.on("zustand", (x) => { if (x === "verbinden") chat().still(); });

@@ -36,12 +36,17 @@ Neben der Modellauswahl; schreibt nur Einstellungen und lädt die Seite neu.
 
 | Eintrag | Wirkung |
 |---|---|
-| Gemini Live (Stimme aus den Einstellungen) | Mikrofon-Knopf startet Live; Ansagen und Rückfall: Phonon Anton |
+| Gemini Live (Stimme aus den Einstellungen) | Mikrofon-Knopf startet Live; Begrüßung des Raumwächters in der Gemini-Stimme; übrige Ansagen und Rückfall: Phonon Anton |
 | Phonon · Anton / Jette | Mikrofon-Knopf klassisch, alles Vorgelesene mit dieser Stimme; „Hey Jarvis“ öffnet die lokale Spracherkennung |
 | Browser | Mikrofon-Knopf klassisch, Stimme des Browsers; „Hey Jarvis“ öffnet die Spracherkennung |
 
-Ein Klick auf den Orb startet weiterhin ein Live-Gespräch (Gemini-Stimme). Die Ansagen des Raumwächters (Plugin
-`anwesenheit`) nutzen noch die Browser-Stimme.
+Ein Klick auf den Orb startet weiterhin ein Live-Gespräch (Gemini-Stimme).
+
+Der Raumwächter (Plugin `anwesenheit`) begrüßt mit der gewählten Stimme. Bei Gemini Live öffnet er dafür eine kurze
+eigene Verbindung ohne Mikrofon (`JarvisLive.ansage`): Der Begrüßungstext (Name, Wetter, heutige Kosten) geht dann an
+Google. Spricht Gemini nicht innerhalb von 8 Sekunden (Kontingent, kein Internet, „Strikt lokal“), liest die lokale
+Stimme. Die Browser-Stimme ist nur der Notnagel (`stimme.notnagel` in `daten/logs/weckwort.log`). Während eines
+Live-Gesprächs sagt er nichts. Ist die Stimme „aus“, bleibt es in der Zentrale beim Text im Chat.
 
 ## Gehirn und Mund
 
@@ -97,7 +102,8 @@ nachladen (`HF_HUB_OFFLINE`) und endet mit Jarvis. Beim Start des Mikrofons wird
 bewusst nicht einstellbar: Keine Einstellung bestimmt, welches Programm startet. "Tempo" wirkt, "Tonhöhe" nicht.
 
 Für andere Teile der Oberfläche: `window.JarvisStimme.sagen(text)` (`web/kern/chat.js`) liest eine Ansage mit der
-lokalen Stimme vor, sonst mit der Browser-Stimme.
+lokalen Stimme vor, sonst mit der Browser-Stimme. Mit `{ gewaehlt: true }` liest sie Gemini, solange Gemini Live die
+gewählte Stimme ist; das nur für Texte, die zu Google dürfen.
 
 ### Phonon einrichten
 

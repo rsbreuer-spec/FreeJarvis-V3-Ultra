@@ -96,7 +96,7 @@ def anfrage(s, a, modell, verlauf, werkzeuge_schema, maxtok=3000):
                 del body["chat_template_kwargs"]
                 j = netz.json_anfrage(basis + "/chat/completions", erlaubt=erlaubt, daten=body, kopf=kopf, zeit=300)
             u = j.get("usage") or {}
-            z["ein"], z["aus"] = u.get("prompt_tokens") or 0, u.get("completion_tokens") or 0
+            z["ein"], z["aus"] = anb.verbrauch_openai(u, a)
             m = ((j.get("choices") or [{}])[0] or {}).get("message") or {}
             text = (m.get("content") or "").strip()
             aufrufe = []

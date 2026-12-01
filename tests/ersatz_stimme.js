@@ -377,6 +377,26 @@ const FAELLE = {
     await t.w.JarvisStimme.sagen("Nicht dazwischenreden.");
     assert.strictEqual(t.gespielt.length, 2);
   },
+  async "JarvisStimme: Gemini reads what may go to Google while it is the chosen voice, else the local voice"() {
+    const t = await browser({ skripte: ["web/kern/chat.js"], werte: { stimme: "phonon", phonon_stimme: "anton" } });
+    const gemini = [];
+    let klappt = true, gewaehlt = true;
+    t.w.JarvisLive = { aktiv: () => false, ansageStopp: () => {}, ansage: async (text) => (gemini.push(text), klappt) };
+    t.w.Jarvis.liveIstStimme = () => gewaehlt;
+    await t.w.JarvisStimme.sagen("Guten Abend.", { gewaehlt: true });
+    assert.deepStrictEqual([gemini, t.gespielt, t.gesagt, t.ende], [["Guten Abend."], [], [], 1]);
+    await t.w.JarvisStimme.sagen("Auf dem Bild ist eine Tasse.");               // not marked: stays on this PC
+    assert.deepStrictEqual([gemini.length, t.gespielt], [1, ["Auf dem Bild ist eine Tasse."]]);
+    klappt = false;                                                             // quota, no internet
+    await t.w.JarvisStimme.sagen("Hallo Ralph.", { gewaehlt: true });
+    assert.deepStrictEqual([gemini.length, t.gespielt.pop(), t.gesagt], [2, "Hallo Ralph.", []]);
+    gewaehlt = false;                                                           // Phonon is chosen in the header
+    await t.w.JarvisStimme.sagen("Hallo Chef.", { gewaehlt: true });
+    assert.deepStrictEqual([gemini.length, t.gespielt.pop()], [2, "Hallo Chef."]);
+    gewaehlt = true; t.w.JarvisChat.zuruf("jette");                             // a voice called by name speaks
+    await t.w.JarvisStimme.sagen("Hallo du.", { gewaehlt: true });
+    assert.deepStrictEqual([gemini.length, t.gespielt.pop(), t.anfragen.pop()[1].phonon_stimme], [2, "Hallo du.", "jette"]);
+  },
 };
 
 (async () => {

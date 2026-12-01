@@ -165,7 +165,7 @@
       text = zuruf.rest;
       if (!text.trim()) { J.zustand("hoeren", "Ja? Ich höre …"); M.einmal = true; M.einmalKlick = true; return; }
     }
-    if (window.JarvisChat && !window.JarvisChat.laeuft()) window.JarvisChat.senden(text);
+    if (window.JarvisChat && !window.JarvisChat.laeuft()) window.JarvisChat.senden(text, { gesprochen: true });
   }
 
   // Voice by call: right after the wake word the first word may name a voice. "Jette, wie wird das Wetter?" ->
@@ -173,7 +173,8 @@
   // wake word ("Hallo Jette", "Jarvis, Anton, ..."), and what Whisper makes of the names. Pure (tests/stimmwahl.js).
   // weckwort: the wake word as set (it is not always "Hey Jarvis"). Without a name: stimme null, rest = the text.
   const ZURUF = { jette: "jette", jetta: "jette", jetter: "jette", yette: "jette", jete: "jette", anton: "anton",
-    charon: "live", sharon: "live", karon: "live", charron: "live", gemini: "live", dschemini: "live" };
+    charon: "live", sharon: "live", karon: "live", charron: "live", gemini: "live", dschemini: "live",
+    flash: "flash", flasch: "flash", flesh: "flash", flesch: "flash" };       // Gemini Flash reads out
   const VORWORT = new Set(["hey", "hei", "hi", "hallo", "ok", "okay", "na", "du", "also", "jarvis"]);
   J.stimmeAusZuruf = function (text, weckwort) {
     const t = String(text || "");

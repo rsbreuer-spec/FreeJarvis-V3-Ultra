@@ -5,12 +5,18 @@ enabled, loads the local AI when someone arrives and frees GPU/RAM after a long 
 
 No images reach this module. (When the user asks the chat what the camera sees, the page sends one still from the
 watcher to module sehen.) Recognition is comfort only and never unlocks anything.
+
+The state of the camera is kept here, so that it survives restarts: "privat" (turned away, nothing is watched; also
+what holds before anything was set) or "waechter". Only the user changes it: the header button, a sentence in the chat
+of this PC ("Wächter an", "Privatmodus"), or the tool raumkamera of a Gemini Live call at this PC.
 """
 import datetime
 import os
+import re
 import threading
 import time
 
+from jarvis.agenten.werkzeuge import REGISTER, Werkzeug, WerkzeugFehler, registrieren
 from jarvis.kern import dateien
 from jarvis.kern.einstellungen import Option
 
@@ -35,6 +41,44 @@ UNBEKANNT_PAUSE = 600
 FRAGE = "Hallo! Ich bin %s. Kennen wir uns schon?"
 
 
+MODI = ("privat", "waechter")
+_WAECHTER = r"(?:(?:den|der) )?(?:raum ?)?waechter(?: ?modus)?"
+_PRIVAT = r"(?:(?:den|der) )?privat ?modus"
+_SCHALT = r"(?:schalte?|mache?|stelle?) "
+# The whole sentence has to be the command, so that talking about the watcher switches nothing
+BEFEHLE = tuple((modus, re.compile(r"^(?:%s)$" % "|".join(muster))) for modus, muster in (
+    ("waechter", (
+        _WAECHTER + r" (?:an|ein|starten|aktivieren|einschalten|anschalten)",
+        _SCHALT + _WAECHTER + r" (?:an|ein)",
+        r"(?:starte|aktiviere) " + _WAECHTER,
+        _PRIVAT + r" (?:aus|beenden|ausschalten|deaktivieren)",
+        _SCHALT + _PRIVAT + r" aus",
+        r"(?:beende|deaktiviere) " + _PRIVAT)),
+    ("privat", (
+        _PRIVAT + r"(?: (?:an|ein|starten|aktivieren|einschalten|anschalten))?",
+        _SCHALT + _PRIVAT + r" (?:an|ein)",
+        r"(?:starte|aktiviere) " + _PRIVAT,
+        r"(?:geh|gehe|wechsel|wechsle) (?:in den |in |auf |zum )?privat ?modus",
+        _WAECHTER + r" (?:aus|stopp|stop|beenden|ausschalten|deaktivieren)",
+        _SCHALT + _WAECHTER + r" aus",
+        r"(?:beende|deaktiviere|stoppe) " + _WAECHTER)),
+))
+_FUELL = re.compile(r"\b(?:bitte|mal|jetzt|wieder)\b")
+
+
+def sprachbefehl(text, name="Jarvis"):
+    """"privat" or "waechter" if the sentence is that command, otherwise None."""
+    u = str(text or "").lower()[:200]
+    for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        u = u.replace(a, b)
+    u = " ".join(re.sub(r"[^a-z0-9]+", " ", u).split())
+    anrede = "|".join(sorted({"jarvis", re.sub(r"[^a-z0-9 ]", "", str(name or "jarvis").lower()) or "jarvis"}))
+    u = re.sub(r"^(?:(?:hey|hallo|ok|okay) )?(?:(?:%s) )?" % anrede, "", u)
+    u = re.sub(r" (?:%s)$" % anrede, "", u)
+    u = " ".join(_FUELL.sub(" ", u).split())
+    return next((modus for modus, muster in BEFEHLE if muster.match(u)), None)
+
+
 def tageszeit(stunde):
     if 5 <= stunde < 11:
         return "Guten Morgen"
@@ -55,9 +99,42 @@ class Anwesenheit(object):
         self.letzte_aktivitaet = 0.0
         self.unbekannt_zuletzt = 0.0
         self.da = False
+        self.modus = d.get("modus") if d.get("modus") in MODI else "privat"
+        self.nr = d.get("nr") if isinstance(d.get("nr"), int) else 0        # grows with every change by the user
+        self.grund = str(d.get("grund") or "")
 
     def _speichern(self):
-        dateien.json_schreiben(self.pfad, {"gesehen": self.gesehen})
+        dateien.json_schreiben(self.pfad, {"gesehen": self.gesehen, "modus": self.modus, "nr": self.nr,
+                                           "grund": self.grund})
+
+    def modus_setzen(self, modus, grund):
+        """Stores what the user wants. Counted also if it is the state already: "Privatmodus" during a conversation
+        takes the borrowed camera back."""
+        if modus not in MODI:
+            raise ValueError("Unbekannter Zustand")
+        with self.sperre:
+            self.modus, self.grund = modus, grund
+            self.nr = max(self.nr + 1, int(time.time() * 1000))
+            self._speichern()
+        return self.modus_stand()
+
+    def modus_stand(self):
+        with self.sperre:
+            return {"modus": self.modus, "nr": self.nr, "grund": self.grund}
+
+    def umschalten(self, modus, grund):
+        """The answer to a command by voice, chat or tool."""
+        s = self.app.einstellungen.alle()
+        if modus == "waechter" and not (s.get("anwesenheit_an") and s.get("gesicht_an")):
+            return ("Der Raumwächter ist in den Einstellungen aus. Schalte dort „Raumwächter“ und unter Sehen "
+                    "„Gesichtserkennung“ ein.")
+        self.modus_setzen(modus, grund)
+        return "Wächter ist an." if modus == "waechter" else "Privatmodus ist an."
+
+    def befehl(self, text):
+        """Called by the chat for a message typed or spoken at this PC. None: not a command for the camera."""
+        modus = sprachbefehl(text, self.app.einstellungen.alle().get("name"))
+        return self.umschalten(modus, "sprache") if modus else None
 
     def briefing(self):
         teile = []
@@ -142,6 +219,18 @@ class Anwesenheit(object):
                     "gesehen": {n: datetime.datetime.fromtimestamp(t).strftime("%d.%m. %H:%M") for n, t in self.gesehen.items()}}
 
 
+def _tool(ktx, args):
+    an = ktx.app.dienste.get(NAME)
+    if not an or not getattr(ktx, "nutzer_am_pc", False):
+        raise WerkzeugFehler("Die Raumkamera schaltet nur der Nutzer selbst an diesem PC.")
+    modus = str(args.get("modus") or "").strip().lower().replace("ä", "ae")
+    if modus not in MODI:
+        raise WerkzeugFehler("modus muss privat oder waechter sein.")
+    if modus == "waechter" and ktx.fremd:
+        raise WerkzeugFehler("Nach fremdem Text schaltet nur der Nutzer selbst den Wächter ein (Knopf im Kopf).")
+    return an.umschalten(modus, "sprache")
+
+
 def einrichten(app):
     an = Anwesenheit(app)
     app.dienste["anwesenheit"] = an
@@ -154,6 +243,8 @@ def einrichten(app):
     def gesehen(a):
         if not app.einstellungen.wert("anwesenheit_an"):
             return 409, {"ok": False, "fehler": "Raumwächter ist aus."}
+        if an.modus != "waechter":
+            return 409, {"ok": False, "fehler": "Privatmodus: Der Wächter schaut nicht."}
         name = a.daten.get("name")
         name = name if isinstance(name, str) and name.strip() else None
         return dict(an.gesehen_melden(name, unbekannt=a.daten.get("unbekannt") is True), ok=True)
@@ -164,11 +255,35 @@ def einrichten(app):
         return {"ok": True}
 
     def status(a):
-        return dict(an.stand(), ok=True, **einstellungen())
+        stand = dict(an.stand(), **an.modus_stand())
+        if stand["modus"] != "waechter":
+            stand["da"] = True        # nobody looks: the wake word "only while someone is there" must not go deaf
+        return dict(stand, ok=True, **einstellungen())
+
+    def modus_lesen(a):
+        return dict(an.modus_stand(), ok=True)
+
+    def modus_schreiben(a):
+        if a.geraet:
+            return 403, {"ok": False, "fehler": "Die Raumkamera schaltet nur dieser PC."}
+        modus = a.daten.get("modus")
+        if modus not in MODI:
+            return 400, {"ok": False, "fehler": "modus muss privat oder waechter sein."}
+        if modus == "waechter" and not app.einstellungen.wert("anwesenheit_an"):
+            return 409, {"ok": False, "fehler": "Raumwächter ist aus."}
+        return dict(an.modus_setzen(modus, "knopf"), ok=True)
 
     app.route("GET", "/api/plugin/anwesenheit/status", status)
     app.route("POST", "/api/plugin/anwesenheit/gesehen", gesehen)
     app.route("POST", "/api/plugin/anwesenheit/bewegung", bewegung)
+    app.route("GET", "/api/plugin/anwesenheit/modus", modus_lesen)
+    app.route("POST", "/api/plugin/anwesenheit/modus", modus_schreiben)
+    if "raumkamera" not in REGISTER:
+        registrieren(Werkzeug(
+            "raumkamera", "Schaltet die Raumkamera um, nur wenn der Nutzer es gerade verlangt: modus=waechter "
+            "(„Wächter an“: schaut in den Raum) oder modus=privat („Wächter aus“, „Privatmodus“: Kamera dreht sich "
+            "weg).", {"modus": "privat oder waechter"}, _tool, "arbeit", pflicht=("modus",),
+            verfuegbar=lambda k: bool(getattr(k, "nutzer_am_pc", False) and k.app.dienste.get(NAME))))
 
     def waechter():
         while True:

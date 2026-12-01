@@ -74,6 +74,7 @@ class GeraetePluginTest(HeimnetzBasis):
             "anwesenheit_ki_schalter": False, "anwesenheit_briefing": False,
             "geminilive_selbst_denken": True})                  # these tests are about Gemini's own tools
         self.assertFalse(fehler)
+        self.app.dienste["anwesenheit"].modus_setzen("waechter", "knopf")      # a private watcher takes no sightings
         # nothing in these tests may touch real processes or the network
         for ziel, name, wert in ((self.mods["lokalki"], "prozesse", []), (self.mods["lokalki"], "gpu", None),
                                  (self.mods["geminilive"].netz, "json_anfrage", {"name": "auth_tokens/kurz"})):
@@ -102,6 +103,16 @@ class GeraetePluginTest(HeimnetzBasis):
         self.assertEqual(self.senden(handy, GL + "kosten")[0], 200)
         self.assertEqual(self.senden(handy, AN + "bewegung")[0], 200)
         self.assertEqual(self.senden(handy, AN + "gesehen", {"name": "Test"})[0], 200)
+
+    def test_raumkamera_schaltet_nur_dieser_pc(self):
+        for rechte in ((), ("pc", "einstellungen")):
+            handy = self.geraet(*rechte)
+            self.assertEqual(self.senden(handy, AN + "modus", {"modus": "privat"})[0], 403, rechte)
+            _, _, j = self.senden(handy, GL + "start")
+            self.assertNotIn("raumkamera", [w["name"] for w in j["werkzeuge"]], rechte)
+        self.assertEqual(self.app.dienste["anwesenheit"].modus, "waechter")
+        _, _, j = self.post(GL + "start", {})
+        self.assertIn("raumkamera", [w["name"] for w in j["werkzeuge"]])
 
     def test_ki_schalter_braucht_pc_recht(self):
         for rechte in ((), ("haus",), ("einstellungen",)):

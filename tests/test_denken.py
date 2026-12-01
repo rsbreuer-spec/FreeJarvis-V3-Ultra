@@ -1,8 +1,10 @@
 # Tests for "think only when it matters": heuristic, thinking budget with fallback, optional cloud routing.
 """Setting "denken" = auto: which messages get thinking, the budget and never an empty answer, and the optional cloud
 route (setting "denken_cloud") with its privacy rules. Against the fake AI server."""
+import io
 import json
 import unittest
+import urllib.error
 from unittest import mock
 
 from test_chat import ChatBasis
@@ -184,6 +186,120 @@ class BudgetTest(unittest.TestCase):
             self.assertEqual("".join(anbieter.stream(s, "openai", "m", "s", [], {})), "ok")
         self.assertEqual(len(versuche), 3)
         self.assertTrue(versuche[-1]["chat_template_kwargs"]["enable_thinking"], "thinking itself stays on")
+
+
+def gemini_strom(*chunks, usage=None):
+    """Chunks as in Google's OpenAI-compatible stream: choices[0].delta and finish_reason, usage in the last one."""
+    zeilen = [{"choices": [{"index": 0, "delta": d, "finish_reason": ende}], "object": "chat.completion.chunk"}
+              for d, ende in chunks]
+    if usage:
+        zeilen[-1]["usage"] = {"prompt_tokens": usage[0], "completion_tokens": usage[1], "total_tokens": sum(usage)}
+    return Strom([("data: " + json.dumps(c)).encode() for c in zeilen] + [b"data: [DONE]"])
+
+
+class GeminiTest(unittest.TestCase):
+    """Gemini as the brain of the chat: thinking that cannot be switched off, empty answers, overload. All mocked."""
+
+    def fragen(self, antworten, modell="gemini-4-hydrogen", **s):
+        self.koerper, self.z = [], {}
+
+        def oeffnen(url, erlaubt, daten=None, *a, **kw):
+            self.url = url
+            self.koerper.append(json.loads(json.dumps(daten)))
+            antwort = antworten.pop(0)
+            if isinstance(antwort, Exception):
+                raise antwort
+            return antwort
+        s = dict({"gemini_key": "AIza-test", "_maxtok": 600}, **s)
+        with mock.patch.object(anbieter.netz, "oeffnen", oeffnen), mock.patch.object(anbieter.time, "sleep") as pause:
+            try:
+                return "".join(anbieter.stream(s, "gemini", modell, "s", [{"role": "user", "content": "?"}], self.z))
+            finally:
+                self.pausen = [a[0][0] for a in pause.call_args_list]
+
+    @staticmethod
+    def http(code, koerper=b""):
+        return urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(koerper))
+
+    def test_platz_zum_denken_und_wenig_denken(self):
+        ok = gemini_strom(({"role": "assistant", "content": "391"}, "stop"), usage=(900, 4))
+        self.assertEqual(self.fragen([ok]), "391")
+        self.assertTrue(self.url.endswith("/chat/completions"))
+        k = self.koerper[0]
+        self.assertEqual((k["max_tokens"], k["reasoning_effort"]), (anbieter.GEMINI_PLATZ, "low"))
+        self.assertNotIn("temperature", k)
+        self.assertEqual((self.z["ein"], self.z["aus"]), (900, 4))
+
+    def test_wie_viel_gedacht_wird(self):
+        for modell, s, erwartet in (("gemini-4-neon", {"_anlass": "Rechnen"}, "medium"),
+                                    ("gemini-4-neon", {"_anlass": "Rechnen", "denken": "aus"}, "low"),
+                                    ("gemini-3.8-flash", {}, "low"), ("gemini-4-hydrogen", {"_auftrag": True}, None),
+                                    ("gemini-3.5-flash-lite", {}, None), ("gemini-2.5-flash", {}, None)):
+            self.fragen([gemini_strom(({"content": "ok"}, "stop"))], modell, **s)
+            self.assertEqual(self.koerper[0].get("reasoning_effort"), erwartet, (modell, s))
+
+    def test_limit_beim_denken_aufgebraucht(self):
+        leer = gemini_strom(({"role": "assistant"}, None), ({}, "length"), usage=(900, 0))
+        voll = gemini_strom(({"content": "391"}, "stop"), usage=(900, 4))
+        self.assertEqual(self.fragen([leer, voll]), "391")
+        self.assertEqual(self.koerper[1]["max_tokens"], 2 * anbieter.GEMINI_PLATZ)
+        self.assertEqual((self.z["ein"], self.z["aus"], self.z["leer_wiederholt"]), (1800, 4, True))
+
+    def test_denken_zaehlt_als_ausgabe(self):
+        self.assertEqual(anbieter.verbrauch_openai({"prompt_tokens": 900, "completion_tokens": 4,
+                                                    "total_tokens": 1300}, "gemini"), (900, 400))
+        self.assertEqual(anbieter.verbrauch_openai({"prompt_tokens": 900, "completion_tokens": 4}, "gemini"), (900, 4))
+        self.assertEqual(anbieter.verbrauch_openai({"prompt_tokens": 9, "completion_tokens": 4,
+                                                    "total_tokens": 99}, "openrouter"), (9, 4))
+
+    def test_zweimal_leer_ist_ein_fehler(self):
+        for ende, text in (("length", "Antwortlimit"), ("stop", "auch beim zweiten Versuch keine Antwort")):
+            leer = [gemini_strom(({"role": "assistant", "content": ""}, ende)) for _ in range(2)]
+            with self.assertRaisesRegex(anbieter.KIFehler, "^Gemini: .*" + text):
+                self.fragen(leer)
+            self.assertEqual(len(self.koerper), 2)
+
+    def test_inhaltsfilter_ohne_zweiten_versuch(self):
+        with self.assertRaisesRegex(anbieter.KIFehler, "Inhaltsfilter.*content_filter"):
+            self.fragen([gemini_strom(({"role": "assistant"}, "content_filter"))])
+        self.assertEqual(len(self.koerper), 1)
+
+    def test_ueberlastet_wird_wiederholt(self):
+        ok = gemini_strom(({"content": "ok"}, "stop"))
+        self.assertEqual(self.fragen([self.http(503), self.http(500), ok]), "ok")
+        self.assertEqual(self.pausen, list(anbieter.GEMINI_PAUSEN))
+        self.assertEqual(self.koerper[2], self.koerper[0], "the same request, nothing dropped")
+        with self.assertRaisesRegex(anbieter.Ausgelastet, r"^Gemini ist gerade ausgelastet \(503\)"):
+            self.fragen([self.http(503) for _ in range(3)])
+        self.assertEqual(len(self.koerper), 3)
+
+    def test_welches_limit(self):
+        for quota, lage in (("GenerateRequestsPerDayPerProjectPerModel-FreeTier", "das Tageslimit"),
+                            ("GenerateRequestsPerMinutePerProjectPerModel", "das Minutenlimit"),
+                            ("etwas", "das Anfragelimit")):
+            koerper = json.dumps([{"error": {"code": 429, "details": [{"quotaId": quota}]}}]).encode()
+            with self.assertRaisesRegex(anbieter.Ausgelastet, "^Gemini hat %s erreicht \\(429\\)" % lage) as c:
+                self.fragen([self.http(429, koerper)])
+            self.assertEqual(c.exception.lage, "Gemini hat %s erreicht" % lage)
+            self.assertEqual((len(self.koerper), self.pausen), (1, []), "a limit is not retried")
+
+    def test_feld_unbekannt(self):
+        ok = gemini_strom(({"content": "ok"}, "stop"))
+        self.assertEqual(self.fragen([self.http(400, b'[{"error": {"message": "unknown"}}]'), ok]), "ok")
+        self.assertNotIn("reasoning_effort", self.koerper[1])
+        self.assertEqual(self.koerper[1]["max_tokens"], anbieter.GEMINI_PLATZ)
+
+    def test_andere_anbieter_unveraendert(self):
+        koerper = []
+
+        def oeffnen(url, erlaubt, daten=None, *a, **kw):
+            koerper.append(daten)
+            raise self.http(503)
+        with mock.patch.object(anbieter.netz, "oeffnen", oeffnen):
+            with self.assertRaises(anbieter.KIFehler):
+                "".join(anbieter.stream({"_maxtok": 600}, "openrouter", "google/gemini-4-hydrogen", "s", [], {}))
+        self.assertEqual((len(koerper), koerper[0]["max_tokens"]), (1, 600))
+        self.assertNotIn("reasoning_effort", koerper[0])
 
 
 class ChatDenkenTest(ChatBasis):

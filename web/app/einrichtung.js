@@ -749,8 +749,9 @@
       const limit = Number(werte.kosten_limit) || 0;
       pruefliste(z, [[limit > 0, limit > 0 ? "Monatslimit: " + limit.toLocaleString("de-DE") + " €" : "Noch kein Limit gesetzt."]]);
       formular(z, ["kosten_limit", "geminilive_kostenlos"], { vorschlaege: { kosten_limit: 10 } });
-      const w = box(z, "Gut zu wissen: Mit Limit sendet Jarvis im Chat nur an Cloud-Modelle, deren Preis er kennt (Claude, OpenRouter). "
-        + "Für Gemini oder ChatGPT im Chat trägst du sonst unter Kosten → „Eigene Preise“ einen Preis ein. Gemini Live ist davon nicht betroffen. ", d.gemini_ohne_preis ? "warn" : "");
+      const w = box(z, "Gut zu wissen: Mit Limit sendet Jarvis im Chat nur an Cloud-Modelle, deren Preis er kennt (Claude, OpenRouter, "
+        + "gängige Gemini-Modelle). Sonst trägst du unter Kosten → „Eigene Preise“ einen ein. Nutzt du bei Gemini den bezahlten "
+        + "Tarif, schalte „Kostenloser Tarif“ aus. Gemini Live ist vom Limit je Modell nicht betroffen. ", d.gemini_ohne_preis ? "warn" : "");
       link(w.lastChild, "Zu den Kosten-Einstellungen", "/einstellungen.html#kosten");
     },
 

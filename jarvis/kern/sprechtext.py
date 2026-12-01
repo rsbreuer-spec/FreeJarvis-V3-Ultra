@@ -104,8 +104,8 @@ def _dates(text):
     return re.sub(r"(?<![\d:])(\d{1,2}):(\d{2})(?![\d:])(\s*Uhr\b)?", clock, text)
 
 
-def sprechtext(text):
-    """The text the way it should be heard. May be empty (e.g. only a code block)."""
+def ohne_zeichen(text):
+    """Only what no voice should read out goes: thinking, code blocks, markdown, link addresses, emoji."""
     t = str(text or "")
     t = re.sub(r"<think>[\s\S]*?</think>|```[\s\S]*?```", " ", t, flags=re.I)
     t = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1", t)
@@ -113,6 +113,12 @@ def sprechtext(text):
     t = re.sub(r"^\s*[-•]\s+", "", t, flags=re.M)
     t = re.sub(r"[*_`#>|]+", " ", t)
     t = re.sub(u"[\U0001F000-\U0001FAFF☀-➿️]+", " ", t)          # emoji are read out by name otherwise
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def sprechtext(text):
+    """The text the way it should be heard. May be empty (e.g. only a code block)."""
+    t = ohne_zeichen(text)
     for pattern, spoken in _UNITS:
         t = pattern.sub(spoken, t)
     t = _dates(t)

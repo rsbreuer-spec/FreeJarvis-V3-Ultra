@@ -1,11 +1,14 @@
 /* Project FreeJarvis · © Max Kröner · Lizenz: PolyForm Noncommercial 1.0.0 (siehe LICENSE) */
 /* Offline fallback voice, listening side: records the microphone, cuts out one utterance at a time with a simple
    level-based voice detection and sends it to the own server, where Whisper turns it into text (module hoeren).
+   Whisper starts early: after a short pause (J.lokalHoeren.frueh) the recording so far is sent already. If nothing
+   more is said, that text counts as soon as the pause is long enough; if speech goes on, it is thrown away.
    No browser speech recognition, nothing leaves the PC. app/stimme.js uses it in place of SpeechRecognition. */
 "use strict";
 (function () {
   const J = window.Jarvis;
   const OHNE_SPRACHE = 8000;                  // a single recording gives up after this silence (ms)
+  const FRUEH = 300;                          // ms of pause after which Whisper starts already (0 = only at the end)
 
   function lautstaerke(samples) {
     let s = 0;
@@ -13,7 +16,8 @@
     return Math.sqrt(s / (samples.length || 1));
   }
 
-  // block(samples, ms) -> {art: "still" | "anfang" | "sprache" | "satz" | "verworfen", pegel, satz?}
+  // block(samples, ms) -> {art: "still" | "anfang" | "sprache" | "satz" | "verworfen", pegel, satz?}; "sprache" also
+  // carries ruhe (ms of pause just now), genug (long enough to count) and bisher, the recording so far
   // Speech starts when the level stays clearly above the noise floor and ends after a pause.
   function erkenner(opt) {
     const c = Object.assign({ vorlauf: 320, anlauf: 90, stille: 800, mindestens: 250, hoechstens: 20000,
@@ -35,7 +39,7 @@
       satz.push(samples); dauer += ms;
       if (pegel > Math.max(c.stopMin, boden * 2)) { ruhe = 0; stimmhaft += ms; } else ruhe += ms;
       boden = Math.min(0.05, boden + (pegel - boden) * 0.002);      // a constant noise stops counting as speech
-      if (ruhe < c.stille && dauer < c.hoechstens) return { art: "sprache", pegel };
+      if (ruhe < c.stille && dauer < c.hoechstens) return { art: "sprache", pegel, ruhe, genug: stimmhaft >= c.mindestens, bisher: satz };
       const fertig = satz, genug = stimmhaft >= c.mindestens;
       zuruecksetzen();
       return genug ? { art: "satz", pegel, satz: fertig } : { art: "verworfen", pegel };
@@ -97,6 +101,17 @@
   function erkennung(o) {
     const v = erkenner();
     let strom = null, ac = null, aus = false, wartet = false, zeit = 0;
+    let vorab = null, unterwegs = false;           // the early request that still fits the recording; one at a time
+
+    function frueh(x, rate) {
+      const ab = J.lokalHoeren.frueh;
+      if (!x.ruhe) { vorab = null; return; }       // speech goes on: that text is outdated
+      if (!ab || vorab || unterwegs || x.ruhe < ab || !x.genug) return;
+      unterwegs = true;
+      vorab = J.api("/api/hoeren", { audio: wav(x.bisher, rate) });
+      const frei = () => { unterwegs = false; };
+      vorab.then(frei, frei);
+    }
 
     function mikroZu() {
       if (strom) strom.getTracks().forEach((t) => t.stop());
@@ -119,15 +134,20 @@
       o.onpegel(Math.min(1, x.pegel * 5));
       if (x.art === "anfang") o.onsprache(true);
       else if (x.art === "verworfen") o.onsprache(false);
+      if (x.art === "sprache") frueh(x, rate);
       if (x.art !== "satz") {
+        if (x.art === "verworfen") vorab = null;
         if (!o.fortlaufend && zeit > OHNE_SPRACHE && !v.aktiv()) ende();
         return;
       }
       wartet = true;
+      const schon = vorab; vorab = null;
       const audio = wav(x.satz, rate);
       if (!o.fortlaufend) mikroZu();
       o.onverstehen();
-      const r = await J.api("/api/hoeren", { audio });
+      let r = schon && await schon;
+      if (aus) return;
+      if (!r || !r.ok) r = await J.api("/api/hoeren", { audio });
       if (aus) return;                             // stopped in the meantime: the result is dropped
       if (!r.ok) return fehler(r.fehler || "Die Spracherkennung antwortet nicht.");
       if (r.text) o.ontext(r.text); else o.onsprache(false);
@@ -161,5 +181,5 @@
     return { start, abort: ende };
   }
 
-  J.lokalHoeren = { geht, erkennung, erkenner, wav, ohneWeckwort };
+  J.lokalHoeren = { geht, erkennung, erkenner, wav, ohneWeckwort, frueh: FRUEH };
 })();

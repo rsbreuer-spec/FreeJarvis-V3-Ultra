@@ -26,6 +26,8 @@ OPENAI_ARTIG = ("openai", "gemini", "openrouter")     # speak the OpenAI chat fo
 _OR_PREISE = {}                                       # OpenRouter model id -> (USD per 1M input, USD per 1M output)
 DENK_BUDGET = 1500                                    # thinking tokens of a chat answer (setting "denken_budget")
 DENK_SCHLUSS = "\nGenug nachgedacht. Jetzt die Antwort, kurz und auf Deutsch.\n"    # closes a cut-off thought
+GEMINI_PLATZ = 8000                                   # max_tokens of a Gemini request at least: thinking counts, too
+GEMINI_PAUSEN = (1, 3)                                # seconds before another try when Google is overloaded
 STRIKT_SPERRE = "Strikt lokal ist an: keine Verbindung ins Internet."
 NICHT_CHAT = re.compile(r"embed|tts|whisper|dall-e|moderation|audio|realtime|transcribe|image|davinci|babbage|"
                         r"search|computer-use|sora", re.I)
@@ -33,6 +35,24 @@ NICHT_CHAT = re.compile(r"embed|tts|whisper|dall-e|moderation|audio|realtime|tra
 
 class KIFehler(Exception):
     pass
+
+
+class Ausgelastet(KIFehler):
+    """Google turned the request down for now (overloaded, or a limit is used up). lage: that, as the start of a
+    sentence for the user. Another AI may take over; nothing was generated and nothing is billed."""
+
+    def __init__(self, text, lage=""):
+        super(Ausgelastet, self).__init__(text)
+        self.lage = lage
+
+
+def _gemini_lage(code, roh):
+    """What a 429 or 5xx of Google means. The body of a 429 names the limit, e.g. "...PerDay...-FreeTier"."""
+    if code != 429:
+        return "Gemini ist gerade ausgelastet"
+    text = roh.decode("utf-8", "replace").lower()
+    return "Gemini hat das %s erreicht" % ("Tageslimit" if "perday" in text else
+                                           "Minutenlimit" if "perminute" in text else "Anfragelimit")
 
 
 def erlaubt(s):
@@ -63,6 +83,15 @@ def openrouter_preis(modell):
     return _OR_PREISE.get(modell)
 
 
+def verbrauch_openai(u, anbieter):
+    """(input, output) tokens from the "usage" of the OpenAI format. Gemini bills its thinking as output; where
+    completion_tokens leaves it out, the total still has it."""
+    ein, aus = u.get("prompt_tokens") or 0, u.get("completion_tokens") or 0
+    if anbieter == "gemini":
+        aus = max(aus, (u.get("total_tokens") or 0) - ein)
+    return ein, aus
+
+
 def ist_cloud(s, anbieter):
     """Cloud = die Nachricht verlässt PC und Heimnetz. Claude, Gemini und OpenRouter immer. Sonst entscheidet die echte
     Adresse nach DNS-Auflösung; was sich nicht auflösen lässt, gilt vorsichtshalber als Cloud."""
@@ -71,15 +100,18 @@ def ist_cloud(s, anbieter):
     return netz.ist_internet(adresse(s, anbieter))
 
 
-def fehler_text(e):
+def fehler_text(e, roh=None):
+    """The reason in the body of an HTTPError. roh: the body, if it was read already."""
     if isinstance(e, netz.Umleitung):
         return ("Die Adresse leitet weiter. Jarvis folgt Weiterleitungen aus Sicherheitsgründen nicht. "
                 "Trag bitte die endgültige Adresse direkt ein.")
     if isinstance(e, netz.ZielGesperrt):
         return str(e)
     try:
-        roh = e.read(20000).decode("utf-8", "replace")
+        roh = (e.read(20000) if roh is None else roh).decode("utf-8", "replace")
         j = json.loads(roh)
+        if isinstance(j, list) and j:                  # Gemini's OpenAI endpoint may wrap its error in a list
+            j = j[0]
         if isinstance(j.get("error"), dict):
             return str(j["error"].get("message") or "")[:300] or "HTTP %s" % e.code
         return str(j.get("error") or j.get("message") or j.get("detail") or roh[:200])[:300]
@@ -254,6 +286,30 @@ def modell_waehlen(s):
     return a, (liste[0] if liste else "")
 
 
+def lokale_ki(s):
+    """(provider, model, settings) of a local AI that answers right now, or None: a local OpenAI-compatible server
+    (llama.cpp with Bonsai: the one of plugin lokalki, else the entered address), else Ollama. The ChatGPT key is never
+    sent to it."""
+    favoriten = [f.get("modell") for f in s.get("modell_favoriten") or [] if f.get("anbieter") == "openai"]
+    kandidaten = []
+    if s.get("lokalki_name"):
+        kandidaten.append(("http://127.0.0.1:%d/v1" % int(s.get("lokalki_port") or 8080), [s["lokalki_name"]]))
+    kandidaten.append(((s.get("openai_url") or "").rstrip("/"), favoriten))
+    for url, wunsch in kandidaten:
+        if not url or netz.ist_internet(url):
+            continue
+        try:                                  # asked directly: a remembered list would not notice a stopped server
+            j = netz.json_anfrage(url + "/models", erlaubt=erlaubt(s), zeit=3)
+            da = [m.get("id") for m in j.get("data", []) if isinstance(m, dict) and m.get("id")]
+        except Exception:
+            continue
+        modell = next((m for m in wunsch if m in da), da[0] if da else "")
+        if modell:
+            return "openai", modell, dict(s, openai_url=url, openai_key="")
+    modell = lokales_modell(s)
+    return ("ollama", modell, s) if modell else None
+
+
 def lokales_modell(s):
     """Ollama-Modell für private Nachrichten. Leer, wenn Ollama nicht läuft oder selbst im Internet liegt."""
     if netz.ist_internet(s.get("ollama_url") or ""):
@@ -401,11 +457,35 @@ def denk_zusatz(s, anbieter, basis, auftrag=False):
     return felder
 
 
+def gemini_denken(s, modell):
+    """reasoning_effort for a chat answer of Gemini 3 and newer, None to leave the model's default. Those cannot switch
+    thinking off, and the default of the big ones ("high") lets a short answer wait for seconds. Missions keep the
+    default, the "lite" models already think less than "low"."""
+    if not re.search(r"gemini-([3-9]|\d\d)", modell) or "lite" in modell or s.get("_auftrag"):
+        return None
+    return "medium" if s.get("_anlass") and (s.get("denken") or "auto") == "auto" else "low"
+
+
+def _leer_grund(ende):
+    """Why a Gemini answer came back without any text, from its finish_reason."""
+    ende = str(ende or "").lower()
+    if ende in ("length", "max_tokens"):
+        return "Keine Antwort: Das Nachdenken hat das Antwortlimit aufgebraucht."
+    if any(t in ende for t in ("filter", "safety", "recitation", "prohibited", "block", "spii")):
+        return "Keine Antwort: Googles Inhaltsfilter hat sie zurückgehalten (%s)." % ende[:40]
+    return "Die KI hat auch beim zweiten Versuch keine Antwort geliefert%s." % (" (Ende: %s)" % ende[:40] if ende else "")
+
+
 def _openai(s, modell, system, msgs, z, ereignis, anbieter="openai"):
     basis, key = (s.get("openai_url") or "").rstrip("/"), s.get("openai_key") or ""
     body = {"model": modell, "stream": True, "messages": [{"role": "system", "content": str(system)}] + msgs,
             "stream_options": {"include_usage": True}}
     tok = s.get("_maxtok") or 1200
+    gemini = anbieter == "gemini"
+    if gemini:
+        tok = max(tok, GEMINI_PLATZ)                       # only a brake: paid is what is really used
+        if gemini_denken(s, modell):
+            body["reasoning_effort"] = gemini_denken(s, modell)
     if "api.openai.com" in basis:
         body["max_completion_tokens"] = max(tok, 4000)    # Denk-Modelle brauchen Spielraum
     else:
@@ -418,6 +498,7 @@ def _openai(s, modell, system, msgs, z, ereignis, anbieter="openai"):
     kopf = {"Authorization": "Bearer " + key} if key else {}
     # A server that ignores the budget keeps thinking: stop listening a bit beyond it (one stream piece is one token).
     grenze = budget + 250 if budget else 0
+    pausen = list(GEMINI_PAUSEN) if gemini else []
     try:
         for versuch in (1, 2):
             r = None
@@ -425,21 +506,28 @@ def _openai(s, modell, system, msgs, z, ereignis, anbieter="openai"):
                 try:
                     r = netz.oeffnen(basis + "/chat/completions", erlaubt(s), body, kopf, zeit=300)
                 except urllib.error.HTTPError as e:  # manche Server kennen eine Option nicht: ohne sie nochmal
-                    weg = next((k for k in ("reasoning_budget_message", "thinking_budget_tokens", "chat_template_kwargs",
-                                            "stream_options", "max_tokens", "max_completion_tokens") if k in body), None)
+                    if pausen and e.code in (500, 502, 503, 504):          # overloaded: usually gone in a moment
+                        e.close()
+                        time.sleep(pausen.pop(0))
+                        continue
+                    weg = next((k for k in ("reasoning_effort", "reasoning_budget_message", "thinking_budget_tokens",
+                                            "chat_template_kwargs", "stream_options", "max_tokens",
+                                            "max_completion_tokens") if k in body), None)
                     if e.code != 400 or not weg:
                         raise
                     del body[weg]
-            sichtbar, gedanken = False, 0
+            sichtbar, gedanken, ende = False, 0, ""
+            davor = (z.get("ein") or 0, z.get("aus") or 0) if gemini and versuch == 2 else (0, 0)   # both are billed
             with r:
                 for ev in _sse(r):
                     if ev.get("error"):
                         f = ev["error"]
                         raise KIFehler("API: " + str(f.get("message") if isinstance(f, dict) else f)[:300])
                     if ev.get("usage"):
-                        z["ein"] = ev["usage"].get("prompt_tokens") or 0
-                        z["aus"] = ev["usage"].get("completion_tokens") or 0
+                        ein, aus = verbrauch_openai(ev["usage"], anbieter)
+                        z["ein"], z["aus"] = davor[0] + ein, davor[1] + aus
                     ch = (ev.get("choices") or [{}])[0] or {}
+                    ende = ch.get("finish_reason") or ende
                     delta = ch.get("delta") or {}
                     c = delta.get("content")                  # never "reasoning_content": thinking stays hidden
                     if c:
@@ -449,6 +537,14 @@ def _openai(s, modell, system, msgs, z, ereignis, anbieter="openai"):
                         gedanken += 1
                         if grenze and gedanken > grenze and not sichtbar:
                             break
+            if gemini and not sichtbar:                       # never hand on an empty answer as if it were one
+                grund = _leer_grund(ende)
+                if versuch == 2 or "Inhaltsfilter" in grund:
+                    raise KIFehler("API: " + grund)
+                z["leer_wiederholt"] = True
+                if ende == "length" and "max_tokens" in body:
+                    body["max_tokens"] = 2 * tok
+                continue
             if sichtbar or (versuch == 1 and not denkt):
                 return
             if versuch == 1:                                  # thinking left no answer: same question without it
@@ -459,7 +555,15 @@ def _openai(s, modell, system, msgs, z, ereignis, anbieter="openai"):
                 body["max_tokens"] = tok
         raise KIFehler("API: Die KI hat keine Antwort geliefert.")
     except urllib.error.HTTPError as e:
-        msg = fehler_text(e)
+        try:
+            roh = e.read(20000)
+        except Exception:
+            roh = b""
+        if gemini and e.code in (429, 500, 502, 503, 504):
+            lage = _gemini_lage(e.code, roh)
+            rat = "Später nochmal versuchen." if e.code == 429 else "Gleich nochmal versuchen."
+            raise Ausgelastet("API: %s (%s). %s" % (lage, e.code, rat), lage)
+        msg = fehler_text(e, roh)
         if e.code == 401:
             msg = "Schlüssel ungültig. Bitte in den Einstellungen prüfen."
         elif e.code == 429:
@@ -475,6 +579,8 @@ def _gemini(s, modell, system, msgs, z, ereignis):
     try:
         for stueck in _openai(als_openai(s), modell, system, msgs, z, ereignis, "gemini"):
             yield stueck
+    except Ausgelastet as e:
+        raise Ausgelastet(str(e).replace("API: ", "", 1), e.lage)       # the sentence names Gemini itself
     except KIFehler as e:
         raise KIFehler(str(e).replace("API:", "Gemini:", 1).replace("API nicht", "Gemini nicht", 1))
 

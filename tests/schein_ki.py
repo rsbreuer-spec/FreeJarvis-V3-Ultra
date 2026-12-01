@@ -21,6 +21,7 @@ class ScheinKI(object):
         self.bild = PNG                  # was der Bilddienst liefert
         self.dateien = {}                # beliebige GET-Antworten: {"/pfad": (content_type, bytes)}
         self.suchtreffer = [{"title": "Jarvis News", "url": "https://beispiel.de/a", "content": "Neues von Jarvis."}]
+        self.ablehnen = {}               # {"/pfad": (HTTP status, body)}: this path refuses every POST
         self.sperre = threading.Lock()
         schein = self
 
@@ -110,6 +111,13 @@ class ScheinKI(object):
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n) or b"{}")
                 self._merken(body)
+                if self.path in schein.ablehnen:
+                    status, b = schein.ablehnen[self.path]
+                    self.send_response(status)
+                    self.send_header("Content-Length", str(len(b)))
+                    self.end_headers()
+                    self.wfile.write(b)
+                    return
                 if self.path == "/v1/images/generations":
                     import base64
                     return self._json({"data": [{"b64_json": base64.b64encode(schein.bild).decode()}]})

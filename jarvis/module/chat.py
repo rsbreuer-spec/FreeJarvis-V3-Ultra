@@ -15,7 +15,8 @@ Ablauf einer Nachricht:
   4. Privat-Weiche: private Daten -> lokale KI, sonst nichts senden
   5. Befehle: PC, Timer, Webseite, Wetter, System, Briefing, Routinen (Sparmodus: Antwort ohne KI)
   6. Kostenlimit
-  7. KI fragen (mit Websuche, wenn an), Antwort als Strom, Verbrauch buchen
+  7. KI fragen (mit Websuche, wenn an), Antwort als Strom, Verbrauch buchen. Ist Gemini ausgelastet oder am Limit,
+     antwortet die lokale KI (Einstellung „gemini_rueckfall“)
      danach: [suche: …] einmal suchen und neu fragen, [pc: …] bis zu 4 Schritte, [merken: …], [bot: …] abgeben
 Fremder Text (Suchtreffer, Dateiinhalte) macht die Runde „fremd“: Danach braucht jede PC-Aktion eine Freigabe.
 """
@@ -25,7 +26,7 @@ import re
 import threading
 import uuid
 
-from jarvis.ki import anbieter, denken, privat, prompt
+from jarvis.ki import anbieter, denken, privat, prompt, sprachweg
 from jarvis.ki.filter import Filter
 from jarvis.kern import dateien, protokoll
 from jarvis.kern.einstellungen import Option
@@ -37,7 +38,16 @@ TITEL = "Chat"
 OPTIONEN = [
     Option("chat_speichern", "bool", True, "datenschutz", "Gespräche speichern",
            "Aus: Gespräche liegen nur im Arbeitsspeicher und sind nach einem Neustart weg."),
+    Option("chat_wissen_cloud", "bool", False, "datenschutz", "Gedächtnis an Cloud-Modelle im Chat geben",
+           "Achtung, das wird ins Internet geschickt: Antwortet im Chat Gemini, OpenRouter oder Claude, bekommt das "
+           "Modell dein Kurzprofil, die zur Frage passenden Notizen, den Projektüberblick (Namen und Zahl offener "
+           "Aufgaben) und bei einer Frage nach einem Projekt dessen Stand. Als privat markierte oder erkannte Notizen "
+           "und Zugangsdaten bleiben auf dem PC."),
+    Option("gemini_rueckfall", "bool", True, "ki", "Bei vollem Gemini lokal antworten",
+           "Ist Gemini ausgelastet oder dein Anfragelimit erreicht, antwortet die lokale KI (z. B. Bonsai), wenn sie "
+           "läuft. Jarvis sagt das dazu."),
 ]
+CHAT_WISSEN = ("gemini", "openrouter", "claude")       # the cloud models "chat_wissen_cloud" is about
 ID_RE = re.compile(r"^[0-9a-f]{32}$")
 FAEHIGKEIT_RE = re.compile(r"^\s*(?:fähigkeit|faehigkeit|skill)\s*:\s*(.+)$", re.I | re.S)
 MISSION_RE = re.compile(r"^\s*(?:mission|auftrag)\s*:\s*(.+)$", re.I | re.S)
@@ -227,7 +237,8 @@ def einrichten(app):
         senden = a.strom()
         try:
             gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=a.geraet is None,
-                              gesprochen=a.daten.get("gesprochen") is True)
+                              gesprochen=a.daten.get("gesprochen") is True,
+                              mund=a.daten.get("mund") if isinstance(a.daten.get("mund"), str) else "")
         except Abgebrochen:
             pass
         return None
@@ -286,7 +297,7 @@ def cloud_zum_denken(s, kosten, frage, vorher):
     return a, modell
 
 
-def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesprochen=False):
+def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesprochen=False, mund=""):
     """am_pc: the message was typed or spoken in the page on this PC. Only then may the AI ask for a camera picture
     (never for a paired device or a schedule). gesprochen: another voice (Gemini Live) reads the answer out, so it is
     kept short whatever the setting "antwortlaenge" says."""
@@ -325,6 +336,13 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
         if b:
             senden(b[1])
             return fertig_ohne_ki(b[0])
+
+    # 1a. Room watcher (plugin anwesenheit): "Wächter an", "Privatmodus" switch the camera. Only from this PC
+    anwesenheit = app.dienste.get("anwesenheit")
+    if anwesenheit and am_pc:
+        antwort = anwesenheit.befehl(text)
+        if antwort:
+            return fertig_ohne_ki(antwort)
 
     # 1b. Home Assistant: "Schalte das Licht an" läuft direkt, ohne KI. Die KI selbst kann nichts schalten.
     if ha:
@@ -463,15 +481,35 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
     weg, msgs = prompt.teilen(bisher + [frage], n=n)
     if weg and s.get("verlauf_zusammenfassen"):      # same view as the history: cloud never sees the local summary
         msgs = prompt.mit_zusammenfassung(msgs, gs.zusammenfassung(g, "cloud" if cloud else "lokal").get("text"))
-    mem_ok = (not cloud) or bool(s.get("gedaechtnis_cloud"))
-    mem, passende = None, ""
-    if mem_ok:                  # searched with this question and the one before it, from the history this AI sees
+    wissen = cloud and a in CHAT_WISSEN and bool(s.get("chat_wissen_cloud"))
+    mem_ok = (not cloud) or bool(s.get("gedaechtnis_cloud")) or wissen
+
+    def gedaechtnis_holen():    # searched with this question and the one before it, from the history this AI sees
         davor = next((m.get("text") or "" for m in reversed(bisher) if m.get("rolle") == "user"), "")
-        mem, passende = ged.fuer_ki(s, a, cloud, "%s\n%s" % (text, davor)) if ged else ("", "")
+        wie = dict(s, gedaechtnis_cloud=True) if wissen else s          # private notes are filtered either way
+        return ged.fuer_ki(wie, a, cloud, "%s\n%s" % (text, davor)) if ged else ("", "")
+    mem, passende = gedaechtnis_holen() if mem_ok else (None, "")
+    ueberblick = sprachweg.projekt_ueberblick(app, s) if wissen else ""
+    if ueberblick:
+        mem = "%s\n%s" % (mem or "", ueberblick)
     sichtbar = team.aktive() if team else []
     if not cloud:                                    # lokal: Cloud-Bots tauchen im Team-Hinweis gar nicht erst auf
         sichtbar = [b for b in sichtbar if not team.ist_cloud(s, b)]
     kontext = (list(erg.kontext) if erg else []) + pc_kontext
+    if gesprochen:                                   # who answers and which voice reads it out (jarvis/ki/sprachweg.py)
+        kontext.append(sprachweg.sprech_hinweis(s, a, modell, mund))
+    def projekt_holen():     # a project question: its state from the folder, not from the model's memory
+        if pcb or (erg and erg.aktionen):
+            return
+        vorige = next((m.get("text") or "" for m in reversed(bisher) if m.get("rolle") == "user"), "")
+        pf = sprachweg.projekt_frage(app, s, text, vorige,
+                                     lambda n: senden({"t": "zwischen", "text": sprachweg.zwischensatz(n)}))
+        if pf:
+            kontext.append(pf[1])
+            zustand["fremd"] = True
+    darf_projekt = not cloud or wissen or bool(s.get("gedaechtnis_cloud"))        # to a cloud AI only with permission
+    if darf_projekt:
+        projekt_holen()
     s["_maxtok"] = 2500 if s.get("pc_an") and s.get("pc_schreiben") else prompt.MAXTOK.get(s.get("antwortlaenge"), 600)
     if umgeleitet:
         s["_maxtok"] = max(s["_maxtok"], 2500)            # many cloud models think too, and that counts against it
@@ -500,6 +538,7 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
     def frage_ki(system, filt):
         """Fragt die KI, reicht die Antwort durch, bucht den Verbrauch. Gibt den Fehlertext oder '' zurück."""
         z, eigene, gen = {}, [], None
+        zustand["voll"] = None
         try:
             gen = anbieter.stream(s, a, modell, system, msgs, z, senden)
             for stueck in gen:
@@ -512,18 +551,21 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
                 eigene.append(out)
                 senden({"t": "delta", "text": out})
             return ""
+        except anbieter.Ausgelastet as e:
+            zustand["voll"] = e
+            return str(e)
         except anbieter.KIFehler as e:
             return str(e)
         finally:
             if gen is not None:
                 gen.close()
             teile.extend(eigene)
-            if not z.get("ein") and not z.get("aus"):
+            if not z.get("ein") and not z.get("aus") and not zustand["voll"]:
                 z.update(ein=int((len(system) + sum(len(m["content"]) for m in msgs)) / 3.5),
                          aus=int(len("".join(eigene)) / 3.5), geschaetzt=True)
             if kosten:
                 try:
-                    kosten.buchen(a, modell, z, cloud)
+                    kosten.buchen(a, modell, z, cloud)                  # without tokens this books nothing
                 except OSError as e:
                     protokoll.fehler("Kosten konnten nicht gespeichert werden: %s" % e)
 
@@ -567,9 +609,42 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
                              kamera=(prompt.KAMERA_NEIN % grund if grund else prompt.KAMERA_JA) if sehen else "",
                              passend=passende)
 
+    def lokal_uebernehmen(voll):
+        """Gemini turned the request down: the local AI answers instead, with what a local round gets. False if none
+        runs."""
+        nonlocal s, a, modell, cloud, bisher, msgs, mem, passende, mem_ok, sichtbar, sehen_fehlt
+        ziel = anbieter.lokale_ki(s)
+        if not ziel:
+            return False
+        a, modell, s = ziel
+        s["_claude_websuche"] = False
+        cloud, zustand["rein_cloud"] = False, False       # the answer may use local memory: it stays local
+        bisher = vorher
+        weg, msgs = prompt.teilen(bisher + [frage], n=n)
+        if weg and s.get("verlauf_zusammenfassen"):
+            msgs = prompt.mit_zusammenfassung(msgs, gs.zusammenfassung(g, "lokal").get("text"))
+        mem_ok = True
+        mem, passende = gedaechtnis_holen()
+        sichtbar = [b for b in (team.aktive() if team else []) if not team.ist_cloud(s, b)]
+        sehen_fehlt = sehen.hindernis(s) if sehen and am_pc else ""
+        if gesprochen:
+            kontext[:] = [k for k in kontext if not k.startswith("SPRACHE:")]
+            kontext.append(sprachweg.sprech_hinweis(s, a, modell, mund))
+        frage.update(anbieter=a, modell=modell)
+        name = next((str(f.get("namen") or "").split(",")[0].strip() for f in s.get("modell_favoriten") or []
+                     if f.get("anbieter") == a and f.get("modell") == modell), "") or modell
+        senden({"t": "zwischen", "text": "%s, ich nehme %s." % (voll.lage, name)})
+        senden({"t": "modell", "anbieter": a, "modell": modell, "cloud": False})
+        if not darf_projekt:
+            projekt_holen()
+        return True
+
     filt = Filter()
     try:
         fehler = frage_ki(system_fuer(), filt)
+        if fehler and zustand["voll"] and not teile and s.get("gemini_rueckfall") and lokal_uebernehmen(zustand["voll"]):
+            filt = Filter()
+            fehler = frage_ki(system_fuer(), filt)
         # Die KI hat selbst eine Suche angefordert ([suche: …]): einmal suchen, dann neu fragen
         if not fehler and filt.gesammelt["suche"] and searx and not gesucht:
             kontext.append(suchen(filt.gesammelt["suche"][0]))

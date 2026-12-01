@@ -18,7 +18,7 @@ class ImBrowser(unittest.TestCase):
         r = subprocess.run([NODE, os.path.join(WURZEL, "tests", "live_mund.js")], capture_output=True, timeout=60)
         ausgabe = (r.stdout + r.stderr).decode("utf-8", "replace")
         self.assertEqual(r.returncode, 0, ausgabe)
-        self.assertEqual(ausgabe.count("ok: "), 9, ausgabe)
+        self.assertEqual(ausgabe.count("ok: "), 19, ausgabe)
 
 
 class GesprocheneFrage(ChatBasis):
@@ -34,6 +34,14 @@ class GesprocheneFrage(ChatBasis):
         self.chat("Erklär mir Quantenphysik")
         self.assertIn("gründlich", self.system(), "typed questions keep the setting")
         self.assertNotIn("1 bis 3 kurzen Sätzen", self.system())
+
+    def test_wer_spricht_und_welches_modell(self):
+        """A spoken question tells the model which voice reads it out and which model it is itself."""
+        self.chat("Mit welcher Stimme sprichst du?", gesprochen=True, mund="Gemini Live, Stimme Charon")
+        self.assertIn("Vorgelesen wird gerade mit: Gemini Live, Stimme Charon", self.system())
+        self.assertIn("lokal:1b", self.system())
+        self.chat("Mit welcher Stimme sprichst du?")
+        self.assertNotIn("Vorgelesen wird", self.system(), "typed: nothing about voices")
 
     def test_nur_echtes_ja(self):
         self.einstellen(antwortlaenge="ausfuehrlich", sparmodus=False)

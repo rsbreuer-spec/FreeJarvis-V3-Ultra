@@ -31,8 +31,10 @@ def uebersicht(app, s):
         zeile("KI-Anfragen", "ki", "gehen an %s: deine Nachricht und die letzten Nachrichten des Gesprächs." % wohin, True)
     else:
         zeile("KI-Anfragen", "ki", "bleiben auf deinem PC bzw. in deinem Heimnetz (Ollama).", False)
-    gc = cloud and s.get("gedaechtnis_cloud")
-    zeile("Gedächtnis", "gehirn", ("wird bei Anfragen an %s mitgeschickt." % wohin) if gc else "bleibt auf deinem PC.", gc)
+    wissen = cloud and a in ("gemini", "openrouter", "claude") and bool(s.get("chat_wissen_cloud"))
+    gc = cloud and (s.get("gedaechtnis_cloud") or wissen)
+    zeile("Gedächtnis", "gehirn", ("wird bei Anfragen an %s mitgeschickt%s." % (
+        wohin, ", im Chat auch der Projektüberblick" if wissen else "")) if gc else "bleibt auf deinem PC.", gc)
     if cloud:
         pw = bool(s.get("privat_weiche"))
         zeile("Private Nachrichten", "schild", "werden erkannt und von der lokalen KI beantwortet. Läuft sie nicht, geht nichts raus."
@@ -55,6 +57,10 @@ def uebersicht(app, s):
     elif st in ("phonon", "piper"):
         name = "Phonon" if stimme and stimme.lokal_name(s) == "phonon" else "Piper"
         zeile("Sprachausgabe", "stimme", "%s spricht auf deinem PC." % name, False)
+    elif st == "gemini":
+        zeile("Sprachausgabe", "stimme", "Strikt lokal ist an: Statt Gemini Flash liest die Stimme auf deinem PC." if strikt else
+              "Gemini Flash: Antworten gehen zum Vorlesen an Google, auch die der lokalen KI. Als privat erkannte Texte "
+              "und Ansagen liest die Stimme auf deinem PC.", not strikt)
     elif st == "elevenlabs" and not strikt:
         zeile("Sprachausgabe", "stimme", "Antworten aus der Cloud gehen zum Vorlesen an ElevenLabs"
               + (", lokale Antworten auch." if s.get("stimme_lokal_cloud") else ". Lokale Antworten liest der Browser."), True)

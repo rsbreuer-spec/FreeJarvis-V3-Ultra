@@ -4,7 +4,7 @@
 
    Used by the Live page (live.js) and the Zentrale (zentrale.js) through window.JarvisLive:
      start(opt), stop(text), aktiv(), stumm(), stummSchalten(bool), bildUmschalten("kamera"|"bildschirm"),
-     sagen(auftrag), on(name, fn), mund()
+     sagen(auftrag), ansage(text), ansageStopp(), on(name, fn), mund()
    gehirn: optional function (text, signal, id) -> Promise of the answer text, set by the Zentrale (zentrale.js asks
    the chat panel). Without it the call asks POST /api/chat itself.
    Voice only (start answer "mund", the default): Gemini hears and speaks, but every utterance goes to the model chosen in
@@ -46,6 +46,7 @@
     uebernahme: null, puffer: null,        // wake word call: its microphone, and the sound Gemini has not got yet
     vorab: 0, grenze: 0.05, lautZuletzt: 0, nachfrage: 0,
     mund: false, gespraech: null,          // voice only; conversation of the chat path when no gehirn hook is set
+    aussprache: [], stimme: "", nachreich: null,   // spoken forms ("Ralph = Ralf"), the voice, an answer after a filler
     darf: false, eigen: 0, gehoert: "", gehoertUm: 0, runde: null,   // the audio gate, what the user said in this turn
   };
 
@@ -269,11 +270,12 @@
 
   // ------------------------------------------------------------------ voice only: the chosen model thinks
   // The chat path without the chat panel (Live page): the same stream kern/chat.js reads, approvals as "ereignis".
-  async function chatFragen(text, signal, id) {
+  async function chatFragen(text, signal, id, zwischen) {
     const r = await fetch("/api/chat", {
       method: "POST", credentials: "same-origin", cache: "no-store", signal,
       headers: { "Content-Type": "application/json", "X-Jarvis": "1" },
-      body: JSON.stringify(Object.assign({ text, gesprochen: true }, z.gespraech ? { gespraech: z.gespraech } : {})),
+      body: JSON.stringify(Object.assign({ text, gesprochen: true, mund: "Gemini Live, Stimme " + z.stimme },
+        z.gespraech ? { gespraech: z.gespraech } : {})),
     });
     if (!r.ok || !r.body) { let j = {}; try { j = await r.json(); } catch (e) {} throw new Error(j.fehler || "HTTP " + r.status); }
     const leser = r.body.getReader(), dec = new TextDecoder(); let rest = "", antwort = null, fehler = "";
@@ -286,6 +288,7 @@
         const z1 = rest.slice(0, i); rest = rest.slice(i + 1);
         let ev; try { ev = JSON.parse(z1); } catch (e) { continue; }
         if (ev.t === "gespraech") z.gespraech = ev.id;
+        else if (ev.t === "zwischen" && zwischen) zwischen(ev.text || "");
         else if (ev.t === "fertig") antwort = ev.text || "";
         else if (ev.t === "fehler") fehler = ev.text || "Fehler";
         else if (ev.t === "aktion" || ev.t === "mission") melden("ereignis", { id, ereignis: ev });
@@ -294,9 +297,20 @@
     if (antwort === null) throw new Error(fehler || "keine Antwort");
     return antwort;
   }
-  function gehirnFragen(text, signal, id) {
+  function gehirnFragen(text, signal, id, zwischen) {
     const fn = window.JarvisLive.gehirn;
-    return fn ? fn(text, signal, id) : chatFragen(text, signal, id);
+    return fn ? fn(text, signal, id, zwischen) : chatFragen(text, signal, id, zwischen);
+  }
+  const aussprache = (r) => (Array.isArray(r.aussprache) ? r.aussprache : []).filter((p) => Array.isArray(p) && p.length === 2).slice(0, 100);
+  // The spoken form of a text (setting "aussprache" of the core, e.g. Ralph = Ralf; also "Ralphs"). The chat keeps
+  // the written form. Gemini reads verbatim, so without this it says names the English way.
+  function sprechbar(text) {
+    let t = String(text);
+    for (const [a, b] of z.aussprache) {
+      const muster = a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      t = t.replace(new RegExp("(?<![\\p{L}\\p{N}_])" + muster + "(?=(?:s|es)?(?![\\p{L}\\p{N}_]))", "giu"), () => b);
+    }
+    return t;
   }
   // Rough share of the answer's words that Gemini said, for the log: does it read out verbatim?
   function treue(soll, ist) {
@@ -310,8 +324,9 @@
   }
   // One answer of the chosen model, measured from the user's last transcribed words to Gemini's first sound
   function runde(art) { z.runde = { art, start: Date.now(), sprache: z.gehoertUm, antwort: "", gesagt: "", ton: false }; }
-  // Measured with the real model: Gemini sometimes calls antwort_holen a second time for the same words right after
-  // reading the answer. That second call is answered with nothing instead of asking the chosen model again.
+  // Measured with the real model: Gemini sometimes calls antwort_holen a second time for the same words, mostly right
+  // after getting the answer and before reading it. The second call gets the same answer (after the first one, never
+  // before it), without asking the chosen model again; only an answer that was already heard is not repeated.
   const DOPPELT_MS = 15000;
   const gleich = (t) => String(t).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   async function antwortHolen(call, abbruch) {
@@ -319,22 +334,49 @@
     const neuGehoert = z.gehoert.trim();
     z.gehoert = "";
     if (z.letzte && gleich(z.letzte.text) === gleich(text) && Date.now() - z.letzte.um < DOPPELT_MS && !neuGehoert) {
-      log("mund.doppelt", { nach_ms: Date.now() - z.letzte.um });
-      return "";
+      const erste = z.letzte;
+      const antwort = await erste.antwort;
+      log("mund.doppelt", { nach_ms: Date.now() - erste.um, schon_gehoert: erste.gehoert, gleiche_antwort: !erste.gehoert });
+      return erste.gehoert ? "" : antwort;
     }
-    z.letzte = { text, um: Date.now() };
+    let fertig = null;
+    const letzte = z.letzte = { text, um: Date.now(), gehoert: false, antwort: new Promise((ok) => { fertig = ok; }) };
+    try { return await antwortNeu(call, abbruch, text); }
+    catch (e) { fertig(""); throw e; }
+    finally { fertig(letzte.ergebnis || ""); }
+  }
+  async function antwortNeu(call, abbruch, text) {
+    const letzte = z.letzte;
+    const ergebnis = (t) => { letzte.ergebnis = t; return t; };
     runde("werkzeug");
     log("mund.frage", { nach_sprache_ms: z.runde.sprache ? z.runde.start - z.runde.sprache : undefined, zeichen: text.length });
     if (!text) return "";
+    // A tool of the chosen model takes a moment (project state): the chat path says so first ("zwischen"). Gemini
+    // reads that sentence right away as the tool result, the real answer follows once that sentence is out.
+    let melden = null;
+    const zwischen = new Promise((ok) => { melden = ok; });
+    const nr = z.anruf;
     try {
-      const antwort = String(await gehirnFragen(text, abbruch.signal, call.id));
+      const anfrage = Promise.resolve(gehirnFragen(text, abbruch.signal, call.id, (satz) => melden(String(satz || ""))));
+      const erst = await Promise.race([anfrage.then((a) => ({ antwort: String(a) })), zwischen.then((satz) => ({ satz }))]);
+      if (erst.satz) {
+        log("mund.zwischen", { gehirn_ms: Date.now() - z.runde.start });
+        const n = z.nachreich = { text: null, frei: false };
+        anfrage.then((a) => String(a), (e) => (abbruch.signal.aborted ? null : "FEHLER: " + (e.message || e))).then((a) => {
+          if (a === null || n !== z.nachreich || nr !== z.anruf) return;
+          n.text = a;
+          if (n.frei) nachreichen();
+        });
+        return ergebnis(sprechbar(erst.satz));
+      }
+      const antwort = sprechbar(erst.antwort);
       z.runde.antwort = antwort; z.runde.fertig = Date.now();
       log("mund.antwort", { gehirn_ms: z.runde.fertig - z.runde.start, zeichen: antwort.length });
-      return antwort;
+      return ergebnis(antwort);
     } catch (e) {
       if (abbruch.signal.aborted) throw e;
       log("mund.fehler", { gehirn_ms: Date.now() - z.runde.start, text: e.message || String(e) });
-      return "FEHLER: " + (e.message || e);
+      return ergebnis("FEHLER: " + (e.message || e));
     }
   }
   // Gemini answered on its own: its sound was dropped, the chosen model answers instead and Gemini reads that out
@@ -358,15 +400,26 @@
     catch (e) { antwort = abbruch.signal.aborted ? null : "FEHLER: " + (e.message || e); }
     finally { z.laufend.delete(id); melden("werkzeug-ende", { id }); }
     if (antwort === null || nr !== z.anruf || !z.runde) return;
-    z.runde.antwort = antwort; z.runde.fertig = Date.now();
+    z.runde.antwort = sprechbar(antwort); z.runde.fertig = Date.now();
     log("mund.antwort", { gehirn_ms: z.runde.fertig - z.runde.start, zeichen: antwort.length, nachgeholt: true });
     if (!antwort) return zustand("hoeren");
     z.runde.gesendet = Date.now();
     vorlesen(/^FEHLER/.test(antwort) ? "Moment, da hakt was." : antwort);
   }
-  function vorlesen(text) {
-    sagen("Lies jetzt genau diesen Text wörtlich vor, Wort für Wort, ohne etwas hinzuzufügen, und rufe kein Werkzeug auf:\n" + text);
+  // the answer that came after a filler sentence: read out once Gemini has said the sentence (its turn is over)
+  function nachreichen() {
+    const n = z.nachreich;
+    z.nachreich = null;
+    if (!n || n.text === null) return;
+    z.runde = z.runde || { art: "werkzeug", start: Date.now(), sprache: 0, gesagt: "", ton: false };
+    z.runde.art = "nach-zwischensatz"; z.runde.antwort = sprechbar(n.text); z.runde.fertig = Date.now(); z.runde.ton = false; z.runde.gesagt = "";
+    log("mund.antwort", { gehirn_ms: z.runde.fertig - z.runde.start, zeichen: n.text.length, nach_zwischensatz: true });
+    if (!n.text) return zustand("hoeren");
+    z.runde.gesendet = Date.now();
+    vorlesen(/^FEHLER/.test(n.text) ? "Moment, da hakt was." : n.text);
   }
+  const WOERTLICH = "Lies jetzt genau diesen Text wörtlich vor, Wort für Wort, ohne etwas hinzuzufügen, und rufe kein Werkzeug auf:\n";
+  function vorlesen(text) { sagen(WOERTLICH + sprechbar(text)); }
 
   const LEINWAND = { leinwand_zeigen: "zeigen", leinwand_schliessen: "schliessen" };    // drawn here, not by the server
   function leinwand(call) {
@@ -374,24 +427,46 @@
     return window.Leinwand[LEINWAND[call.name]](call.args || {});
   }
 
+  // ------------------------------------------------------------------ the audio gate (voice only)
+  // Open after antwort_holen or an app hint. It closes when Gemini has spoken in that turn, or when the user starts a
+  // new turn. Measured order at Google: the toolCall and the turnComplete of its turn arrive together, BEFORE our
+  // answer. A turnComplete while an answer is still waiting for its sound therefore must not close it (that made Live
+  // stay silent: a fast or a duplicate answer was sent before that turnComplete was handled).
+  function torAuf(warum) {
+    if (!z.darf) log("mund.tor-auf", { warum });
+    z.darf = true; z.tonImTor = false;
+  }
+  function torZu(warum) {
+    if (z.darf) log("mund.tor-zu", { warum, ton: z.tonImTor, wartete: z.wartet });
+    z.darf = false; z.wartet = false;
+  }
+
   async function werkzeuge(calls) {
     zustand("denken");
     for (const call of calls) {
+      // answers of antwort_holen go out in the order of the calls, also when a later one (a duplicate) is ready first
+      const kette = z.mund && call.name === "antwort_holen" ? { vorher: z.kette, los: null } : null;
+      if (kette) z.kette = new Promise((ok) => { kette.los = ok; });
+      try {
       const abbruch = new AbortController();
       z.laufend.set(call.id, abbruch);
       melden("werkzeug", { id: call.id, name: call.name });
       let ergebnis;
       try {
-        if (z.mund && call.name === "antwort_holen") { z.darf = true; ergebnis = await antwortHolen(call, abbruch); }
+        if (z.mund && call.name === "antwort_holen") { torAuf("antwort_holen"); ergebnis = await antwortHolen(call, abbruch); }
         else if (Object.prototype.hasOwnProperty.call(LEINWAND, call.name)) ergebnis = leinwand(call);
         else ergebnis = await serverWerkzeug(call, abbruch);
       } catch (e) {
         if (abbruch.signal.aborted) continue;
         ergebnis = "FEHLER: " + (e.message || e);
       } finally { z.laufend.delete(call.id); melden("werkzeug-ende", { id: call.id }); }
+      if (kette) await kette.vorher;
       if (abbruch.signal.aborted) continue;
       if (z.runde && call.name === "antwort_holen") z.runde.gesendet = Date.now();
+      if (z.mund && call.name === "antwort_holen" && String(ergebnis)) z.wartet = true;      // its sound is still to come
       senden({ toolResponse: { functionResponses: [{ id: call.id, name: call.name, response: { result: String(ergebnis).slice(0, 8000) } }] } });
+      log("werkzeug.antwort", { id: String(call.id).slice(0, 40), name: call.name, zeichen: String(ergebnis).length });
+      } finally { if (kette) kette.los(); }
     }
   }
 
@@ -400,7 +475,7 @@
   function sagen(auftrag) {
     if (!z.an || !z.bereit) return false;
     const text = "[Hinweis der App, nicht vom Nutzer gesprochen] " + auftrag;
-    z.darf = true;                          // what the app asks for may be heard (voice only)
+    torAuf("hinweis der app"); z.wartet = true;      // what the app asks for may be heard (voice only)
     senden({ clientContent: { turns: [{ role: "user", parts: [{ text }] }], turnComplete: true } });
     return true;
   }
@@ -439,12 +514,85 @@
   }
   function reagiert() { if (z.nachfrage) { clearTimeout(z.nachfrage); z.nachfrage = 0; } }
 
+  // ------------------------------------------------------------------ an announcement without a call
+  // The page has something to say while no call runs (room watcher): a short connection of its own in the chosen voice,
+  // without microphone and tools, that reads this one text and closes. Resolves true if Gemini spoke it (also if a call
+  // or ansageStopp() cut it off), false if nothing was heard: then the caller says it another way.
+  const ANSAGE_WARTEN = 8000;          // ms until the first sound
+  const ANSAGE_GRENZE = 30000;         // ms altogether
+  const VORLESER = "Du bist nur die Stimme einer App. Lies jeden Text, den sie dir schickt, wörtlich auf Deutsch vor "
+    + "und sage sonst nichts.";
+  let ansageEnde = null;               // ends the announcement that is running
+  function ansageStopp() { if (ansageEnde) ansageEnde("abgebrochen"); }
+  function ansage(text) {
+    text = String(text || "").trim();
+    if (z.an || !text) return Promise.resolve(false);
+    ansageStopp();
+    z.t0 = Date.now();
+    return new Promise((fertig) => {
+      let ws = null, ton = false, gelesen = false, vorbei = false, rest = 0;
+      const verbrauch = zaehler();
+      const uhr = setTimeout(() => { if (!ton) schluss("kein Ton"); }, ANSAGE_WARTEN);
+      const grenze = setTimeout(() => schluss("zu lange"), ANSAGE_GRENZE);
+      // grund "": read to the end. Anything else stops the sound at once.
+      function schluss(grund) {
+        if (vorbei) return;
+        vorbei = true; ansageEnde = null;
+        clearTimeout(uhr); clearTimeout(grenze); clearTimeout(rest);
+        if (ws) { try { ws.close(); } catch (e) {} }
+        if (grund) stille();
+        verbrauchSenden(verbrauch, true);                     // counted like a call
+        log("ansage.ende", { grund, ton, zeichen: text.length });
+        fertig(ton || grund === "abgebrochen");
+      }
+      ansageEnde = schluss;
+      (async () => {
+        const r = await window.Jarvis.api("/api/plugin/geminilive/start", {});
+        if (vorbei) return;
+        if (!r.ok) return schluss(r.fehler || "Start abgelehnt");
+        z.aussprache = aussprache(r);
+        const ctx = ausgabe();
+        await ctx.resume();                                   // stays pending while the browser blocks sound
+        if (vorbei) return;
+        ws = new WebSocket(WS + "?access_token=" + encodeURIComponent(r.token));
+        const hin = (obj) => ws.send(JSON.stringify(obj));
+        ws.onopen = () => hin({ setup: { model: "models/" + r.modell,
+          generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: r.stimme } } } },
+          systemInstruction: { parts: [{ text: VORLESER }] } } });
+        ws.onmessage = async (e) => {
+          let t = e.data;
+          if (t instanceof Blob) t = await t.text();
+          let m; try { m = JSON.parse(t); } catch (x) { return; }
+          if (vorbei) return;
+          verbrauch.nachricht(m);
+          if (gelesen) return;
+          if (m.setupComplete) hin({ clientContent: { turns: [{ role: "user", parts: [{ text: WOERTLICH + sprechbar(text) }] }], turnComplete: true } });
+          const c = m.serverContent;
+          if (!c) return;
+          for (const p of (c.modelTurn && c.modelTurn.parts) || []) {
+            const d = p.inlineData;
+            if (!d || !d.data || !/^audio\//.test(d.mimeType || "")) continue;
+            ton = true;
+            abspielen(d.data, Number(((d.mimeType || "").match(/rate=(\d+)/) || [])[1]) || 24000);
+          }
+          if (c.turnComplete) {                               // all sound is here: close, then let it play out
+            gelesen = true;
+            try { ws.close(); } catch (x) {}
+            rest = setTimeout(() => schluss(ton ? "" : "kein Ton"), Math.max(0, (z.naechste - ctx.currentTime) * 1000));
+          }
+        };
+        ws.onclose = (e) => { if (!gelesen) schluss("Verbindung beendet" + (e && e.reason ? ": " + e.reason : "")); };
+      })().catch((e) => schluss(e.message || String(e)));
+    });
+  }
+
   // ------------------------------------------------------------------ Gemini messages
   function transkript(wer, teil) {
     melden("transkript", { wer, teil, neu: !z.offen[wer] });
     z.offen[wer] = true;
   }
   function nachricht(m) {
+    z.verbrauch.nachricht(m);
     if (m.setupComplete) {
       // verloren_ms: microphone sound that came before Gemini was listening, davon_laut_ms: the part that was not quiet
       log("ws.setup-complete", { verloren_ms: (z.mess.weg || 0) * 40, davon_laut_ms: (z.mess.laut || 0) * 40 });
@@ -465,11 +613,18 @@
     if (m.toolCallCancellation) for (const id of m.toolCallCancellation.ids || []) { const a = z.laufend.get(id); if (a) a.abort(); }
     const c = m.serverContent;
     if (!c) return;
-    if (c.interrupted) { stille(); z.offen.jarvis = false; z.darf = false; z.eigen = 0; zustand("hoeren"); }
+    if (c.interrupted) {
+      if (z.quellen.length) log("mund.ton-abgebrochen", { grund: "Gemini meldet Unterbrechung", teile: z.quellen.length });
+      stille(); z.offen.jarvis = false; if (z.mund) torZu("unterbrochen"); z.eigen = 0; z.nachreich = null; zustand("hoeren");
+    }
     if (c.inputTranscription && c.inputTranscription.text) {
       einmal("transkript.erstes-gehoert");                     // only that it happened, never the words
       reagiert();
-      if (!z.offen.nutzer) z.gehoert = "";
+      if (!z.offen.nutzer) {
+        z.gehoert = "";
+        // a new turn of the user: what was still waiting for sound will not come any more
+        if (z.mund && z.darf && z.laufend.size === 0) torZu("neuer Turn des Nutzers");
+      }
       z.gehoert += c.inputTranscription.text; z.gehoertUm = Date.now();
       transkript("nutzer", c.inputTranscription.text);
     }
@@ -477,7 +632,12 @@
       const d = p.inlineData;
       if (d && d.data && /^audio\//.test(d.mimeType || "")) {
         const rate = Number(((d.mimeType || "").match(/rate=(\d+)/) || [])[1]) || 24000;
-        if (z.mund && !z.darf) { z.eigen += (d.data.length * 3 / 4) / 2 / rate; continue; }     // Gemini's own answer
+        if (z.mund && !z.darf) {                                       // Gemini's own answer
+          if (!z.eigen) log("mund.ton-verworfen", { grund: "Tor zu: weder antwort_holen noch ein Hinweis der App in diesem Turn" });
+          z.eigen += (d.data.length * 3 / 4) / 2 / rate; continue;
+        }
+        z.tonImTor = true; z.wartet = false;
+        if (z.letzte && z.letzte.ergebnis) z.letzte.gehoert = true;
         if (z.runde && z.runde.fertig && !z.runde.ton) {
           const r = z.runde, jetzt = Date.now();
           r.ton = true;
@@ -503,8 +663,14 @@
       }
       if (z.mund && z.laufend.size === 0) {
         const eigen = z.eigen > 0 && !z.darf;
-        z.darf = false;
-        if (eigen) selbstFragen();
+        if (z.darf && z.wartet && !z.tonImTor) {
+          log("mund.tor-bleibt", { grund: "Turn ohne Ton, die Antwort wartet noch auf ihren Ton" });
+        } else {
+          const gesprochen = z.tonImTor;
+          if (z.darf) torZu(gesprochen ? "Gemini hat gesprochen" : "Turn zu Ende");
+          if (z.nachreich && gesprochen) { z.nachreich.frei = true; if (z.nachreich.text !== null) nachreichen(); }
+          else if (eigen) selbstFragen();
+        }
       }
     }
   }
@@ -527,7 +693,8 @@
       art: r.art, schon_aufgelegt: nr !== z.anruf || undefined });
     if (nr !== z.anruf) return;
     if (!r.ok) throw Object.assign(new Error(r.fehler || "Start fehlgeschlagen"), { grund: r.art || "" });
-    z.sitzung = r.sitzung; z.bereit = false; z.mund = !!r.mund;
+    z.sitzung = r.sitzung; z.bereit = false; z.mund = !!r.mund; z.stimme = r.stimme || "";
+    z.aussprache = aussprache(r);
     z.mess["audio.erstes-gesendet"] = z.mess["audio.erstes-empfangen"] = false;
     const aufbau = Date.now();
     log("ws.aufbau");
@@ -577,11 +744,55 @@
     try { await verbinden(); } catch (e) { if (nr === z.anruf) ende(e.message, true, e.grund); }
   }
 
-  async function kostenMelden() {
+  // What Google counts (usageMetadata of the Live messages), by price class. It reports per turn; of several reports
+  // within one turn only the last one counts.
+  function zaehler() {
+    let offen = null, wartet = false, summe = null, gesehen = false;
+    const dazu = (art, n) => { if (n > 0) { summe = summe || {}; summe[art] = (summe[art] || 0) + n; } };
+    function buchen(u) {
+      // sorted by modality; what Google does not break down counts as `sonst`
+      const teil = (liste, gesamt, sonst, ende) => {
+        let drin = 0;
+        for (const d of liste || []) {
+          const art = d.modality === "AUDIO" ? "audio" : d.modality === "TEXT" ? "text" : ende === "_ein" ? "bild" : "text";
+          dazu(art + ende, d.tokenCount || 0); drin += d.tokenCount || 0;
+        }
+        dazu(sonst + ende, (gesamt || 0) - drin);
+      };
+      teil(u.promptTokensDetails, u.promptTokenCount, "audio", "_ein");
+      teil(u.toolUsePromptTokensDetails, u.toolUsePromptTokenCount, "text", "_ein");
+      teil(u.responseTokensDetails, u.responseTokenCount, "audio", "_aus");
+      dazu("text_aus", u.thoughtsTokenCount || 0);                     // thinking is billed as text output
+    }
+    return {
+      nachricht(m) {
+        const c = m.serverContent || {};
+        if (c.modelTurn || c.inputTranscription) wartet = false;
+        if (m.usageMetadata) {
+          gesehen = true;
+          if (wartet) { buchen(m.usageMetadata); wartet = false; } else offen = m.usageMetadata;
+        }
+        if (c.turnComplete) { if (offen) buchen(offen); else wartet = true; offen = null; }
+      },
+      // what has not been handed out yet; ende: also the report of a turn that never completed
+      holen(ende) {
+        if (ende && offen) { buchen(offen); offen = null; }
+        const s = summe; summe = null;
+        return s;
+      },
+      gesehen: () => gesehen,
+    };
+  }
+  // Sends the use since the last time to the server: tokens as soon as Google reports them, else seconds
+  function verbrauchSenden(zaehl, ende) {
     const s = z.sek; z.sek = { ein: 0, aus: 0, bild: 0 };
-    if (!s.ein && !s.aus && !s.bild) return;
-    const r = await window.Jarvis.api("/api/plugin/geminilive/kosten", s);
-    if (r.ok) { z.usd += r.usd || 0; melden("kosten", r.usd || z.usd ? "≈ " + (z.usd * 0.86).toFixed(3) + " € in diesem Gespräch" : "kostenloser Tarif"); }
+    const token = zaehl.holen(ende);
+    if (zaehl.gesehen() ? !token : !s.ein && !s.aus && !s.bild) return null;
+    return window.Jarvis.api("/api/plugin/geminilive/kosten", zaehl.gesehen() ? { token } : s);
+  }
+  async function kostenMelden(ende) {
+    const r = await verbrauchSenden(z.verbrauch, ende === true);
+    if (r && r.ok) { z.usd += r.usd || 0; melden("kosten", r.usd || z.usd ? "≈ " + (z.usd * 0.86).toFixed(3) + " € in diesem Gespräch" : "kostenloser Tarif"); }
   }
 
   async function start(opt) {
@@ -590,10 +801,11 @@
       if (mikro) mikro.schliessen();
       return log("start-ignoriert", { grund: "läuft schon", zustand: z.zustand });
     }
+    ansageStopp();                           // a call is more important than an announcement
     z.t0 = Date.now(); z.mess = {};
     z.uebernahme = mikro; z.puffer = null; z.vorab = 0; z.grenze = 0.05; z.lautZuletzt = 0;
-    z.gespraech = null; z.darf = false; z.eigen = 0; z.gehoert = ""; z.gehoertUm = 0; z.runde = null;
-    z.ersteFrage = String((opt && opt.frage) || "").trim(); z.letzte = null;
+    z.gespraech = null; z.darf = false; z.wartet = false; z.tonImTor = false; z.eigen = 0; z.gehoert = ""; z.gehoertUm = 0; z.runde = null; z.nachreich = null;
+    z.ersteFrage = String((opt && opt.frage) || "").trim(); z.letzte = null; z.verbrauch = zaehler();
     log("start", { weckruf: !!(opt && opt.weckruf) });
     const nr = ++z.anruf;
     z.an = true; z.versuche = 0; z.handle = null; z.usd = 0; z.offen.nutzer = z.offen.jarvis = false;
@@ -624,7 +836,7 @@
     for (const a of z.laufend.values()) a.abort();
     cancelAnimationFrame(z.bildRahmen);
     melden("pegel", { ein: 0, aus: 0 });
-    clearInterval(z.kostenTimer); kostenMelden();
+    clearInterval(z.kostenTimer); kostenMelden(true);
     if (z.stumm) { z.stumm = false; melden("stumm", false); }
     zustand("aus");
     melden("ende", { text: text || "", fehler: !!fehler, grund: grund || "" });
@@ -633,7 +845,7 @@
   window.addEventListener("beforeunload", () => ende());
 
   window.JarvisLive = {                       // aktiv() also lets the room watcher stay quiet during a Live call
-    on, start, stop: (text) => ende(text), stummSchalten, bildUmschalten, sagen,
-    aktiv: () => z.an, stumm: () => z.stumm, mund: () => z.mund, gehirn: null,
+    on, start, stop: (text) => ende(text), stummSchalten, bildUmschalten, sagen, ansage, ansageStopp,
+    aktiv: () => z.an, stumm: () => z.stumm, mund: () => z.mund, stimme: () => z.stimme, gehirn: null,
   };
 })();

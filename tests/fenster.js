@@ -18,6 +18,15 @@ assert.strictEqual(ziel("gemini", ""), "Cloud");
 assert.strictEqual(w.Jarvis.cloudZiel({ anbieter: "claude", modell: "claude-x" }, undefined), "claude-x");
 console.log("ok: cloud target by favourite name");
 
+// costs: the line under the big number says where it comes from, the provider's dollars behind it
+const eur = (v) => v.toFixed(2).replace(".", ",") + " €";
+const quelle = (s) => w.Jarvis.kostenQuelle(s, eur);
+assert.strictEqual(quelle({ abrechnung: false, usd: null }), "gesamt · von Jarvis geschätzt");
+assert.strictEqual(quelle({ abrechnung: true, usd: 0.043354, rest_geschaetzt: 0 }), "gesamt · OpenRouter laut Abrechnung (0,04 $)");
+assert.strictEqual(quelle({ abrechnung: true, usd: 0.001, rest_geschaetzt: 0.5 }),
+  "gesamt · OpenRouter laut Abrechnung (< 0,01 $) · davon 0,50 € geschätzt");
+console.log("ok: source of the cost total");
+
 const HOEHEN = { uhr: 100, ki: 230, kosten: 230, system: 320, wetter: 110, gedaechtnis: 140 };
 const alle = (orte) => Object.keys(HOEHEN).map((id) => ({ id, voll: HOEHEN[id], kurz: 40, ort: (orte || {})[id] }));
 const flaeche = (breite, hoehe, spalten) => ({ breite, hoehe, oben: 80, fenster: 232, spalten });

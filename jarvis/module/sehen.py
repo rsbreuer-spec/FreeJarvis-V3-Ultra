@@ -238,7 +238,7 @@ class Sehen(object):
                                       kopf={"Authorization": "Bearer " + key} if key else None)
                 text = (((j.get("choices") or [{}])[0] or {}).get("message") or {}).get("content") or ""
                 u = j.get("usage") or {}
-                z = {"ein": u.get("prompt_tokens") or 0, "aus": u.get("completion_tokens") or 0}
+                z = dict(zip(("ein", "aus"), anbieter.verbrauch_openai(u, a)))
             else:
                 body = {"model": modell, "stream": False, "messages": [{"role": "user", "content": frage, "images": [b64]}]}
                 if s.get("ollama_halten"):

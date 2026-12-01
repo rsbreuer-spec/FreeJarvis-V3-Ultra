@@ -193,7 +193,7 @@
   // ---------- "Siehst du mich?": the local chat AI asked for one picture. It comes from the running room watcher (no
   // second camera access) and goes to the local vision AI only; the server checks that again ("nachfrage").
   async function selbstSchauen(e) {
-    const f = window.JarvisWaechter ? window.JarvisWaechter.foto() : { grund: "Der Raumwächter läuft auf dieser Seite nicht" };
+    const f = window.JarvisWaechter ? await window.JarvisWaechter.foto() : { grund: "Der Raumwächter läuft auf dieser Seite nicht" };
     const daten = { quelle: "kamera", frage: e.frage || "", nachfrage: true, gespraech: e.gespraech };
     if (f.bild) {
       daten.bild = f.bild;

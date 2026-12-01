@@ -19,7 +19,9 @@ from jarvis.ki import privat, werkzeugruf
 from jarvis.ki.prompt import aktives_profil
 from jarvis.kern import netz, protokoll, sicherheit
 from jarvis.kern.einstellungen import Option
+from jarvis.module.kosten import PREISE_LIVE
 from jarvis.module.gedaechtnis import VERBOTEN_RE, profil_notizen
+from jarvis.module.stimme import aussprache_paare
 
 NAME = "geminilive"
 TITEL = "Gemini Live"
@@ -86,8 +88,9 @@ OPTIONEN = [
            "Zahl offener Aufgaben (ohne Aufgabentexte, höchstens etwa 1500 Zeichen). Braucht das Plugin „Claude Code "
            "& Projekte“ mit eingestelltem Projektordner."),
     Option("geminilive_kostenlos", "bool", True, G, "Kostenloser Tarif",
-           "An: Dein Schlüssel nutzt den kostenlosen Tarif von AI Studio, es wird nichts gebucht. "
-           "Aus: Jarvis bucht geschätzte Kosten (Eingabe 0,005 $/Min, Ausgabe 0,018 $/Min, Bild 0,002 $/Min)."),
+           "An: Dein Schlüssel nutzt den kostenlosen Tarif von AI Studio, für Gemini (Chat und Live) wird nichts "
+           "gebucht. Im bezahlten Tarif ausschalten: Dann schätzt Jarvis die Kosten aus den Token, die Google meldet, "
+           "mit den Listenpreisen."),
 ]
 
 TOKEN_URL = "https://generativelanguage.googleapis.com/v1beta/auth_tokens"   # overridden in tests
@@ -331,10 +334,11 @@ class Sitzungen(object):
     def __init__(self, app):
         self.app, self.sperre, self.liste = app, threading.Lock(), {}
 
-    def neu(self, s):
+    def neu(self, s, am_pc=False):
         sid = uuid.uuid4().hex
         ordner = os.path.join(self.app.daten, "arbeit", time.strftime("%Y-%m-%d_%H%M") + "_live")
         ktx = schleife.Kontext(self.app, s, lambda obj: None, True, ordner)
+        ktx.nutzer_am_pc = am_pc          # tools only the user at this PC may use (raumkamera)
         lauf = schleife.Lauf(self.app, s, "gemini", s.get("geminilive_modell"), ktx.senden, ktx, {}, threading.Event(), [])
         with self.sperre:
             if len(self.liste) >= MAX_SITZUNGEN:
@@ -505,12 +509,13 @@ def einrichten(app):
             diagnose.server("server.start-antwort", gesamt_ms=dauer(), gehirn="modell")
             return {"ok": True, "token": token, "sitzung": sid if isinstance(sid, str) and ID_RE.match(sid) else uuid.uuid4().hex,
                     "modell": s.get("geminilive_modell"), "stimme": s.get("geminilive_stimme"),
-                    "anweisung": MUND.format(name=name), "werkzeuge": [MUND_WERKZEUG], "name": name, "mund": True}
+                    "anweisung": MUND.format(name=name), "werkzeuge": [MUND_WERKZEUG], "name": name, "mund": True,
+                    "aussprache": aussprache_paare(s.get("aussprache"))}
         e = sitzungen.holen(sid) if isinstance(sid, str) else None
         if e:
             lauf = e["lauf"]
         else:
-            sid, lauf = sitzungen.neu(s)
+            sid, lauf = sitzungen.neu(s, a.geraet is None)
         werkzeuge = []
         if s.get("geminilive_werkzeuge"):
             werkzeuge = [{"name": w["name"], "description": w["beschreibung"], "parameters": _gross(w["parameter"])}
@@ -540,13 +545,21 @@ def einrichten(app):
         k = app.dienste.get("kosten")
         if not k or s.get("geminilive_kostenlos"):
             return {"ok": True, "usd": 0}
-        usd = 0.0
-        for teil, preis in USD_MIN.items():
-            sek = a.daten.get(teil)
-            if isinstance(sek, (int, float)) and 0 < sek < 3600:
-                usd += sek / 60.0 * preis
+        usd, ein, aus = 0.0, 0, 0
+        token = a.daten.get("token")
+        if isinstance(token, dict):                        # what Google reported (usageMetadata), by price class
+            for art, preis in PREISE_LIVE.items():
+                n = token.get(art)
+                if isinstance(n, int) and not isinstance(n, bool) and 0 < n < 10_000_000:
+                    usd += n * preis / 1e6
+                    ein, aus = (ein + n, aus) if art.endswith("_ein") else (ein, aus + n)
+        else:                                              # no report: seconds of sound and pictures
+            for teil, preis in USD_MIN.items():
+                sek = a.daten.get(teil)
+                if isinstance(sek, (int, float)) and 0 < sek < 3600:
+                    usd += sek / 60.0 * preis
         if usd:
-            k.buchen_fest("gemini", s.get("geminilive_modell"), round(usd, 6), True)
+            k.buchen_fest("gemini", s.get("geminilive_modell"), round(usd, 6), True, ein, aus)
         return {"ok": True, "usd": round(usd, 6)}
 
     def diagnose_log(a):

@@ -24,7 +24,7 @@ def _modul():
 
 
 class AnwesenheitTest(ServerTest):
-    module = ("system", "kosten")
+    module = ("system", "kosten", "gesicht", "chat")
 
     @classmethod
     def setUpClass(cls):
@@ -47,6 +47,7 @@ class AnwesenheitTest(ServerTest):
         self.an.gesehen.clear()
         self.an.da = False
         self.an.unbekannt_zuletzt = 0
+        self.an.modus_setzen("waechter", "knopf")
 
     def test_aus_heisst_nichts(self):
         self.app.einstellungen.aendern({"anwesenheit_an": False})
@@ -107,6 +108,106 @@ class AnwesenheitTest(ServerTest):
             self.assertEqual(aufrufe, ["laden", "frei"])
         finally:
             del self.app.dienste["lokalki"]
+
+    def test_ohne_gespeicherten_zustand_privat(self):
+        os.remove(self.an.pfad)
+        neu = self.m.Anwesenheit(self.app)
+        self.assertEqual((neu.modus, neu.nr), ("privat", 0))
+
+    def test_zustand_bleibt_ueber_neustarts(self):
+        for modus in ("waechter", "privat"):
+            _, _, j = self.post("/api/plugin/anwesenheit/modus", {"modus": modus})
+            self.assertEqual((j["ok"], j["modus"], j["grund"]), (True, modus, "knopf"))
+            neu = self.m.Anwesenheit(self.app)                      # as after a restart of Jarvis
+            self.assertEqual((neu.modus, neu.nr), (modus, j["nr"]))
+            neu.gesehen_melden("Ralph")                             # writing the sightings keeps the state
+            self.assertEqual(self.m.Anwesenheit(self.app).modus, modus)
+
+    def test_jede_aenderung_zaehlt(self):
+        a = self.an.modus_setzen("privat", "knopf")
+        b = self.an.modus_setzen("privat", "sprache")
+        self.assertGreater(b["nr"], a["nr"])
+        _, _, j = self.get("/api/plugin/anwesenheit/modus")
+        self.assertEqual((j["modus"], j["nr"], j["grund"]), ("privat", b["nr"], "sprache"))
+
+    def test_modus_route_prueft(self):
+        s, _, _ = self.post("/api/plugin/anwesenheit/modus", {"modus": "an"})
+        self.assertEqual(s, 400)
+        self.app.einstellungen.aendern({"anwesenheit_an": False})
+        s, _, _ = self.post("/api/plugin/anwesenheit/modus", {"modus": "waechter"})
+        self.assertEqual(s, 409)
+        s, _, _ = self.post("/api/plugin/anwesenheit/modus", {"modus": "privat"})
+        self.assertEqual(s, 200)
+
+    def test_privat_heisst_der_waechter_schaut_nicht(self):
+        self.an.modus_setzen("privat", "knopf")
+        s, _, _ = self.post("/api/plugin/anwesenheit/gesehen", {"name": "Ralph"})
+        self.assertEqual(s, 409)
+        self.assertEqual(self.an.gesehen, {})
+        _, _, j = self.get("/api/plugin/anwesenheit/status")
+        self.assertEqual((j["modus"], j["da"]), ("privat", True))    # the wake word must not go deaf
+
+    def test_sprachbefehle(self):
+        erwartet = {
+            "waechter": ["Wächter an", "Jarvis, Wächter an!", "Hey Jarvis, schalte den Wächter bitte ein.",
+                         "Raumwächter an", "Raum-Wächter einschalten", "Mach den Wächter an", "Privatmodus aus",
+                         "Starte den Wächter", "Wächter an, Jarvis"],
+            "privat": ["Privatmodus", "Privat-Modus an", "Jarvis, Privatmodus.", "Wächter aus", "Geh in den Privatmodus",
+                       "Schalt mal den Wächter aus", "Schalte den Privatmodus ein", "Wächtermodus aus"],
+            None: ["Wächter nicht an", "Ist der Wächter an?", "Systemwächter aus", "Was macht der Privatmodus?",
+                   "Wächter an und Licht aus", "Erzähl mir vom Wächter", "Licht aus", "privat", ""],
+        }
+        for modus, saetze in erwartet.items():
+            for satz in saetze:
+                self.assertEqual(self.m.sprachbefehl(satz), modus, satz)
+
+    def test_befehl_schaltet_und_antwortet(self):
+        self.app.einstellungen.aendern({"gesicht_an": True})
+        self.assertEqual(self.an.befehl("Privatmodus"), "Privatmodus ist an.")
+        self.assertEqual((self.an.modus, self.an.grund), ("privat", "sprache"))
+        self.assertEqual(self.an.befehl("Wächter an"), "Wächter ist an.")
+        self.assertEqual(self.an.modus, "waechter")
+        self.assertIsNone(self.an.befehl("Wie spät ist es?"))
+        self.an.modus_setzen("privat", "knopf")
+        self.app.einstellungen.aendern({"anwesenheit_an": False})
+        self.assertIn("in den Einstellungen aus", self.an.befehl("Wächter an"))
+        self.assertEqual(self.an.modus, "privat")
+
+    def test_chat_befehl_nur_an_diesem_pc(self):
+        from jarvis.module import chat
+        self.app.einstellungen.aendern({"gesicht_an": True})
+        gespraeche = chat.Gespraeche(self.app)
+        for am_pc, modus in ((True, "privat"), (False, "waechter")):
+            self.an.modus_setzen("waechter", "knopf")
+            ereignisse = []
+            with mock.patch.object(chat.anbieter, "modell_waehlen", side_effect=RuntimeError("no AI in this test")):
+                try:
+                    chat.gespraech_fuehren(self.app, gespraeche, gespraeche.neu(), "Privatmodus", False,
+                                           ereignisse.append, am_pc=am_pc)
+                except RuntimeError:
+                    pass
+            self.assertEqual(self.an.modus, modus, am_pc)
+            self.assertEqual(any(e.get("text") == "Privatmodus ist an." for e in ereignisse), am_pc)
+
+    def test_werkzeug_nur_fuer_den_nutzer_am_pc(self):
+        from jarvis.agenten.werkzeuge import REGISTER, WerkzeugFehler
+        from types import SimpleNamespace as Lage
+        w = REGISTER["raumkamera"]
+        self.app.einstellungen.aendern({"gesicht_an": True})
+        am_pc = Lage(app=self.app, nutzer_am_pc=True, fremd=False)
+        # the tool in REGISTER belongs to whichever app loaded the plugin first: it asks the context's app
+        self.assertTrue(w.verfuegbar(am_pc))
+        for sonst in (Lage(app=self.app, fremd=False), Lage(app=self.app, nutzer_am_pc=False, fremd=False)):
+            self.assertFalse(w.verfuegbar(sonst))                    # missions, bots, workflows, paired devices
+            self.assertRaises(WerkzeugFehler, w.funktion, sonst, {"modus": "waechter"})
+        self.an.modus_setzen("privat", "knopf")
+        am_pc.fremd = True
+        self.assertRaises(WerkzeugFehler, w.funktion, am_pc, {"modus": "waechter"})
+        self.assertEqual(self.an.modus, "privat")
+        am_pc.fremd = False
+        self.assertEqual(w.funktion(am_pc, {"modus": "Wächter"}), "Wächter ist an.")
+        self.assertEqual(w.funktion(am_pc, {"modus": "privat"}), "Privatmodus ist an.")
+        self.assertRaises(WerkzeugFehler, w.funktion, am_pc, {"modus": "aus"})
 
     def test_briefing_mit_kosten(self):
         self.app.einstellungen.aendern({"anwesenheit_briefing": True})

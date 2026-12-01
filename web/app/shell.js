@@ -93,7 +93,7 @@
   // a voice called by name (kern/chat.js) speaks instead of the chosen one until the conversation pauses
   window.addEventListener("jarvis-stimme-zuruf", (e) => {
     const s = (e.detail || {}).stimme;
-    wer.zuruf = s === "jette" ? "Jette" : s === "anton" ? "Anton" : "";
+    wer.zuruf = s === "jette" ? "Jette" : s === "anton" ? "Anton" : s === "flash" ? "Gemini Flash" : "";
     werZeigen();
   });
   function werZeigen() {
@@ -127,22 +127,30 @@
   }
 
   // The voice list next to the model list: which voice Jarvis speaks with. Every entry writes existing settings:
-  // "stimme" and "phonon_stimme", "sprachmodus" (plugin geminilive: a Live call or the classic path for the microphone
-  // button) and "ersatz_stimme_lokal" (module hoeren). live: the status of the plugin, or null without it. Pure, so it
-  // can be tested without a browser (tests/stimmwahl.js).
-  const ANDERE_STIMME = { elevenlabs: "ElevenLabs", piper: "Piper (lokal)", aus: "Stimme aus" };
+  // "stimme" (with "phonon_stimme"; "gemini" speaks with the voice set as "gemini_tts_stimme"), "sprachmodus" (plugin
+  // geminilive: a Live call or the classic path for the microphone button) and "ersatz_stimme_lokal" (module hoeren).
+  // live: the status of the plugin, or null without it. Pure, so it can be tested without a browser
+  // (tests/stimmwahl.js).
+  const ANDERE_STIMME = { elevenlabs: "ElevenLabs", piper: "Piper (lokal)", gemini: "Gemini Flash", aus: "Stimme aus" };
   J.stimmEintraege = function (w, live) {
     const plugin = "sprachmodus" in w;                      // plugin geminilive is on
     const alt = !("ersatz_stimme_lokal" in w);              // a server that was started before that setting existed
     const eintraege = [];
     if (plugin && live) {
       eintraege.push({ wert: "live", mund: w.geminilive_stimme, text: "Gemini Live (" + w.geminilive_stimme + ")" + (live.bereit ? "" : " – nicht verfügbar"),
-        gesperrt: !live.bereit, tipp: live.grund || "Stimme aus der Cloud; Ansagen und Rückfall: Phonon Anton",
+        gesperrt: !live.bereit, tipp: live.grund || "Stimme aus der Cloud, auch für die Begrüßung; Rückfall: Phonon Anton",
         werte: { sprachmodus: "gemini_live", stimme: "phonon", phonon_stimme: "anton" } });
     }
     for (const [id, name] of [["anton", "Anton"], ["jette", "Jette"]]) {
       eintraege.push({ wert: id, mund: name, text: "Phonon · " + name, tipp: "Stimme auf diesem PC",
         werte: { stimme: "phonon", phonon_stimme: id } });
+    }
+    const flash = "gemini_tts_stimme" in w;                 // not on a server started before this voice existed
+    if (flash) {
+      eintraege.push({ wert: "gemini", mund: "Gemini Flash " + w.gemini_tts_stimme, gesperrt: !!w.strikt_lokal,
+        text: "Gemini Flash · " + w.gemini_tts_stimme + (w.strikt_lokal ? " – nicht bei „Strikt lokal“" : ""),
+        tipp: "Stimme aus der Cloud: der Antworttext geht an Google. Fällt sie aus, liest Phonon.",
+        werte: { stimme: "gemini" } });
     }
     // such a server reads with the local voice instead of the browser voice while the fallback voice is on
     const nochNicht = alt && !!w.ersatz_an;
@@ -154,6 +162,7 @@
     }
     const lokalStattBrowser = !!w.ersatz_an && w.ersatz_stimme_lokal !== false;
     const gewaehlt = live && live.modus === "gemini_live" ? "live" : w.stimme === "phonon" ? w.phonon_stimme
+      : w.stimme === "gemini" && flash ? "gemini"
       : w.stimme === "browser" && !lokalStattBrowser ? "browser" : "";
     const zusatz = gewaehlt ? "" : ANDERE_STIMME[w.stimme] || "lokal (Ersatz-Stimme)";
     const mund = gewaehlt ? eintraege.find((e) => e.wert === gewaehlt).mund : w.stimme === "aus" ? "" : zusatz;

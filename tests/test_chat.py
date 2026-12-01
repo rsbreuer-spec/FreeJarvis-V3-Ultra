@@ -39,6 +39,7 @@ class ChatBasis(ServerTest):
         self.ki.antwort = "Hallo Welt"
         self.ki.antworten = {}
         self.ki.folge = {}
+        self.ki.ablehnen = {}
         anbieter.cache_leeren()
         self.app.dienste["wetter"].cache.clear()
         self.app.dienste["bots"].speichern([])
