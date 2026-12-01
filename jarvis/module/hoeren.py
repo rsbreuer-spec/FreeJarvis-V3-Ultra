@@ -60,8 +60,8 @@ OPTIONEN = [
 ]
 
 PROGRAMME = ("whisper-server", "whisper-server.exe")
-MAX_AUDIO = 3_000_000           # bytes of WAV: 25 s at up to 48 kHz mono
-MIN_SEKUNDEN, MAX_SEKUNDEN = 0.2, 30.0
+MAX_AUDIO = 3_000_000           # bytes of WAV: 60 s at up to 24 kHz mono (the page records at 16 kHz)
+MIN_SEKUNDEN, MAX_SEKUNDEN = 0.2, 60.0
 STILL = 60                      # average level (of 32767) below which a clip holds no speech
 KURZ = 14.0                     # up to this length Whisper only looks at the first 15 s: twice as fast
 START_ZEIT = 60
