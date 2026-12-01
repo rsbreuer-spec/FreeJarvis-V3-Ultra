@@ -61,14 +61,20 @@ class Fall(ServerTest):
             if os.path.exists(p):
                 os.remove(p)
         self.claude = tempfile.mkdtemp(prefix="leitstand-claude-")       # never the real ~/.claude
-        self.ls = self.modul.Leitstand(self.app, claude_ordner=self.claude)
-        self.ls.suche.PAUSE_S = 0
+        self.ls = self.modul.Leitstand(self.app, claude_ordner=self.claude, app_ordner=[])
+        self.ls.suche.PAUSE_S = self.ls.leiste.PAUSE_S = 0
         self.app.dienste["leitstand"] = self.ls
         self.key = self.ls.schluessel.neu("claude-code", time.time())
         self.ordner = tempfile.mkdtemp(prefix="leitstand-nutzer-")       # key file and buffer of the "user"
         self.url = "http://127.0.0.1:%d/api/plugin/leitstand/meldung" % self.port
+        # the "user's" folders of these tests lie in Temp, which the Leitstand never counts as a project
+        echt, eigen = self.modul.ist_wegwerf, os.path.normcase(self.ordner)
+        self.wegwerf = mock.patch.object(self.modul, "ist_wegwerf",
+                                         lambda o: echt(o) and not os.path.normcase(o or "").startswith(eigen))
+        self.wegwerf.start()
 
     def tearDown(self):
+        self.wegwerf.stop()
         shutil.rmtree(self.ordner, ignore_errors=True)
         shutil.rmtree(self.claude, ignore_errors=True)
 
@@ -295,7 +301,8 @@ class Melder(Fall):
 
     def lauf(self, args, eingabe="", **env):
         return subprocess.run([sys.executable, "-I", os.path.join(PAKET, args[0])] + args[1:], input=eingabe,
-                              capture_output=True, text=True, encoding="utf-8", env=self.env(**env), timeout=60)
+                              capture_output=True, text=True, encoding="utf-8", env=self.env(**env), timeout=60,
+                              cwd=self.ordner)
 
     def test_mcp_ueber_stdio(self):
         zeilen = [

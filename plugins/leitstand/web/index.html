@@ -1,0 +1,39 @@
+<!doctype html>
+<!-- Leitstand plugin for Project FreeJarvis (Project FreeJarvis © Max Kröner, PolyForm Noncommercial 1.0.0) -->
+<html lang="de" data-schema="dunkel">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project FreeJarvis · Leitstand</title>
+<link rel="stylesheet" href="/kern/design.css">
+<link rel="stylesheet" href="/app/seite.css">
+<link rel="stylesheet" href="/plugins/leitstand/web/leitstand.css">
+<script src="/kern/jarvis.js" defer></script>
+<script src="/app/shell.js" defer></script>
+<script src="/plugins/leitstand/web/ansicht.js" defer></script>
+<script src="/plugins/leitstand/web/seite.js" defer></script>
+</head>
+<body class="ls-seite">
+<header class="seitenkopf glas">
+  <a class="zurueck" href="/">← Zentrale</a>
+  <h1>Leitstand</h1>
+  <div id="zaehler" class="ls-zaehler rechts"></div>
+</header>
+<main class="ls-ansicht ls-voll">
+  <div class="ls-leiste">
+    <div id="filter" class="ls-filter" role="group" aria-label="Filter">
+      <button type="button" class="knopf klein leer" data-filter="alle">Alle</button>
+      <button type="button" class="knopf klein leer" data-filter="dich">Braucht dich</button>
+      <button type="button" class="knopf klein leer" data-filter="aktiv">Aktiv</button>
+      <button type="button" class="knopf klein leer" data-filter="ruhend">Ruhend</button>
+    </div>
+    <input id="suche" type="search" placeholder="Projekt oder Session suchen" aria-label="Projekt oder Session suchen" maxlength="60">
+    <button id="alle-auf" type="button" class="knopf klein leer">Alle aufklappen</button>
+    <button id="alle-zu" type="button" class="knopf klein leer">Alle zuklappen</button>
+  </div>
+  <section id="gebraucht" class="ls-gebraucht" aria-label="Hier wirst du gebraucht" hidden></section>
+  <p id="leer" class="ls-leer leise" hidden></p>
+  <div id="projekte" class="ls-projekte"></div>
+</main>
+</body>
+</html>

@@ -1,15 +1,17 @@
-/* Run by test_leitstand.py with node: the Leitstand in the Zentrale (plugins/leitstand/web/leitstand.js) on a tiny fake
-   page. Dock entry with counter, the strip „Hier wirst du gebraucht“, project cards with sessions as rows, older
-   sessions and resting projects folded, search, tool bots that come and go, the reason when nothing is to be seen,
-   and every text only as textContent. */
+/* Run by test_leitstand.py with node: the Leitstand on tiny fake pages. In the Zentrale (web/ansicht.js +
+   web/leitstand.js): dock entry with counter, tool bots that come and go, the short view with counters, the strip
+   „Hier wirst du gebraucht“ and the way to the page. On the page (web/ansicht.js + web/seite.js): every project as a
+   folding card with sessions as rows, the fold state kept over a redraw, filter and search. Every text only as
+   textContent. */
 "use strict";
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 
-const code = fs.readFileSync(path.join(__dirname, "..", "plugins", "leitstand", "web", "leitstand.js"), "utf8");
-assert(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(code), "only textContent");
+const lesen = (n) => fs.readFileSync(path.join(__dirname, "..", "plugins", "leitstand", "web", n), "utf8");
+const code = lesen("leitstand.js"), ansicht = lesen("ansicht.js"), seite = lesen("seite.js");
+for (const c of [code, ansicht, seite]) assert(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(c), "only textContent");
 const tick = () => new Promise((r) => setImmediate(r));
 
 class El {
@@ -55,30 +57,54 @@ const sitzung = (id, zustand, mehr) => Object.assign({ id, werkzeug: "claude-cod
 const BOESE = "<img src=x onerror=alert(1)>";
 const status = (projekte, mehr) => Object.assign({ ok: true, an: true, bots: false, stand: Math.random(), offen: 0, wartend: 0,
   arbeitend: 0, verbunden: true, gebraucht: [], hinweis: null, projekte }, mehr);
+const VIEL = () => status([
+  projekt("Shop", { braucht_dich: true, aktiv: true,
+    sitzungen: [sitzung("claude-code/a", "wartet", { titel: BOESE, grund: "Freigabe für Bash" }),
+      sitzung("codex/b", "arbeitet", { werkzeug: "codex", name: "Codex", eigener_titel: false, titel: "Session seit 08:10", aufgabe: "Login reparieren", naechste: ["Tests schreiben"] }),
+      sitzung("claude-code/c", "aktiv")],
+    aeltere: [sitzung("claude-code/alt", "ruht", { titel: "Alte Session" })],
+    entscheidungen: [{ id: "e1", werkzeug: "Codex", frage: "Merge nach main?", optionen: ["Ja", "Nein"], zeit: "10:01" }],
+    pruefungen: [{ art: "Tests", einig: false, zeit: "10:02", eintraege: [{ werkzeug: "Claude Code", ergebnis: "bestanden", details: "812 grün", zeit: "10:02" }, { werkzeug: "Codex", ergebnis: "fehlgeschlagen", details: "", zeit: "10:03" }] }],
+    verlauf: [{ zeit: "10:00", werkzeug: "Codex", art: "start", text: "Login reparieren", nachgereicht: false }] }),
+  projekt("Ruhig", { sitzungen: [sitzung("claude-code/d", "fertig", { zusammenfassung: "Erledigt." })] }),
+  projekt("Uralt", { ruhig: true, zeit: "28.11. 10:00", aeltere: [sitzung("claude-code/e", "ruht")] }),
+], { offen: 1, wartend: 1, arbeitend: 2, bots: true, gebraucht: [
+  { art: "wartet", projekt: "Shop", titel: BOESE, sitzung: "claude-code/a", zeit: "10:00", werkzeug: "Claude Code", grund: "Freigabe für Bash" },
+  { art: "entscheidung", projekt: "Shop", titel: "Session seit 08:10", sitzung: "codex/b", zeit: "10:01", id: "e1", werkzeug: "Codex", frage: "Merge nach main?", optionen: ["Ja", "Nein"] }] });
 
-(async () => {
-  const dock = new El("nav", { class: "dock" });
-  const einst = new El("a", { href: "/einstellungen.html" });
-  dock.append(new El("button", { "data-ziel": "chat" }), einst);
-  const page = { reply: status([]), widgets: {}, shown: [], bots: [], removed: [], calls: [], timer: null };
+function fakeJ(page) {
   const J = {
     api: async (pfad, daten) => { page.calls.push([pfad, daten]); return pfad.endsWith("/erledigt") ? { ok: true } : page.reply; },
     el: (tag, attrs, t) => { const e = new El(tag, attrs); if (t !== undefined) e.textContent = t; return e; },
     icon: (n) => new El("svg", { class: "ic", "data-icon": n }),
     mitIcon: (tag, attrs, n, t) => { const e = new El(tag, attrs); e.appendChild(new El("svg", { "data-icon": n })); if (t) e.appendChild(J.el("span", {}, t)); return e; },
     toast: () => {},
+  };
+  return J;
+}
+
+(async () => {
+  // ------------------------------------------------------------------ the Zentrale: dock, bots, short view
+  const dock = new El("nav", { class: "dock" });
+  const einst = new El("a", { href: "/einstellungen.html" });
+  dock.append(new El("button", { "data-ziel": "chat" }), einst);
+  const page = { reply: status([]), widgets: {}, shown: [], bots: [], removed: [], calls: [], timer: null };
+  const J = Object.assign(fakeJ(page), {
     widgetAnmelden: (id, titel, fn, o) => { page.widgets[id] = { fn, o }; },
     widgetZeigen: (id, neben) => { page.shown.push(id); page.neben = neben; },
     botAnmelden: (o) => { const b = { o, s: null, setzen(s) { this.s = s; }, entfernen() { page.removed.push(o.id); } }; page.bots.push(b); return b; },
-  };
+  });
   const store = new Map();
-  vm.runInNewContext(code, {
-    window: { Jarvis: J }, JSON, Math, Date, Set, Map, String, innerHeight: 900,
+  const ctx = {
+    window: { Jarvis: J }, JSON, Math, Date, Set, Map, String, Object, innerHeight: 900,
     document: { hidden: false, head: { appendChild() {} }, createTextNode: text,
       querySelector: (s) => (s === ".dock" ? dock : null) },
     localStorage: { getItem: (k) => store.get(k) || null, setItem: (k, v) => store.set(k, v) },
     setInterval: (fn) => { page.timer = fn; return 1; }, clearInterval: () => {},
-  });
+  };
+  vm.createContext(ctx);
+  vm.runInContext(ansicht, ctx);
+  vm.runInContext(code, ctx);
   await tick();
 
   // dock entry: before the settings, with a hidden counter
@@ -91,19 +117,7 @@ const status = (projekte, mehr) => Object.assign({ ok: true, an: true, bots: fal
   assert.deepStrictEqual(page.shown, ["leitstand"]);
   assert.strictEqual(JSON.stringify(page.neben), JSON.stringify({ x: 624, y: 168, r: 24 }), "opens beside the dock entry, high up");
 
-  // news: a waiting session and an open decision; the order is the server's
-  page.reply = status([
-    projekt("Shop", { braucht_dich: true, aktiv: true,
-      sitzungen: [sitzung("claude-code/a", "wartet", { titel: BOESE, grund: "Freigabe für Bash" }),
-        sitzung("codex/b", "arbeitet", { werkzeug: "codex", name: "Codex", eigener_titel: false, titel: "Session seit 08:10", aufgabe: "Login reparieren", naechste: ["Tests schreiben"] }),
-        sitzung("claude-code/c", "aktiv")],
-      aeltere: [sitzung("claude-code/alt", "ruht", { titel: "Alte Session" })],
-      pruefungen: [{ art: "Tests", einig: false, zeit: "10:02", eintraege: [{ werkzeug: "Claude Code", ergebnis: "bestanden", details: "812 grün", zeit: "10:02" }, { werkzeug: "Codex", ergebnis: "fehlgeschlagen", details: "", zeit: "10:03" }] }] }),
-    projekt("Ruhig", { sitzungen: [sitzung("claude-code/d", "fertig", { zusammenfassung: "Erledigt." })] }),
-    projekt("Uralt", { ruhig: true, aeltere: [sitzung("claude-code/e", "ruht")] }),
-  ], { offen: 1, wartend: 1, arbeitend: 2, bots: true, gebraucht: [
-    { art: "wartet", projekt: "Shop", titel: BOESE, sitzung: "claude-code/a", zeit: "10:00", werkzeug: "Claude Code", grund: "Freigabe für Bash" },
-    { art: "entscheidung", projekt: "Shop", titel: "Session seit 08:10", sitzung: "codex/b", zeit: "10:01", id: "e1", werkzeug: "Codex", frage: "Merge nach main?", optionen: ["Ja", "Nein"] }] });
+  page.reply = VIEL();
   await page.timer(); await tick();
   const zahl = knopf.querySelector(".ls-zahl");
   assert(!zahl.hidden);
@@ -115,57 +129,32 @@ const status = (projekte, mehr) => Object.assign({ ok: true, an: true, bots: fal
   assert.strictEqual(page.bots.find((b) => b.o.id === "plugin:leitstand:claude-code/a").s.punkt, "#ffc65d");
   assert.strictEqual(page.bots.find((b) => b.o.id === "plugin:leitstand:codex/b").s.punkt, "");
 
-  // window: the strip first, then the cards; foreign text only as text
+  // the short view: counters, the strip and the way to the page; no project cards here
   const box = new El("div"), ctl = new AbortController();
   page.widgets.leitstand.fn(box, { signal: ctl.signal, jede() {} });
   await tick();
+  assert(box.classList.contains("ls-ansicht"));
+  assert(box.querySelector(".ls-zaehler").textContent.includes("Projekte"));
+  assert(box.querySelector(".ls-zaehler").textContent.startsWith("1 wartet"));
   const strip = box.querySelector(".ls-gebraucht");
   assert(!strip.hidden);
-  assert(box.children.indexOf(strip) < box.children.indexOf(box.querySelector(".ls-projekte")), "the strip above the cards");
   assert.strictEqual(strip.querySelectorAll(".ls-bedarf").length, 2);
   assert(strip.textContent.includes("Hier wirst du gebraucht"));
-  assert(strip.textContent.includes("Freigabe für Bash") && strip.textContent.includes("Merge nach main?"));
-  const karten = box.querySelector(".ls-projekte").children;
-  assert.deepStrictEqual(karten.map((k) => k.querySelector("h3").textContent), ["Shop", "Ruhig"], "resting projects not among the cards");
-  assert(karten[0].classList.contains("dich"));
-  const zeilen = karten[0].querySelector(".ls-sitzungen").children;
-  assert.strictEqual(zeilen.length, 3, "one row per session");
-  assert(zeilen[0].classList.contains("z-wartet"));
-  const titel = findText(box, BOESE).filter((e) => e.tag === "strong" && e.classList.contains("ls-titel"));
-  assert.strictEqual(titel.length, 1, "the title as plain text");
-  const codex = zeilen[1];
-  assert(codex.querySelector(".ls-titel").classList.contains("leise"), "a made-up title looks quieter");
-  assert(codex.textContent.includes("Login reparieren") && codex.textContent.includes("Nächster Schritt: Tests schreiben"));
-  assert(codex.textContent.includes("seit 09:00 · vor 2 min"));
-  assert(codex.querySelector(".ls-wer").textContent.includes("Codex"), "other tools are named");
-  assert(!zeilen[2].querySelector(".ls-wer"), "Claude Code without a label");
-  assert(box.textContent.includes("uneinig"));
-  assert(box.textContent.includes("Erledigt."));
-  const alt = karten[0].querySelector(".ls-aeltere");
-  assert(alt.textContent.includes("ältere (1)") && alt.textContent.includes("Alte Session"));
-  const ruhend = box.querySelector(".ls-ruhend");
-  assert(ruhend.textContent.includes("Ruhende Projekte (1)") && ruhend.textContent.includes("Uralt"));
-
-  // search: by project name or session title
-  const feld = box.querySelector("input");
-  feld.value = "alte session";
-  for (const fn of feld.listeners.input) fn();
-  assert.deepStrictEqual(box.querySelector(".ls-projekte").children.map((k) => k.querySelector("h3").textContent), ["Shop"]);
-  feld.value = "";
-  for (const fn of feld.listeners.input) fn();
-
-  // „Erledigt“ only changes the display
+  assert.strictEqual(findText(strip, "Shop · " + BOESE).length, 1, "the title as plain text");
+  assert.strictEqual(box.querySelectorAll(".ls-projekt").length, 0, "the cards are on the page");
+  assert.strictEqual(box.querySelector(".ls-zur-seite").getAttribute("href"), "/plugins/leitstand/web/index.html");
   const fertig = strip.querySelectorAll(".ls-bedarf")[1].querySelectorAll("button")[0];
   assert.strictEqual(strip.querySelectorAll(".ls-bedarf")[0].querySelectorAll("button").length, 0, "nothing to click for a waiting session");
   await fertig.click(); await tick();
-  assert(page.calls.some(([p, d]) => p === "/api/plugin/leitstand/erledigt" && d.id === "e1"));
+  assert(page.calls.some(([p, d]) => p === "/api/plugin/leitstand/erledigt" && d.id === "e1"), "„Erledigt“ only changes the display");
 
-  // sessions that stopped working leave the orb; nobody waits: no strip
-  page.reply = status([projekt("Shop", { sitzungen: [sitzung("claude-code/a", "fertig")] })], { bots: true });
+  // nobody waits: no strip, a calm line; sessions that stopped working leave the orb
+  page.reply = status([projekt("Shop", { aktiv: true, sitzungen: [sitzung("claude-code/a", "fertig")] })], { bots: true });
   await page.timer(); await tick();
   assert.deepStrictEqual(page.removed.sort(), ["plugin:leitstand:claude-code/a", "plugin:leitstand:claude-code/c", "plugin:leitstand:codex/b"]);
   assert(knopf.querySelector(".ls-zahl").hidden);
   assert(box.querySelector(".ls-gebraucht").hidden);
+  assert(box.querySelector(".ls-ruhe").textContent.includes("Gerade braucht dich niemand. Aktiv: Shop."));
 
   // nothing to see: the server's concrete reason
   page.reply = status([], { verbunden: false, hinweis: "Claude-Code-Sessions: Den Ordner ~/.claude/projects gibt es nicht." });
@@ -174,5 +163,71 @@ const status = (projekte, mehr) => Object.assign({ ok: true, an: true, bots: fal
   assert(!leer.hidden);
   assert(leer.textContent.includes("Den Ordner ~/.claude/projects gibt es nicht."));
   ctl.abort();
+
+  // ------------------------------------------------------------------ the page: all projects as folding cards
+  const sp = { reply: VIEL(), calls: [], timer: null };
+  const ids = {};
+  const html = (id, tag, attrs) => (ids[id] = new El(tag, Object.assign({ id }, attrs)));
+  const filter = html("filter", "div");
+  for (const f of ["alle", "dich", "aktiv", "ruhend"]) filter.appendChild(new El("button", { "data-filter": f }));
+  for (const [id, tag] of [["zaehler", "div"], ["gebraucht", "section"], ["leer", "p"], ["projekte", "div"], ["suche", "input"], ["alle-auf", "button"], ["alle-zu", "button"]]) html(id, tag);
+  ids.suche.value = "";
+  const store2 = new Map();
+  const ctx2 = {
+    window: { Jarvis: fakeJ(sp) }, JSON, Math, Date, Set, Map, String, Object,
+    document: { hidden: false, createTextNode: text, getElementById: (id) => ids[id] || null },
+    localStorage: { getItem: (k) => store2.get(k) || null, setItem: (k, v) => store2.set(k, v) },
+    setInterval: (fn) => { sp.timer = fn; return 1; },
+  };
+  vm.createContext(ctx2);
+  vm.runInContext(ansicht, ctx2);
+  vm.runInContext(seite, ctx2);
+  await tick(); await tick();
+  const namen = () => ids.projekte.children.map((k) => k.querySelector("h3").textContent);
+  assert.deepStrictEqual(namen(), ["Shop", "Ruhig", "Uralt"], "all projects, in the server's order");
+  assert.strictEqual(ids.gebraucht.querySelectorAll(".ls-bedarf").length, 2);
+  const [shop, ruhig, uralt] = ids.projekte.children;
+  assert(shop.classList.contains("dich"));
+  assert(!shop.querySelector(".ls-inhalt").hidden, "open by default");
+  assert(uralt.querySelector(".ls-inhalt").hidden && uralt.classList.contains("zu"), "a resting project starts folded");
+  const zeilen = shop.querySelector(".ls-sitzungen").children;
+  assert.strictEqual(zeilen.length, 3, "one row per session");
+  assert(zeilen[0].classList.contains("z-wartet"));
+  assert.strictEqual(findText(shop, BOESE).filter((e) => e.tag === "strong").length, 1, "the title as plain text");
+  assert(zeilen[1].querySelector(".ls-titel").classList.contains("leise"), "a made-up title looks quieter");
+  assert(zeilen[1].textContent.includes("Login reparieren") && zeilen[1].textContent.includes("Nächster Schritt: Tests schreiben"));
+  assert(zeilen[1].textContent.includes("seit 09:00 · vor 2 min"));
+  assert(zeilen[1].querySelector(".ls-wer").textContent.includes("Codex"), "other tools are named");
+  assert(!zeilen[2].querySelector(".ls-wer"), "Claude Code without a label");
+  assert(shop.textContent.includes("Merge nach main?") && shop.textContent.includes("uneinig") && shop.textContent.includes("Verlauf"));
+  assert(shop.querySelector(".ls-aeltere").textContent.includes("ältere (1)"));
+  assert(ruhig.textContent.includes("Erledigt."));
+
+  // the head folds the card; the state stays over a redraw
+  await shop.querySelector(".ls-projektkopf").click();
+  assert(shop.querySelector(".ls-inhalt").hidden);
+  assert.strictEqual(shop.querySelector(".ls-projektkopf").getAttribute("aria-expanded"), "false");
+  sp.reply = VIEL();
+  await sp.timer(); await tick();
+  assert(ids.projekte.children[0].querySelector(".ls-inhalt").hidden, "still folded after the redraw");
+  assert(!ids.projekte.children[1].querySelector(".ls-inhalt").hidden);
+  await ids["alle-auf"].click();
+  assert(ids.projekte.children.every((k) => !k.querySelector(".ls-inhalt").hidden), "all open");
+  await ids["alle-zu"].click();
+  assert(ids.projekte.children.every((k) => k.querySelector(".ls-inhalt").hidden), "all folded");
+
+  // filter and search
+  await filter.querySelector('button[data-filter="dich"]').click();
+  assert.deepStrictEqual(namen(), ["Shop"]);
+  assert.strictEqual(store2.get("leitstand-seite-filter"), "dich");
+  await filter.querySelector('button[data-filter="ruhend"]').click();
+  assert.deepStrictEqual(namen(), ["Uralt"]);
+  await filter.querySelector('button[data-filter="alle"]').click();
+  ids.suche.value = "alte session";
+  for (const fn of ids.suche.listeners.input) fn();
+  assert.deepStrictEqual(namen(), ["Shop"], "search finds session titles too");
+  ids.suche.value = "nichts dergleichen";
+  for (const fn of ids.suche.listeners.input) fn();
+  assert(!ids.leer.hidden && ids.leer.textContent.includes("Kein Projekt passt"));
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });

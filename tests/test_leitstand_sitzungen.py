@@ -136,7 +136,7 @@ class Sitzungen(Fall):
                                    "art": "fortschritt", "text": "Testmeldung von leitstand_melden"})
         with open(os.path.join(self.daten, "leitstand.json"), "w", encoding="utf-8") as f:
             json.dump(roh, f)
-        ls = self.modul.Leitstand(self.app, claude_ordner=self.claude)
+        ls = self.modul.Leitstand(self.app, claude_ordner=self.claude, app_ordner=[])
         self.assertEqual(sorted(ls.laeufe), ["claude-code/echt"])
         with open(os.path.join(self.daten, "leitstand.json"), encoding="utf-8") as f:
             gespeichert = f.read()

@@ -61,7 +61,8 @@ Hinweise aus den offiziellen Dokus (Stand 01.12.2026):
   https://opencode.ai/docs/plugins
 - **Gemini CLI** wurde laut eigener Doku im Juni 2026 durch die Antigravity CLI abgelöst; das Beispiel ist für
   bestehende Installationen. Doku: https://geminicli.com/docs/tools/mcp-server/ · https://geminicli.com/docs/hooks/
-- **Antigravity:** Doku nennt keinen Windows-Pfad; vermutlich `%USERPROFILE%\.gemini\config\`. In der App zeigt
+- **Antigravity:** Doku nennt keinen Windows-Pfad; auf einem Windows-PC geprüft: `%USERPROFILE%\.gemini\config\`
+  (`mcp_config.json`, `hooks.json`). In der App zeigt
   „Copy Config File Path“ (MCP Servers) den richtigen Pfad. Doku: https://antigravity.google/docs/mcp ·
   https://antigravity.google/docs/hooks
 
