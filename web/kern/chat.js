@@ -461,9 +461,23 @@
     return true;
   }
 
+  // The subtitle under the orb goes away a few seconds after Jarvis has finished speaking.
+  let untertitelUhr = 0, beschaeftigt = false;
+  function untertitelSpaeter() {
+    clearTimeout(untertitelUhr);
+    if (beschaeftigt) return;
+    untertitelUhr = setTimeout(() => { const u = document.getElementById("untertitel"); if (u) u.textContent = ""; }, 4000);
+  }
+  window.addEventListener("jarvis-zustand", (e) => {
+    const z = (e.detail || {}).zustand;
+    beschaeftigt = z === "sprechen" || z === "denken";
+    untertitelSpaeter();
+  });
+
   async function vorlesen(text, index, fremd) {
     const u = document.getElementById("untertitel");
     if (u) u.textContent = text.length > 240 ? text.slice(0, 237) + " …" : text;
+    untertitelSpaeter();
     if (live() || fremd) return;                       // fremd: the asking voice (Gemini Live) says it itself
     if (Sprecher.aktiv) { Sprecher.ende(text); return; }
     if (!text || (werte.stimme === "aus" && !zurufWer)) { vorlesenEnde(); return; }
