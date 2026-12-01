@@ -229,7 +229,8 @@ registrieren(Werkzeug("arbeit_lesen", "Liest eine Datei aus dem Arbeitsordner de
 registrieren(Werkzeug("arbeit_liste", "Zeigt die Dateien im Arbeitsordner der Mission.", {}, _arbeit_liste, "lesen"))
 registrieren(Werkzeug("wetter", "Für JEDE Frage nach Wetter, Regen, Schnee, Temperatur, Wind oder Vorhersage (heute "
                       "bis 7 Tage, jeder Ort), nie websuche. Liefert je Tag Regenwahrscheinlichkeit und Niederschlagsmenge.",
-                      {"ort": "nur wenn nach einem anderen Ort gefragt wird, z. B. München",
+                      {"ort": "nur wenn nach einem anderen Ort gefragt wird, z. B. München; mit Region oder Land, "
+                              "wenn genannt: Sorso, Sardinien",
                        "tag": "leer = jetzt; morgen, übermorgen, ein Wochentag; woche = die nächsten Tage; wochenende"},
                       _wetter, "lesen",
                       verfuegbar=lambda k: "wetter" in k.app.dienste and not k.s.get("strikt_lokal")))

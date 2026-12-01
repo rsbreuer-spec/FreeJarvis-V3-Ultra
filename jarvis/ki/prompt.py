@@ -70,8 +70,8 @@ def system(s, gedaechtnis_text=None, kontext=(), jetzt=None, team=(), delegieren
         p.append("Du kannst eine Websuche anfordern. Brauchst du für die Antwort aktuelle Informationen aus dem Internet, "
                  "antworte mit GENAU einer Zeile und sonst nichts: [suche: wenige Suchbegriffe]. Danach bekommst du die "
                  "Suchergebnisse. Für Smalltalk und Allgemeinwissen suchst du nicht. Für Wetter nie Webseiten suchen: "
-                 "Stehen unten keine Wetterdaten, fordere genau [suche: Wetter ORT] an, dann liefert das Programm die "
-                 "Vorhersage selbst.")
+                 "Stehen unten keine Wetterdaten, fordere genau [suche: Wetter ORT] an (mit Region oder Land, wenn "
+                 "genannt, z. B. [suche: Wetter Sorso Sardinien]), dann liefert das Programm die Vorhersage selbst.")
     else:
         p.append("Du hast keinen Internetzugang. Für aktuelle Ereignisse sag ehrlich, dass dein Wissen einen Stand hat.")
     if gedaechtnis_text is None:

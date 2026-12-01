@@ -13,6 +13,7 @@ Die KI bekommt die Daten als Kontext und formuliert nur. Im Sparmodus antwortet 
 Wichtig (aus Prüfbericht 2.1, F-09): Verneinte Sätze („Kinoabend bitte nicht starten“), Erklärfragen und echte Fragen
 lösen keine Routine aus. Höfliche Bitten („Kannst du … starten?“) schon.
 """
+import datetime
 import re
 
 from jarvis.kern import systemwerte
@@ -57,10 +58,20 @@ ZAHL = {"ein": 1, "eine": 1, "einer": 1, "einem": 1, "zwei": 2, "drei": 3, "vier
 BRIEF_RE = re.compile(r"\b(bist du da|bist du wach|wach auf|aufwachen|briefing|lagebericht|status ?bericht|status bitte|"
                       r"guten morgen|moin|melde dich)\b")
 WETTER_RE = re.compile(r"wetter|\bregne(?:t|n)?\b|\bregnerisch|\bregen\b|regenwahrscheinlich|niederschlag|"
-                       r"\bschauer\b|gewitter|schnee|\bschnei(?:t|en)\b|\bfrost\b|glatteis|grad (draußen|draussen)|temperatur|"
+                       r"\bschauer\b|gewitter|schnee|\bschnei(?:t|en)\b|\bfrost\b|glatteis|grad (draußen|draussen)|wie ?viele? grad|temperatur|"
                        r"draußen|draussen|regenschirm|\bschirm\b|\bjacke\b|sonnig|sonne scheint|scheint die sonne|"
                        r"\bwindig\b|\bstürmisch\b|wie (?:warm|kalt|heiß) (?:wird|ist|bleibt|soll)|"
                        r"\bwird es (?:[\w]+ ){0,4}(?:warm|kalt|heiß|nass|trocken)\b")
+# "Das kriegt man doch bei Wetter.com": a web address with "wetter" in it is no weather question
+ADRESSE_RE = re.compile(r"(?:https?://)?(?:www\.)?[\w-]+(?:\.[\w-]+)*\.(?:de|com|org|net|info|at|ch|eu|io)\b\S*")
+# a follow-up without a weather word, right after one ("Und in Sausol, wie ist es da?", "Und morgen?")
+FOLGE_DA_RE = re.compile(r"\bwie\s+(?:ist|sieht|schaut|wird|wäre)\s+es\s+(?:denn\s+|dann\s+|jetzt\s+)?(?:da|dort)\b")
+FOLGE_ORT_RE = re.compile(r"^\s*(?:und|aber)\s+(?:wie\s+(?:ist|sieht|schaut)\s+es\s+)?(?:denn\s+)?(?:in|auf|bei)\s+")
+FOLGE_TAG_RE = re.compile(r"^\s*und\s+(?:(?:für\s+)?morgen|übermorgen|(?:am|für)\s+\w+|die\s+nächsten\s+tage)\s*[?.!]*\s*$")
+FOLGE_MINUTEN = 15        # how long a place named in the conversation counts for questions without one
+# the sentence refers to the turn before ("Und in Rom?", "Wie ist es dann so?", "Und warum nicht?"): the AI answers
+RUECKBEZUG_RE = re.compile(r"^\s*(?:und|aber|also|dann|ok|okay|achso|ach so)\b|"
+                           r"\b(?:dann|da|dort|dahin|warum|wieso|weshalb|trotzdem|stattdessen|genauso)\b")
 SYS_RE = re.compile(r"\b(system|cpu|prozessor|arbeitsspeicher|ram|festplatte|auslastung|speicherplatz|rechner)\b")
 TIMER_RE = re.compile(r"(?:in|nach|für|auf)\s+(\d+(?:[.,]\d+)?|" + "|".join(ZAHL) + r")\s*(sekunden?|sek|minuten?|min|stunden?|std)\b")
 OEFFNEN_RE = re.compile(r"\b(öffne|oeffne|öffnen|mach .* auf|geh auf|gehe auf|zeig mir die seite|ruf .* auf|starte)\b")
@@ -197,6 +208,8 @@ class Ergebnis(object):
     def __init__(self):
         self.aktionen, self.kontext, self.direkt, self._kurz = [], [], None, []
         self.fremd = False        # True: im Kontext steht fremder Text (Schlagzeilen, Videotitel)
+        self.wetter_ort = ""      # the place this weather answer was for ("Sorso, Sardinien"), for follow-ups
+        self.aus_gespraech = False  # the weather place came from the conversation, not from the sentence
 
     def hinzu(self, aktion=None, kontext=None, kurz=None):
         if aktion:
@@ -217,7 +230,9 @@ class Befehle(object):
     def __init__(self, app):
         self.app = app
 
-    def erkennen(self, text, s, ohne_webseite=False):
+    def erkennen(self, text, s, ohne_webseite=False, vorher=()):
+        """vorher: the messages of the conversation so far. A weather question without a place then means the place
+        that was just talked about."""
         u = text.lower()
         e = Ergebnis()
         pm = PERSONA_RE.match(text)
@@ -325,13 +340,21 @@ class Befehle(object):
                     "drin oder hast du kein Gedächtnis, sag das in einem Satz. 4) Kurze Frage, womit du helfen kannst. "
                     "Höchstens sechs Sätze.")
         else:
-            if WETTER_RE.search(u) and wetter and not w:
-                from jarvis.module.wetter import kurzsatz, ort_aus_satz, satz as wetter_satz, tag_aus_satz
-                ort, sicher = ort_aus_satz(text)
+            gemerkt = gemerkter_wetter_ort(vorher) if wetter and not w else ""
+            if wetter and not w and (WETTER_RE.search(ADRESSE_RE.sub(" ", u)) or folgefrage(u, gemerkt)):
+                from jarvis.module.wetter import (gemerkter_ort, klingt_gleich, kurzsatz, ort_und_region,
+                                                  satz as wetter_satz, tag_aus_satz)
+                ort, sicher, region = ort_und_region(text)
                 tag = tag_aus_satz(u)
-                ww = wetter.jetzt(ort, tag)
-                if ort and not sicher and ww.get("unbekannt"):     # "für Gartenarbeit" is no place
-                    ww = wetter.jetzt(None, tag)
+                ww = wetter.jetzt(", ".join(x for x in (ort, region) if x) or gemerkt, tag)
+                e.aus_gespraech = bool(gemerkt) and not ort
+                if ort and ww.get("unbekannt") and klingt_gleich(ort, gemerkt.split(",")[0]):
+                    ww = wetter.jetzt(gemerkt, tag)                 # "Sausol" heard again for "Sorso"
+                    e.aus_gespraech = True
+                elif ort and not sicher and ww.get("unbekannt"):   # "für Gartenarbeit" is no place
+                    ww = wetter.jetzt(gemerkt or None, tag)
+                    e.aus_gespraech = bool(gemerkt)
+                e.wetter_ort = gemerkter_ort(ww)
                 # the browser's weather note shows a current temperature, which a forecast does not have
                 typ = "wetter_vorschau" if ww.get("tag") else "wetter"
                 e.hinzu({"typ": typ, "wetter": ww}, wetter_satz(ww), kurzsatz(ww))
@@ -339,6 +362,41 @@ class Befehle(object):
                 sw = systemwerte.messen(self.app.daten)
                 e.hinzu({"typ": "system", "system": sw}, systemwerte.satz(sw), None)
         return e
+
+
+def gemerkter_wetter_ort(vorher, jetzt=None):
+    """The place of the last weather answer in the conversation if it was at most FOLGE_MINUTEN ago, else ""."""
+    jetzt = jetzt or datetime.datetime.now()
+    for m in reversed(list(vorher or [])[-8:]):
+        if m.get("rolle") != "user" or not m.get("wetter_ort"):
+            continue
+        try:
+            alt = jetzt - datetime.datetime.fromisoformat(str(m.get("zeit")))
+        except ValueError:
+            return ""
+        return str(m["wetter_ort"])[:120] if alt <= datetime.timedelta(minutes=FOLGE_MINUTEN) else ""
+    return ""
+
+
+def eigenstaendig(text, e, vorher=()):
+    """True if the answer without AI (Sparmodus) fits: a command that stands on its own. A sentence that refers to
+    the turn before, a weather place taken from the conversation, or a topic the AI was just answering goes to the
+    AI, which sees the whole conversation."""
+    if RUECKBEZUG_RE.search(text.lower()) or e.aus_gespraech:
+        return False
+    if e.wetter_ort:
+        letzte = list(vorher or [])[-2:]
+        if len(letzte) == 2 and letzte[0].get("wetter_ort") and letzte[1].get("rolle") == "assistant" \
+                and not letzte[1].get("ohne_ki"):
+            return False                                    # the AI just talked about the weather: it goes on
+    return True
+
+
+def folgefrage(u, gemerkt):
+    """True for a short follow-up to a weather answer that names no weather itself."""
+    if not gemerkt or len(u) > 80 or VERNEINT_RE.search(u):
+        return False
+    return bool(FOLGE_DA_RE.search(u) or FOLGE_ORT_RE.match(u) or FOLGE_TAG_RE.match(u))
 
 
 def einrichten(app):

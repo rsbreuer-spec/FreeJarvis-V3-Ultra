@@ -11,9 +11,12 @@ Regenwahrscheinlichkeit und Menge. Verlangt eine KI für eine Wettervorhersage d
 Gesendet wird nur der Ortsname (zur Ortssuche) bzw. die Koordinaten. Bei „Strikt lokal“ wird nichts abgerufen.
 """
 import datetime
+import difflib
+import math
 import re
 import threading
 import time
+import unicodedata
 import urllib.parse
 
 from jarvis.kern import netz
@@ -104,27 +107,54 @@ _ENDE = set(WOCHENTAGE) | _ARTIKEL | set(
     "heute morgen übermorgen sonnabend wochenende woche gerade jetzt aktuell momentan derzeit zur aus denn so bitte "
     "eigentlich mal früh abend vormittag nachmittag mittag nacht uhr wird werden ist sein sieht regnen regnet "
     "schneien schneit scheint geben gibt und oder aber ob wie was wann nächste nächsten nächstes kommende kommenden "
-    "für in bei zu warm kalt sonnig grad aussehen noch auch dann".split())
+    "für in bei zu warm kalt sonnig grad aussehen noch auch dann auf da dort".split())
 _KEIN_ORT = set(
     "mein meine meinem meiner meinen dein deine deinem deiner unser unsere unserem unserer euer eurem ihr ihrem "
     "ihrer sein seinem seiner dieser diesem diese welcher welchem welche etwa ca circa ungefähr mich mir dich dir "
     "uns euch ihn ihm sie ordnung draußen draussen drinnen zukunft prozent celsius fahrenheit wenigen paar einigen "
-    "zwei drei vier fünf sechs sieben acht neun zehn nähe region gegend".split())
+    "zwei drei vier fünf sechs sieben acht neun zehn nähe region gegend jeden jede jedem jeder alle alles "
+    "keinen fall".split())
 _WETTERWORT = {"regen", "schnee", "sonne", "wind", "sturm", "nebel", "gewitter", "hitze", "kälte", "frost", "wetter"}
 
 
-def ort_aus_satz(text):
+def ort_aus_satz(text, vorwoerter=("in", "bei", "für", "fuer")):
     """(place named in the sentence, True if it followed "in") or ("", False). "Wetter in Frankfurt am Main"."""
+    for name, vor in _ortsangaben(text, vorwoerter):
+        return name, vor == "in"
+    return "", False
+
+
+def ort_und_region(text):
+    """(place, True if it followed "in", region or country) of a sentence. "auf Sardinien in Sorso" gives ("Sorso",
+    True, "Sardinien"); "auf Mallorca" alone is the place itself. "in Sorso in Italien" stays one name, the place
+    search splits it only if nothing has that name ("Neustadt in Holstein" has)."""
+    angaben = []
+    for name, vor in _ortsangaben(text, ("in", "bei", "für", "fuer", "auf")):
+        teile = re.split(r"\s+in\s+", name) if vor == "auf" else [name]     # "auf Sardinien in Sorso"
+        angaben.append((teile[0], vor))
+        angaben += [(t, "in") for t in teile[1:]]
+    orte = [a for a in angaben if a[1] != "auf"]
+    regionen = [a[0] for a in angaben if a[1] == "auf"]
+    if orte:
+        return orte[0][0], orte[0][1] == "in", regionen[0] if regionen else ""
+    if regionen:
+        return regionen[0], False, ""
+    return "", False, ""
+
+
+def _ortsangaben(text, vorwoerter):
+    """(name, preposition) for every place-like phrase after one of the prepositions, in sentence order."""
     worte = _WORT_RE.findall(text or "")
     klein = [w.lower().rstrip(".") for w in worte]
     for i, vor in enumerate(klein):
-        if vor not in ("in", "bei", "für", "fuer"):
+        if vor not in vorwoerter:
             continue
         j, ort = i + 1, []
         if j >= len(worte) or klein[j] in _KEIN_ORT or (vor != "in" and klein[j] in _WETTERWORT):
             continue
         if klein[j:j + 2] == ["den", "haag"]:
-            return "Den Haag", vor == "in"
+            yield "Den Haag", vor
+            continue
         while j < len(worte) and len(ort) < 6 and worte[j][0] not in ",;:?!()":
             if ort and klein[j] in _VERBINDER:
                 k = j
@@ -141,8 +171,7 @@ def ort_aus_satz(text):
             j += 1
         name = " ".join(ort).strip(" .-")
         if name and not name.isdigit():
-            return name[:80], vor == "in"
-    return "", False
+            yield name[:80], vor
 
 
 _MEHRERE_RE = re.compile(r"\b(?:nächste\w*|kommende\w*|weitere\w*|paar)\s+(?:[\w]+\s+)?tage\w*|"
@@ -221,7 +250,10 @@ def ort_befehl(text):
 # ------------------------------------------------------------------ a web search that is really a weather question
 _SUCHWETTER_RE = re.compile(r"\b(?:wetter|wettervorhersage|wetterbericht|wetterprognose|regenvorhersage|"
                             r"regenwahrscheinlichkeit|temperaturvorhersage|regnet|regnen)\b|"
-                            r"\b(?:regen|temperatur\w*|schnee)\b.*\bvorhersage\b|\bvorhersage\b.*\b(?:regen|temperatur|schnee)")
+                            r"\b(?:regen|temperatur\w*|schnee)\b.*\bvorhersage\b|\bvorhersage\b.*\b(?:regen|temperatur|schnee)|"
+                            r"\bwie\s*viele?\s+grad\b|"                  # "Temperatur Sorso aktuell": the weather now
+                            r"\btemperatur\w*\b.*\b(?:aktuell\w*|jetzt|heute|gerade|morgen)\b|"
+                            r"\b(?:aktuell\w*|jetzt|heute|gerade|morgen)\b.*\btemperatur")
 # not a forecast: the past, climate, or something to buy
 _KEIN_SUCHWETTER_RE = re.compile(r"\b(?:gestern|vorgestern|letzte[nmrs]?|vergangen\w*|rekord\w*|klima\w*|historisch\w*|"
                                  r"kaufen|preise?|testbericht|apps?)\b")
@@ -230,7 +262,7 @@ _FUELL = set(WOCHENTAGE) | set(
     "regenwahrscheinlichkeit niederschlag temperatur temperaturen temperaturvorhersage schnee wind heute morgen "
     "übermorgen jetzt aktuell aktuelle aktuelles aktuellen wochenende woche tage tagen tag nächste nächsten nächster "
     "kommende kommenden diese diesem dieser dieses für bei in die das den und oder von bis ab wird es soll wie ist "
-    "stunden uhr deutschland januar februar märz april mai juni juli august september oktober november dezember".split())
+    "stunden uhr grad viel viele wieviel gerade deutschland januar februar märz april mai juni juli august september oktober november dezember".split())
 
 
 def ort_aus_suche(begriff):
@@ -247,6 +279,91 @@ def ort_aus_suche(begriff):
 
 class OrtUnbekannt(ValueError):
     pass
+
+
+class OrtUnklar(OrtUnbekannt):
+    """Several places fit, or only a vague one: better to ask than to give the weather of the wrong place."""
+
+    def __init__(self, ort, vorschlaege):
+        self.vorschlaege = vorschlaege
+        OrtUnbekannt.__init__(self, "Bei '%s' bin ich unsicher, welcher Ort gemeint ist: %s" % (
+            ort, " oder ".join(vorschlaege) if vorschlaege else "keiner passt sicher"))
+
+
+def _norm(name):
+    """Lower case without accents and punctuation: "Frankfurt (Oder)" ~ "frankfurt oder". German umlauts become two
+    letters, so "Müchen" is not the Chinese "Muchen"."""
+    t = str(name or "").lower()
+    for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss"), ("ø", "o")):
+        t = t.replace(a, b)
+    t = unicodedata.normalize("NFKD", t)
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", t).split())
+
+
+def _klang(name):
+    """How a name sounds to the speech recognition: German ears swallow the r and hear "au" for "o", so "Sorso",
+    "Soso" and "Sausol" come close."""
+    t = _norm(name).replace(" ", "").replace("au", "o").replace("r", "").replace("h", "")
+    return re.sub(r"(.)\1+", r"\1", t)
+
+
+def _aehnlich(a, b):
+    return difflib.SequenceMatcher(None, _klang(a), _klang(b)).ratio()
+
+
+def klingt_gleich(a, b):
+    """True if two place names are probably the same place heard twice ("Soso", "Sausol" for "Sorso")."""
+    return bool(a and b) and _aehnlich(a, b) >= 0.7
+
+
+def _beschreibung(r):
+    """ "Sorso (Sardinien, Italien)" for a question back."""
+    mehr = [str(r[k]) for k in ("admin1", "country") if r.get(k)]
+    return "%s (%s)" % (r.get("name"), ", ".join(mehr)) if mehr else str(r.get("name"))
+
+
+def _im_gebiet(r, region):
+    """True if result r lies in the named region or country (admin1 to admin4, country)."""
+    rk = _norm(region)
+    for k in ("admin1", "admin2", "admin3", "admin4", "country"):
+        feld = _norm(r.get(k))
+        if feld and (feld == rk or feld.startswith(rk + " ") or rk in feld.split()):
+            return True
+    return False
+
+
+def _km(a, b):
+    """Distance in km between two results (good enough for "near the island")."""
+    la1, lo1, la2, lo2 = map(math.radians, (a["latitude"], a["longitude"], b["latitude"], b["longitude"]))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 12742 * math.asin(min(1.0, math.sqrt(h)))
+
+
+NAH_KM = 150            # a region that is no admin unit ("Mallorca"): places this close to it count
+GROSS = 5000            # an exact name with this many inhabitants is meant even if the name exists elsewhere too
+
+
+def _bester(name, liste):
+    """The result meant by a bare name. The search ranks "Sorsogon" (Philippines) before "Sorso" (Sardinia), so an
+    exact name wins over a similar one; a small exact name that exists in several countries is asked back."""
+    k = _norm(name)
+    exakt = [r for r in liste if _norm(r.get("name")) == k]
+    wort = [r for r in liste if _norm(r.get("name")).startswith(k + " ")]      # "Frankfurt" -> "Frankfurt am Main"
+    if exakt:
+        erster = exakt[0]
+        vorn = [r for r in wort[:1] if liste.index(r) < liste.index(erster)]
+        if vorn and (vorn[0].get("population") or 0) >= max(GROSS, 10 * (erster.get("population") or 0)):
+            return vorn[0]                              # the city ranked first, not the hamlet named "Frankfurt"
+        if len(exakt) == 1 or len({r.get("country") for r in exakt}) == 1 or (erster.get("population") or 0) >= GROSS:
+            return erster
+        raise OrtUnklar(name, [_beschreibung(r) for r in exakt[:3]])
+    if wort:                                            # "Bad Homburg" -> "Bad Homburg vor der Höhe"
+        return wort[0]
+    nah = [r for r in liste[:3] if _aehnlich(name, r.get("name")) >= 0.85]      # a typo such as "Müchen"
+    if nah:
+        return nah[0]
+    raise OrtUnklar(name, [_beschreibung(r) for r in liste[:3]])
 
 
 class Wetter(object):
@@ -266,17 +383,73 @@ class Wetter(object):
         return wert
 
     def ort_suchen(self, ort):
+        """(latitude, longitude, name). "Sorso", "Sorso, Sardinien" and "Sorso Sardinien" find the town on Sardinia."""
+        r = self.ort_finden(ort)
+        return float(r["latitude"]), float(r["longitude"]), str(r.get("name") or ort)[:80]
+
+    def ort_finden(self, ort):
+        """The geocoding result for a place, optionally "place, region or country". OrtUnklar if it is not clear."""
+        return self._gemerkt("geo:" + ort.lower(), 86400, lambda: self._finden(ort))
+
+    def _treffer(self, name, anzahl=10):
         def holen():
-            q = urllib.parse.urlencode({"name": ort, "count": 1, "language": "de", "format": "json"})
-            j = netz.json_anfrage(GEO_URL + "?" + q, erlaubt=ERLAUBT, zeit=8, grenze=200_000)
-            r = (j.get("results") or [None])[0]
-            if not isinstance(r, dict):
-                mit_plz = re.match(r"^\d{5}\s+(\D.*)$", ort)            # the search knows no "71665 Vaihingen"
-                if mit_plz:
-                    return self.ort_suchen(mit_plz.group(1))
-                raise OrtUnbekannt("Ort '%s' nicht gefunden" % ort)
-            return float(r["latitude"]), float(r["longitude"]), str(r.get("name") or ort)[:80]
-        return self._gemerkt("geo:" + ort.lower(), 86400, holen)
+            q = urllib.parse.urlencode({"name": name, "count": anzahl, "language": "de", "format": "json"})
+            j = netz.json_anfrage(GEO_URL + "?" + q, erlaubt=ERLAUBT, zeit=8, grenze=2_000_000)
+            return [r for r in (j.get("results") or []) if isinstance(r, dict) and "latitude" in r and "longitude" in r]
+        return self._gemerkt("geoliste:%d:%s" % (anzahl, name.lower()), 86400, holen)
+
+    def _finden(self, ort):
+        name, _, region = (s.strip() for s in ort.partition(","))
+        liste = self._treffer(name) if name else []
+        if region:
+            return self._in_region(name, region, liste)
+        if not liste:
+            mit_plz = re.match(r"^\d{5}\s+(\D.*)$", name)            # the search knows no "71665 Vaihingen"
+            if mit_plz:
+                return self._finden(mit_plz.group(1))
+            if " in " in name:                                        # "Sorso in Italien", "Neustadt in Holstein"
+                vorn, _, hinten = name.rpartition(" in ")
+                return self._finden(vorn + ", " + hinten)
+            worte = name.split()
+            for i in range(len(worte) - 1, max(0, len(worte) - 3), -1):     # "Sorso Sardinien": a region at the end
+                try:
+                    return self._finden(" ".join(worte[:i]) + ", " + " ".join(worte[i:]))
+                except OrtUnklar:
+                    raise
+                except OrtUnbekannt:
+                    continue
+            raise OrtUnbekannt("Ort '%s' nicht gefunden" % ort)
+        return _bester(name, liste)
+
+    def _in_region(self, name, region, liste):
+        """The place in this region whose name fits best: the exact name, otherwise the one that sounds closest."""
+        mitte = []
+
+        def im_gebiet(pool):
+            treffer = [r for r in pool if _im_gebiet(r, region)]
+            if treffer:
+                return treffer
+            if not mitte:                                     # an island or area that is no admin unit ("Mallorca")
+                mitte.extend(self._treffer(region)[:1] or [None])
+            return [r for r in pool if mitte[0] and _km(r, mitte[0]) <= NAH_KM]
+
+        pool = list(liste)
+        exakt = [r for r in im_gebiet(pool) if _norm(r.get("name")) == _norm(name)]
+        if exakt:
+            return exakt[0]
+        # misheard ("Soso" for "Sorso"): look among names that start like it, with and without a swallowed r
+        basis = _norm(name).replace(" ", "").replace("au", "o")
+        for anfang in dict.fromkeys(a for a in (basis[:3], basis[:2] + "r") if len(a) == 3):
+            pool += self._treffer(anfang, 100)
+        drin = im_gebiet(pool)
+        wort = [r for r in drin if _norm(r.get("name")).startswith(_norm(name) + " ")]    # "Palma de Mallorca"
+        if wort:
+            return wort[0]
+        if drin:
+            r = max(drin, key=lambda r: _aehnlich(name, r.get("name")))
+            if klingt_gleich(name, r.get("name")):
+                return r
+        raise OrtUnbekannt("In %s finde ich keinen Ort, der wie '%s' klingt" % (region, name))
 
     def jetzt(self, ort=None, tag=None):
         """Weather now (tag empty or "heute") or the forecast of one day, for the home place or any other one."""
@@ -286,7 +459,8 @@ class Wetter(object):
             return {"fehler": "Strikt lokal ist an, deshalb wird kein Wetter aus dem Internet geladen.", "ort": ort}
 
         def holen():
-            lat, lon, name = self.ort_suchen(ort)
+            gefunden = self.ort_finden(ort)
+            lat, lon, name = float(gefunden["latitude"]), float(gefunden["longitude"]), str(gefunden.get("name") or ort)[:80]
             q = urllib.parse.urlencode({"latitude": lat, "longitude": lon,
                                         "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day",
                                         "daily": "weather_code,temperature_2m_max,temperature_2m_min,"
@@ -303,6 +477,7 @@ class Wetter(object):
                     "wind": round(float(c.get("wind_speed_10m") or 0)),
                     "tmax": zahl(d, "temperature_2m_max", 0), "tmin": zahl(d, "temperature_2m_min", 0),
                     "regen": zahl(d, "precipitation_probability_max", 0), "quelle": "Open-Meteo",
+                    "gebiet": str(gefunden.get("admin1") or "")[:80], "land": str(gefunden.get("country") or "")[:80],
                     "stunden": stunden_vorschau(j.get("hourly") or {}, str(c.get("time") or "")),
                     "vorschau": tage[1:1 + TAGE_VORAUS], "tage": tage}
         try:
@@ -315,9 +490,11 @@ class Wetter(object):
                 return {k: v for k, v in alles.items() if k != "tage"}
             if versatz >= len(alles["tage"]) or alles["tage"][versatz]["tmax"] is None:
                 raise ValueError("für %s liegt keine Vorhersage vor" % wann)
-            return dict(alles["tage"][versatz], ort=alles["ort"], tag=wann, quelle="Open-Meteo")
+            return dict(alles["tage"][versatz], ort=alles["ort"], gebiet=alles["gebiet"], land=alles["land"], tag=wann,
+                        quelle="Open-Meteo")
         except OrtUnbekannt as e:
-            return {"fehler": str(e), "ort": ort, "unbekannt": True}
+            return dict({"fehler": str(e), "ort": ort, "unbekannt": True},
+                        **({"vorschlaege": e.vorschlaege} if isinstance(e, OrtUnklar) else {}))
         except Exception as e:
             return {"fehler": (str(e)[:160] or type(e).__name__), "ort": ort}
 
@@ -331,7 +508,7 @@ class Wetter(object):
         heimat = str(self.app.einstellungen.wert("ort") or "")
         if w.get("unbekannt") and set(ort.lower().split()) <= set(heimat.lower().split()):    # "Vaihingen Enz"
             w = self.jetzt(None, "woche")
-        return None if w.get("fehler") else satz(w)
+        return None if w.get("fehler") and w.get("vorschlaege") is None else satz(w)     # unclear: ask back
 
     def ort_setzen(self, ort):
         """Changes the home place (setting "ort"). Returns the spoken answer."""
@@ -366,7 +543,8 @@ def mehrere_tage(alles, art, tag):
         wann = "in den nächsten Tagen"
     if not tage:
         raise ValueError("für %s liegt keine Vorhersage vor" % wann)
-    return {"ort": alles["ort"], "tag": wann, "mehrere": tage, "quelle": "Open-Meteo",
+    return {"ort": alles["ort"], "gebiet": alles["gebiet"], "land": alles["land"], "tag": wann, "mehrere": tage,
+            "quelle": "Open-Meteo",
             "temp": alles["temp"], "text": alles["text"]}
 
 
@@ -394,7 +572,17 @@ def _tageszeile(t):
     return "%s (%s %02d.%02d.): %s" % (t["name"], WOCHENTAGE[d.weekday()][:2].title(), d.day, d.month, ", ".join(teile))
 
 
+def gemerkter_ort(w):
+    """ "Sorso, Sardinien": finds the same place again in a follow-up question; "" if w is no weather."""
+    if w.get("fehler") or not w.get("ort"):
+        return ""
+    return ", ".join(x for x in (w["ort"], w.get("gebiet")) if x)
+
+
 def satz(w):
+    if w.get("vorschlaege") is not None:
+        return ("Wetter für %s: Der Ort ist nicht eindeutig (%s). Frag kurz nach, welcher Ort gemeint ist, und nenne "
+                "keine Wetterwerte." % (w.get("ort"), w["fehler"]))
     if w.get("fehler"):
         return "Wetter für %s: nicht abrufbar (%s). Sag ehrlich, dass das Wetter gerade nicht lädt." % (w.get("ort"), w["fehler"])
     if w.get("mehrere"):
@@ -420,6 +608,10 @@ def satz(w):
 
 def kurzsatz(w):
     """Fertige Antwort ohne KI (Sparmodus)."""
+    if w.get("vorschlaege"):
+        return "Welchen Ort meinst du: %s?" % " oder ".join(w["vorschlaege"])
+    if w.get("unbekannt"):
+        return "%s. Welchen Ort meinst du genau?" % w["fehler"]
     if w.get("fehler"):
         return "Das Wetter lädt gerade nicht: %s." % w["fehler"]
     if w.get("mehrere"):
@@ -433,6 +625,8 @@ def kurzsatz(w):
             hoch = max(tage, key=lambda x: x.get("regen") or 0)
             t = "In %s sieht es %s eher trocken aus, höchstens %s Prozent Regenwahrscheinlichkeit (%s)." % (
                 w["ort"], w["tag"], hoch.get("regen") or 0, hoch["name"])
+        if w.get("temp") is not None:                       # "Wie ist es in New York und die nächsten 3 Tage?"
+            t = "In %s sind es jetzt %s Grad, %s. %s" % (w["ort"], w["temp"], w["text"], t)
         return t + " Temperaturen von %s bis %s Grad." % (min(x["tmin"] for x in tage), max(x["tmax"] for x in tage))
     if w.get("tag"):
         t = "In %s %s: %s, %s bis %s Grad." % (w["ort"], w["tag"], w["text"], w["tmin"], w["tmax"])

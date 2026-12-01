@@ -31,6 +31,7 @@ from jarvis.ki.filter import Filter
 from jarvis.kern import dateien, protokoll
 from jarvis.kern.einstellungen import Option
 from jarvis.kern.http import Abgebrochen, JarvisFehler
+from jarvis.module import befehle as befehle_mod
 from jarvis.module.pc import beschreibung as pc_beschreibung
 
 NAME = "chat"
@@ -333,8 +334,8 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
         g["titel"] = text[:60]
     senden({"t": "gespraech", "id": g["id"], "titel": g["titel"]})
 
-    def fertig_ohne_ki(antwort):
-        g["nachrichten"].append(nachricht("assistant", antwort, ohne_ki=True))
+    def fertig_ohne_ki(antwort, **extra):
+        g["nachrichten"].append(nachricht("assistant", antwort, ohne_ki=True, **extra))
         gs.speichern(g)
         senden({"t": "delta", "text": antwort})
         senden({"t": "fertig", "text": antwort, "index": len(g["nachrichten"]) - 1})
@@ -468,16 +469,31 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
             zustand["fremd"] = True
         pc_kontext.append("PC-AKTION (%s): %s\nBestätige kurz oder gib das Ergebnis wieder. Löse keine weitere Aktion aus."
                           % (pcb[0], ergebnis))
-    erg = befehle.erkennen(text, s, ohne_webseite=bool(pcb)) if befehle else None
+    erg = befehle.erkennen(text, s, ohne_webseite=bool(pcb), vorher=vorher) if befehle else None
+
+    def teilbar(e):
+        """A weather answer without AI for another place than home, in a message without private data: a cloud AI
+        that takes over later may see it, so the conversation does not break. The home place stays local."""
+        heimat = str(s.get("ort") or "").lower()
+        return (bool(e.wetter_ort) and not e.wetter_ort.lower().startswith(heimat + ",")
+                and all(a.get("typ") in ("wetter", "wetter_vorschau") for a in e.aktionen) and len(e.kontext) == 1
+                and not privat.erkennen(text, s.get("privat_woerter")))
+    if erg and erg.wetter_ort:
+        frage["wetter_ort"] = erg.wetter_ort          # a follow-up without a place means this one
     for aktion in (erg.aktionen if erg else []):
         senden(aktion)
     if erg is not None and erg.fremd:
         zustand["fremd"] = True                       # Schlagzeilen/Videotitel: danach PC nur mit Klick
     if erg and erg.direkt:
         return fertig_ohne_ki(erg.direkt)
-    if erg and erg.kurz and not pcb and len(text) <= 90 and s.get("sparmodus"):
+    if erg and erg.kurz and not pcb and len(text) <= 90 and s.get("sparmodus") and \
+            befehle_mod.eigenstaendig(text, erg, vorher):
         # Sparmodus: Ein reiner Befehl braucht keine KI-Bestätigung. Spart in der Cloud Geld und ist lokal schneller
-        # und verlässlicher (kleine Modelle formulieren Bestätigungen oft schief).
+        # und verlässlicher (kleine Modelle formulieren Bestätigungen oft schief). Bezieht sich der Satz auf den
+        # Verlauf, antwortet die KI, die das Gespräch kennt.
+        if teilbar(erg):
+            frage["teilbar"] = True
+            return fertig_ohne_ki(erg.kurz, teilbar=True)
         return fertig_ohne_ki(erg.kurz)
     if not modell:
         if erg and erg.kurz:
@@ -505,7 +521,7 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
             return abbruch(grund)
 
     # 7. KI fragen
-    bisher = [m for m in vorher if m.get("ort") == "cloud"] if cloud else vorher
+    bisher = [m for m in vorher if m.get("ort") == "cloud" or m.get("teilbar")] if cloud else vorher
     weg, msgs = prompt.teilen(bisher + [frage], n=n)
     if weg and s.get("verlauf_zusammenfassen"):      # same view as the history: cloud never sees the local summary
         msgs = prompt.mit_zusammenfassung(msgs, gs.zusammenfassung(g, "cloud" if cloud else "lokal").get("text"))

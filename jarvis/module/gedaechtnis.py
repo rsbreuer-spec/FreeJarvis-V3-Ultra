@@ -46,6 +46,8 @@ VORSCHLAG_ZEIT = 3600
 MERK_RE = re.compile(r"^\s*(?:bitte\s+)?(?:merk(?:e)?\s+dir|speicher(?:e)?|notier(?:e)?)\s*(?:bitte\s+)?[:,]?\s*(.+)$", re.I)
 VERGISS_RE = re.compile(r"^\s*(?:bitte\s+)?(?:vergiss|lösch(?:e)?\s+(?:die\s+)?notiz(?:\s+über)?)\s+(?:bitte\s+)?(.+)$", re.I)
 ID_RE = re.compile(r"^[0-9a-f]{8}$")
+BEZUG_RE = re.compile(r"^\s*(?:bitte\s+)?(?:das|dies|dieses|diesen|diese|es|den|die|ihn|sie|ihm|ihr|das\s+hier|"
+                      r"den\s+ort|diesen\s+ort|die\s+adresse|die\s+nummer)(?:\s+bitte)?\s*[.!?]*\s*$", re.I)
 # Was nie ins Gedächtnis darf, auch nicht auf Vorschlag (die KI soll es gar nicht erst anbieten)
 VERBOTEN_RE = re.compile(r"passwort|kennwort|password|\bpin\b|\btan\b|api[- ]?key|schlüssel|sk-[a-z0-9]|iban|kreditkarte",
                          re.I)
@@ -349,6 +351,8 @@ class Gedaechtnis(object):
     def befehl(self, text):
         """Erkennt 'Merk dir …' und 'Vergiss …'. Gibt (antwort, ereignis) zurück oder None."""
         m = MERK_RE.match(text)
+        if m and BEZUG_RE.match(m.group(1)):
+            return None                 # "Merk dir das": what "das" is, only the AI knows from the conversation
         if m:
             thema, rest = thema_trennen(m.group(1))
             it = self.merken(merk_text(rest), thema=thema)
