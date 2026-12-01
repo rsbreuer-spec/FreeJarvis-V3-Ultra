@@ -155,6 +155,14 @@ class MailBot(object):
         self.exported = [x for x in saved.get("exported") or [] if isinstance(x, str)]
         self.note = str(saved.get("note") or "")
         self.backfilled = bool(saved.get("backfilled"))     # sorted mails already taken out of the inbox once
+        # Mails the user wants left where they are (an undone run, „Behalten“ in „Prüfen“). Only these are skipped
+        # when they lie in the inbox without a folder of the bot; „seen“ alone no longer keeps a mail there.
+        if isinstance(saved.get("hold"), list):
+            self.hold = dict.fromkeys(x for x in saved["hold"] if isinstance(x, str))
+        else:                                          # before the hold list: what older undos and „Behalten“ left
+            self.hold = dict.fromkeys(m["msgid"] for r in self.runs for m in r["mails"]
+                                      if isinstance(m, dict) and isinstance(m.get("msgid"), str)
+                                      and (r.get("undone") or m.get("kept")))
         self.review = None                             # the folder "Prüfen" by sender, as last read (not saved)
         self.lock = threading.RLock()                  # the state above
         self.working = threading.Lock()                # one job at a time
@@ -165,11 +173,13 @@ class MailBot(object):
     # ------------------------------------------------------------------ state
     def save(self):
         with self.lock:
-            while len(self.seen) > KEEP_SEEN:
-                del self.seen[next(iter(self.seen))]
+            for marks in (self.seen, self.hold):
+                while len(marks) > KEEP_SEEN:
+                    del marks[next(iter(marks))]
             data = {"rules": self.rules, "kept": self.kept, "seen": list(self.seen), "runs": self.runs[-KEEP_RUNS:],
                     "plan": self.plan, "confirmed": self.confirmed, "last_auto": self.last_auto,
-                    "exported": self.exported, "note": self.note, "backfilled": self.backfilled}
+                    "exported": self.exported, "note": self.note, "backfilled": self.backfilled,
+                    "hold": list(self.hold)}
             dateien.json_schreiben(self.path, data)
 
     def settings(self):
@@ -259,11 +269,11 @@ class MailBot(object):
         meta = box.meta(uids)
         own = (s.get("mail_benutzer") or "").strip().lower()
         with self.lock:
-            seen, rules = set(self.seen), set(self.rules)
+            hold, rules = set(self.hold), set(self.rules)
             waiting = {m["msgid"] for m in (self.plan or {}).get("mails", [])} if auto else set()
         todo = [m for m in (meta[u] for u in reversed(uids) if u in meta)
                 if not any(label.startswith(postfach.JARVIS_PREFIX) for label in m["labels"])
-                and not (auto and (m["msgid"] in seen or m["msgid"] in waiting))]
+                and m["msgid"] not in hold and not (auto and m["msgid"] in waiting)]
         remaining = max(0, len(todo) - s["mailbot_anzahl"])
         todo = todo[:s["mailbot_anzahl"]]
         out = []
@@ -498,7 +508,8 @@ class MailBot(object):
 
         def fn(box):
             trash = box.trash()
-            for label in sorted({e["label"] for e in wanted if e["action"] == "label"}):
+            for label in sorted({e["label"] for e in wanted if e["action"] == "label"}
+                                | ({einordnen.ADS} if any(e["action"] == "trash" for e in wanted) else set())):
                 box.create_label(label)
             if box.select("INBOX", write=True) != validity and wanted:
                 with self.lock:
@@ -508,9 +519,12 @@ class MailBot(object):
             # still the same mail under the same number? Minutes or hours may have passed since the preview.
             now = box.meta([e["uid"] for e in wanted])
             here = [e for e in wanted if now.get(e["uid"], {}).get("msgid") == e["msgid"]]
-            # a mail the user has opened, starred or filed in between stays
-            here = [e for e in here if e["action"] != "trash" or not einordnen.touched(now[e["uid"]])]
             run["missing"] = len(wanted) - len(here)
+            # advertising the user has opened, starred or filed in between is not thrown away, but filed and out of
+            # the inbox like everything else
+            here = [dict(e, action="label", label=einordnen.ADS,
+                         reason="Werbung, aber " + einordnen.touched(now[e["uid"]]))
+                    if e["action"] == "trash" and einordnen.touched(now[e["uid"]]) else e for e in here]
 
             def item(e, **how):
                 return dict({"msgid": e["msgid"], "from": e["from"][:100], "address": e["address"],
@@ -529,10 +543,11 @@ class MailBot(object):
             if gone:
                 note([item(e, label="", trash=True) for e in gone])
                 box.move([e["uid"] for e in gone], trash)
-            thrown = {e["address"] for e in gone}
+            # the user confirmed these senders: a rule also where every mail of the sender had been opened
+            confirmed = {e["address"] for e in gone} | {e["address"] for e in here if e["label"] == einordnen.ADS}
             with self.lock:
                 for address in new_rules:
-                    if address in thrown and address not in self.rules:
+                    if address in confirmed and address not in self.rules:
                         self.rules[address] = {"since": self.clock(), "run": run["id"]}
                         run["rules"].append(address)
             if archive:                     # mails sorted earlier (or by an older version) leave the inbox as well
@@ -624,7 +639,7 @@ class MailBot(object):
         kept senders, the label „Prüfen“ comes off) or "folder" (into one of the bot's folders). Can be undone."""
         if kind not in REVIEW_KINDS:
             raise BotError("Unbekannte Entscheidung.")
-        if kind == "folder" and (folder not in einordnen.FOLDERS.values() or folder == einordnen.CHECK):
+        if kind == "folder" and folder not in einordnen.BOT_FOLDERS:
             raise BotError("Diesen Ordner kenne ich nicht.")
         result = {}
 
@@ -705,6 +720,8 @@ class MailBot(object):
                     text += " %s nicht mehr in „Prüfen“ gefunden." % plural(run["missing"], "Mail habe ich",
                                                                             "Mails habe ich")
                 self.seen.update(dict.fromkeys(m["msgid"] for m in group["mails"]))
+                if kind == "keep":                     # „Behalten“: never sorted again
+                    self.hold.update(dict.fromkeys(m["msgid"] for m in group["mails"]))
                 if self.review:                        # what stayed in „Prüfen“ stays in the list
                     left = [x for x in group["mails"] if x["msgid"] in {m["msgid"] for m in stayed}]
                     rest = dict(group, mails=left, count=len(left), guarded=len(left),
@@ -725,7 +742,7 @@ class MailBot(object):
         """Every mail in the inbox that carries one of the bot's folders leaves the inbox; the folder stays. The open
         folder must be the inbox, writable. Returns how many."""
         known = self._known()
-        spelled = {postfach.utf7(x): x for x in list(einordnen.FOLDERS.values()) + [einordnen.CHECK]}
+        spelled = {postfach.utf7(x): x for x in list(einordnen.BOT_FOLDERS) + [einordnen.CHECK]}
         meta = box.meta(sorted(box.search("ALL")))
         groups = {}
         for m in meta.values():
@@ -784,6 +801,7 @@ class MailBot(object):
             with self.lock:
                 # undone means: he was wrong. Neither the mails nor these senders are touched again.
                 self.seen.update(dict.fromkeys(m["msgid"] for m in run["mails"]))
+                self.hold.update(dict.fromkeys(m["msgid"] for m in run["mails"]))     # undone: leave them alone
                 senders = {m["address"] for m in run["mails"] if m["trash"]} | set(run["rules"])
                 ruled = sorted(a for a in senders if a in self.rules)      # also an older rule that struck in this run
                 for address in run.get("kept") or []:                     # „Behalten“ taken back
@@ -1002,7 +1020,7 @@ class MailBot(object):
                     "rules": sorted(self.rules), "kept": sorted(self.kept), "note": self.note,
                     "review": review_view(self.review, now) if self.review else None,
                     "backfill": bool(s.get("mailbot_archivieren")) and not self.backfilled,
-                    "folders": list(einordnen.FOLDERS.values())}
+                    "folders": list(einordnen.BOT_FOLDERS)}
 
     def command(self, text):
         """Called by the chat: the answer if the sentence is meant for this bot, else None."""

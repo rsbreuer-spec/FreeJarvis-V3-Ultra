@@ -12,10 +12,12 @@ CHECK = "Jarvis/Prüfen"
 OTHER = "Jarvis/Sonstiges"
 BUSINESS = "Jarvis/Geschäftlich – selbst ansehen"
 FILTER_LABEL = "Jarvis/Werbefilter"
+ADS = "Jarvis/Werbung"            # advertising that may not go to the trash (the user opened, starred or filed it)
 FOLDERS = {"rechnung": "Jarvis/Rechnungen", "newsletter": "Jarvis/Newsletter",
            "bestellung": "Jarvis/Bestellungen & Versand", "behoerde": "Jarvis/Behörden & Verträge",
            "privat": "Jarvis/Privat", "geschaeftlich": BUSINESS, "sonstiges": OTHER}
 CATEGORIES = tuple(FOLDERS) + ("werbung",)
+BOT_FOLDERS = tuple(FOLDERS.values()) + (ADS,)     # where the bot files mails (besides CHECK)
 REPEAT_MIN = 3                    # this many advertising mails of one sender in one run make it a repeat advertiser
 
 SYSTEM = (
@@ -92,7 +94,8 @@ def parse_verdict(answer):
 
 
 def touched(mail):
-    """The user did something with this mail: read, starred, answered, filed, or Gmail finds it important."""
+    """The user did something with this mail: read, starred, answered or filed it. Gmail's own „important“ does not
+    count: Gmail sets it by itself, also on advertising."""
     flags = {f.lower() for f in mail["flags"]}
     if "\\seen" in flags:
         return "schon geöffnet"
@@ -101,8 +104,8 @@ def touched(mail):
     if "\\answered" in flags:
         return "von dir beantwortet"
     for label in mail["labels"]:
-        if label.lower() in ("\\important", "\\starred"):
-            return "von Gmail als wichtig markiert"
+        if label.lower() == "\\starred":
+            return "von dir markiert"
         if not label.startswith("\\") and not label.startswith("Jarvis"):
             return "liegt schon in einem deiner Ordner"
     return ""
@@ -180,7 +183,7 @@ def apply_rule(mail):
     if PROTECTED_RE.search(mail["subject"]):
         return "label", CHECK, "Werbe-Absender, aber der Betreff klingt nach Rechnung, Bestellung, Konto oder Vertrag"
     if touched(mail):
-        return "label", CHECK, "Werbe-Absender, aber " + touched(mail)
+        return "label", ADS, "Werbe-Absender, aber " + touched(mail)
     return "trash", "", "deine Regel für diesen Absender"
 
 

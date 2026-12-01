@@ -55,7 +55,7 @@ class Regeln(unittest.TestCase):
                 (mail(), (True, False)), (mail(), (False, True)), (mail(), (None, False)), (mail(), (False, None)),
                 (mail(unsubscribe=False), (False, False)), (mail(flags=["\\Seen"]), (False, False)),
                 (mail(flags=["\\Flagged"]), (False, False)), (mail(flags=["\\Answered"]), (False, False)),
-                (mail(labels=["\\Important"]), (False, False)), (mail(labels=["Verein"]), (False, False)),
+                (mail(labels=["\\Starred"]), (False, False)), (mail(labels=["Verein"]), (False, False)),
                 (mail(subject="Ihre Rechnung – 50 % Rabatt"), (False, False)),
                 (mail(subject="Deine Bestellung ist unterwegs, Gutschein inklusive"), (False, False)),
                 (mail(subject="Hallo", text="Wie geht es dir?"), (False, False))):
@@ -63,6 +63,9 @@ class Regeln(unittest.TestCase):
             self.assertEqual((action, label), ("label", einordnen.CHECK), (fall, history))
             self.assertTrue(reason)
         self.assertEqual(einordnen.decide(mail(), "werbung", False, (False, False), False)[1], einordnen.CHECK)
+        # Gmail sets „important“ by itself, also on advertising: that is not the user touching it
+        self.assertEqual(einordnen.decide(mail(labels=["\\Important"]), "werbung", True, (False, False), False)[0],
+                         "trash")
         self.assertEqual(einordnen.decide(mail(), "werbung", True, (False, False), True)[:2],      # kept sender
                          ("label", "Jarvis/Newsletter"))
 
@@ -74,7 +77,8 @@ class Regeln(unittest.TestCase):
         for sure in (True, False):                     # the catch-all folder: nothing stays without a folder
             self.assertEqual(einordnen.decide(mail(), "sonstiges", sure, (None, None), False)[:2],
                              ("label", einordnen.OTHER))
-        self.assertEqual(einordnen.apply_rule(mail(flags=["\\Seen"]))[:2], ("label", einordnen.CHECK))
+        self.assertEqual(einordnen.apply_rule(mail(flags=["\\Seen"]))[:2], ("label", einordnen.ADS))
+        self.assertEqual(einordnen.apply_rule(mail(subject="Ihre Rechnung"))[:2], ("label", einordnen.CHECK))
 
     def test_antwort_der_ki(self):
         for text, erwartet in (
@@ -427,9 +431,10 @@ class Anwenden(Fall):
         self.gmail.mails[ids["rechnung"]]["labels"].discard("\\Inbox")
         text = self.bot.apply(p["id"], [])
         self.assertFalse(self.gmail.mails[ids["werbung"]]["trash"])
+        self.assertIn(einordnen.ADS, self.labels(ids["werbung"]))           # opened in between: filed, not trashed
         self.assertTrue(self.gmail.mails[ids["werbung2"]]["trash"])
         self.assertNotIn("Jarvis/Rechnungen", self.labels(ids["rechnung"]))
-        self.assertIn("inzwischen geändert: 2 Mails", text)
+        self.assertIn("inzwischen geändert: 1 Mail", text)
 
     def test_neu_nummeriert_aendert_nichts(self):
         self.postfach()
@@ -1018,6 +1023,93 @@ class PosteingangLeer(Fall):
         self.assertEqual(self.bot.status()["last"]["kept"], 1)
         self.bot.undo(self.bot.status()["last"]["id"])
         self.assertEqual(self.gmail.mails[oma]["labels"], {CHECK_RAW})
+
+
+
+class Angefasst(Fall):
+    """Advertising the user opened after the proposal: filed under „Jarvis/Werbung“, never left in the inbox."""
+    def setUp(self):
+        super().setUp()
+        self.app.einstellungen.aendern({"mailbot_archivieren": True})
+
+    def bestaetigt(self):
+        self.gmail.neu("Info <info@verein.example>", "Newsletter")
+        self.urteile = {"Newsletter": ("newsletter", True), "Rabatt": ("werbung", True)}
+        self.bot.apply(self.vorschau()["id"], [])
+        self.uhr.t += 3600
+
+    def test_vorschlag_bestaetigt_aber_inzwischen_gelesen(self):
+        self.bestaetigt()
+        a = [self.gmail.neu("Reise <deals@reise.example>", "40 %% Rabatt %d" % i, abmelden=True) for i in range(2)]
+        b = self.gmail.neu("Mode <sale@mode.example>", "20 % Rabatt", abmelden=True)
+        self.bot.tick()
+        p = self.bot.status()["plan"]
+        self.assertEqual((p["kind"], p["trash"], p["rules"]), ("proposal", 3, 2))
+        for i in a:                                             # read in Gmail before „Ja, machen“
+            self.gmail.mails[i]["flags"].add("\\Seen")
+        self.gmail.mails[b]["labels"].add("\\Important")         # Gmail's own guess: not touched
+        text = self.bot.apply(p["id"], [])
+        self.assertNotIn("inzwischen geändert", text)
+        for i in a:
+            self.assertFalse(self.gmail.mails[i]["trash"])
+            self.assertEqual(self.gmail.mails[i]["labels"], {einordnen.ADS})
+        self.assertTrue(self.gmail.mails[b]["trash"])
+        self.assertEqual(self.gmail.in_ordner("INBOX"), {})
+        self.assertEqual(sorted(self.bot.rules), ["deals@reise.example", "sale@mode.example"])  # both confirmed
+        e = next(m for m in self.bot.runs[-1]["mails"] if m["msgid"] == a[0])
+        self.assertEqual(e["reason"], "Werbung, aber schon geöffnet")
+        self.bot.undo(self.bot.status()["last"]["id"])
+        for i in a:
+            self.assertEqual(self.gmail.mails[i]["labels"], {"\\Inbox"})
+        self.assertEqual(self.bot.rules, {})
+
+    def test_gestrandete_mails_werden_nachgeholt(self):
+        self.bestaetigt()
+        weg = self.gmail.neu("Reise <deals@reise.example>", "40 % Rabatt", abmelden=True)
+        self.bot.seen[weg] = None                               # like the 175 mails an older version left behind
+        self.bot.tick()
+        p = self.bot.status()["plan"]
+        self.assertEqual(p["trash"], 1)
+        self.bot.discard(p["id"])
+        self.uhr.t += 3600
+        self.bot.tick()                                         # kept sender now: filed, out of the inbox
+        self.assertEqual(self.gmail.mails[weg]["labels"], {"Jarvis/Newsletter"})
+
+    def test_behalten_und_rueckgaengig_bleiben_liegen(self):
+        self.bestaetigt()
+        neu = self.gmail.neu("Info <info@verein.example>", "Newsletter Januar")
+        self.bot.tick()
+        self.assertEqual(self.gmail.in_ordner("INBOX"), {})
+        self.bot.undo(self.bot.status()["last"]["id"])
+        self.assertEqual(self.gmail.mails[neu]["labels"], {"\\Inbox"})
+        self.gefragt.clear()
+        self.uhr.t += 3600
+        self.bot.tick()
+        self.assertEqual(self.gefragt, [])                      # undone: left alone, also after a restart
+        self.assertIn(neu, self.modul.MailBot(self.app, self.uhr).hold)
+        self.assertEqual(self.gmail.mails[neu]["labels"], {"\\Inbox"})
+
+    def test_alte_daten_ohne_halteliste(self):
+        self.bot.runs = [{"id": "r1", "time": 0, "kind": "bestätigt", "rules": [], "undone": True, "missing": 0,
+                          "mails": [{"msgid": "11", "trash": False, "label": "", "moved": False}]},
+                         {"id": "r2", "time": 0, "kind": "Prüfen: behalten", "rules": [], "undone": False,
+                          "missing": 0, "mails": [{"msgid": "12", "trash": False, "label": "", "kept": True},
+                                                  {"msgid": "13", "trash": True, "label": ""}]}]
+        self.bot.save()
+        with open(self.bot.path, encoding="utf-8") as f:
+            data = json.load(f)
+        del data["hold"]
+        with open(self.bot.path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        self.assertEqual(sorted(self.modul.MailBot(self.app, self.uhr).hold), ["11", "12"])
+
+    def test_in_ordner_werbung(self):
+        self.gmail.neu(ALI, "Ryzen", labels=(CHECK_RAW,))
+        self.bot.start_review()
+        self.ruhe()
+        self.assertIn(einordnen.ADS, self.bot.status()["folders"])
+        self.bot.review_act("promo@ali.example", "folder", einordnen.ADS)
+        self.assertEqual(next(iter(self.gmail.mails.values()))["labels"], {einordnen.ADS})
 
 
 if __name__ == "__main__":
