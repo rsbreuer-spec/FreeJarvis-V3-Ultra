@@ -31,6 +31,8 @@
     sehen: "Damit Jarvis Fotos von Kamera oder Bildschirm versteht („Was siehst du?“) und dich oder deine Hand erkennt. "
       + "Im Gespräch mit Gemini Live reicht der Kamera-Knopf: Dort sieht Gemini selbst.",
     anwesenheit: "Der Raumwächter merkt über die Webcam, ob jemand da ist, und begrüßt bekannte Gesichter.",
+    videoanruf: "„Ruf Daniel per Video an“: Jarvis fragt nach und ruft erst auf dein Ja über die WhatsApp-App an. Nur "
+      + "Personen aus deiner Anrufliste (Widget „Anrufliste“), nur an diesem PC.",
     systemwaechter: "Der Wächter beobachtet den PC im Hintergrund und kreist auf der Startseite als Bot um die Mitte; "
       + "ein Klick auf ihn öffnet sein Fenster. Fremdes tut er nur nach deinem Klick auf „Ja, machen“.",
     leitstand: "Deine Coding-Werkzeuge melden hier, woran sie arbeiten, was sie geprüft haben und wo du entscheiden musst. "
@@ -180,6 +182,8 @@
     lokalki_port: immer, lokalki_argumente: immer,
     geminilive_modell: immer, geminilive_abschied: immer,
     claudecode_pfad: immer, claudecode_minuten: immer, anwesenheit_sekunden: immer,
+    videoanruf_knopf_video: immer, videoanruf_knopf_sprache: immer, videoanruf_knopf_menue: immer,
+    videoanruf_knopf_auflegen: immer,
   };
 
   // Settings of another group that are also shown here, right after the named option (saved like all others)

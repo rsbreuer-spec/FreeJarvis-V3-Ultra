@@ -24,6 +24,7 @@
   function hindernis(lage) {
     if (!lage.an) return "ausgeschaltet";
     if (lage.geraet) return "nur am PC";
+    if (lage.whatsapp) return "WhatsApp-Anruf läuft";
     if (lage.anruf) return "Gespräch läuft";
     if (lage.lernen) return "deine Stimme wird gerade angelernt";
     if (lage.profilFehlt) return "dein Stimmprofil lädt noch";
@@ -47,6 +48,7 @@
 
   const lage = () => ({
     an: !!(s.werte && s.werte.an), geraet: s.geraet, anruf: L.aktiv(),
+    whatsapp: !!(window.JarvisVideoanruf && window.JarvisVideoanruf.laeuft()),    // plugin videoanruf
     // a local voice called by name ("Jette, ...") keeps the conversation on this PC until it pauses
     live: !!(J.mikroErsatz && J.mikroErsatz.an()) && !(window.JarvisChat && window.JarvisChat.zurufStimme && window.JarvisChat.zurufStimme()),
     bereit: s.bereit, grund: s.grund,
@@ -354,6 +356,7 @@
     lesen();
   });
   window.addEventListener("jarvis-mikro", () => (gestartet ? abgleichen() : los()));
+  window.addEventListener("jarvis-videoanruf", () => { if (gestartet) abgleichen(); });
   window.addEventListener("jarvis-zustand", (e) => {
     s.sprechend = (e.detail || {}).zustand === "sprechen";
     if (gestartet && !L.aktiv()) setTimeout(abgleichen, 0);     // the classic recognition may have stopped listening

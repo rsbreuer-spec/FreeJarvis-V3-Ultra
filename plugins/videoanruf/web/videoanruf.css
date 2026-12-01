@@ -1,0 +1,28 @@
+/* Videoanruf plugin: the card, the bar during a call, and the window „Anrufliste“ (container "fenster", app/zentrale.css). */
+.va-karte, .va-leiste {
+  position: fixed; left: 50%; transform: translateX(-50%); z-index: 60;
+  background: var(--grund-2); color: var(--text); border: 1px solid var(--rand-stark);
+  border-left: 3px solid var(--akzent); border-radius: var(--radius-klein); box-shadow: var(--schatten);
+}
+.va-karte { top: 18vh; width: min(380px, calc(100vw - 24px)); padding: 14px 16px; display: grid; gap: 6px; }
+.va-karte p { margin: 0; font-size: 15px; line-height: 1.4; }
+.va-karte small { color: var(--leise); font-size: 12px; }
+.va-knoepfe { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.va-leiste { bottom: 18px; display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 14px; max-width: calc(100vw - 24px); }
+.va-leiste .va-text { font-size: 13px; }
+.va-leiste .va-hinweis:empty { display: none; }
+.va-leiste .va-hinweis { color: var(--warn); font-size: 12px; max-width: 280px; }
+
+.w-videoanruf .va-stand { display: grid; gap: 4px; margin-bottom: 8px; }
+.w-videoanruf .va-stand small { color: var(--leise); }
+.w-videoanruf .warnzeile { margin: 0; }
+.w-videoanruf .va-liste { display: grid; gap: 6px; max-height: 40vh; overflow: auto; }
+.w-videoanruf .va-zeile { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 4px;
+  padding-bottom: 6px; border-bottom: 1px solid var(--rand); }
+.w-videoanruf .va-zeile input { min-width: 0; font: inherit; font-size: 12px; padding: 4px 6px; color: var(--text);
+  background: var(--flaeche); border: 1px solid var(--rand); border-radius: 6px; }
+.w-videoanruf .va-zeile input:nth-child(3), .w-videoanruf .va-zeile input:nth-child(4) { grid-column: span 1; }
+.w-videoanruf .va-zeile button { grid-row: 1; grid-column: 3; }
+.w-videoanruf .va-fuss { display: grid; gap: 6px; margin-top: 8px; }
+.w-videoanruf .va-pruef summary { cursor: pointer; font-size: 12px; }
+.w-videoanruf .va-pruef ul { margin: 6px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.45; color: var(--leise); }

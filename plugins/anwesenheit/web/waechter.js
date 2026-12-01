@@ -13,7 +13,9 @@
    conversation (Gemini Live or the classic voice) borrows a private camera: it turns up, nothing is watched or
    reported, only the still for "can you see me?" works, and when the conversation is over it turns away again.
    Turning: if the camera can tilt (PTZ) and the browser may move it, the lens goes all the way down before the camera
-   is released, and back afterwards. */
+   is released, and back afterwards.
+   A WhatsApp call (plugin videoanruf) lends the camera to another program: JarvisWaechter.extern(true) turns it into
+   the room, then releases it completely (state "extern"); extern(false) returns to what was before. */
 "use strict";
 (function () {
   const J = window.Jarvis;
@@ -44,7 +46,7 @@
     offen: "Privat: Kamera aus" };
   const PTZ_FRAGE = "Der Browser fragt gleich, ob Jarvis die Kamera bewegen darf. „Zulassen“: „Privat“ dreht die Kamera "
     + "weg. Nicht „Blockieren“ wählen – das sperrt die Kamera ganz.";
-  const ZEICHEN = { privat: "🔒 Privat", waechter: "👁 Wächter", gespraech: "Kamera fürs Gespräch" };
+  const ZEICHEN = { privat: "🔒 Privat", waechter: "👁 Wächter", gespraech: "Kamera fürs Gespräch", extern: "📞 Kamera beim Anruf" };
   const MODUS_TAKT = 1500;               // ms between two looks at the state on the server (voice command)
   const GESPRAECH_TAKT = 400;            // ms between two looks whether a conversation runs
   const NACHLAUF = 2000;                 // ms without anything going on until a conversation counts as over
@@ -55,6 +57,7 @@
     ptz: null, lauf: 0,                        // track that may move the camera; counts the releases of the camera
     modus: "privat", nr: 0,                    // what the user set, and the number of that change on the server
     gespraech: null, entzogen: false,          // running conversation {seit, ruhig}; "privat" said during it
+    extern: false,                             // lent to another program (WhatsApp call): turned up, then released
     ist: null, gemeldet: "", arbeit: null,     // state the camera is in, the last one logged, running change
     ptzFertig: null, fragt: false, gefahren: false, wecken: null,
     offen: false, zurueckOffen: false,         // turning away / back failed: tried again when the page is visible
@@ -77,7 +80,7 @@
 
   const spurJetzt = () => w.strom && w.strom.getVideoTracks()[0];
   // what the camera has to do now
-  const soll = () => (w.modus === "waechter" ? "waechter" : w.gespraech && !w.entzogen ? "gespraech" : "privat");
+  const soll = () => (w.extern ? "extern" : w.modus === "waechter" ? "waechter" : w.gespraech && !w.entzogen ? "gespraech" : "privat");
   const waechtGerade = () => w.ist === "waechter" && soll() === "waechter";
 
   // At most 12 facts: the server drops the rest
@@ -480,11 +483,24 @@
     } else status("", true);
   }
 
+  // Into "extern": the lens turns into the room first (a private camera looks down), then the camera is released, so
+  // that another program can open it. Nothing is watched in between.
+  async function freigeben() {
+    if (!w.strom) await schauen("extern");
+    kameraAus();
+    log("extern", { frei: true });
+    status("", false);
+  }
+
   // One change of the camera at a time, until it is in the wanted state
   async function arbeiten() {
     while (w.ist !== soll()) {
       const ziel = soll();
-      try { if (ziel === "privat") await parken(); else await schauen(ziel); } finally { w.ist = ziel; }
+      try {
+        if (ziel === "privat") await parken();
+        else if (ziel === "extern") await freigeben();
+        else await schauen(ziel);
+      } finally { w.ist = ziel; }
     }
   }
   // grund: why the wanted state may have changed; for the diagnostic log
@@ -575,7 +591,16 @@
     c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
     return { bild: c.toDataURL("image/jpeg", 0.85) };
   }
-  window.JarvisWaechter = { foto };
+  // Lends the camera to another program (an: true) or takes it back (false). Resolves once the camera is in that state:
+  // {frei: true} means no stream of this page holds it any more. Without a running watcher there is nothing to release.
+  async function extern(an) {
+    if (!w.an) return { frei: true };
+    w.extern = !!an;
+    await abgleichen(an ? "extern-beginn" : "extern-ende");
+    while (w.arbeit) await w.arbeit;
+    return { frei: !w.strom };
+  }
+  window.JarvisWaechter = { foto, extern };
 
   // Lists the cameras of the browser in the diagnostic log and returns them
   async function kamerasMelden() {

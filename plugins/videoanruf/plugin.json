@@ -1,0 +1,10 @@
+{
+  "id": "videoanruf",
+  "name": "WhatsApp-Anruf",
+  "version": "0.1.0",
+  "autor": "rsbreuer-spec",
+  "beschreibung": "„Ruf Daniel per Video an“: Jarvis fragt nach und startet erst auf dein Ja einen WhatsApp-Video- oder Sprachanruf in der WhatsApp-App. Nur Personen aus deiner eigenen Anrufliste, nur an diesem PC, vorher prüft Jarvis den Namen im Chat. Während des Anrufs hört Jarvis nicht zu und gibt die Kamera frei. Braucht das Python-Paket comtypes.",
+  "mindest_version": "3.0.0",
+  "zentrale": ["videoanruf.js"],
+  "geraet_ohne_pc": {"videoanruf_an": false}
+}

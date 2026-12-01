@@ -316,6 +316,12 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
     (never for a paired device or a schedule). gesprochen: another voice (Gemini Live) reads the answer out, so it is
     kept short whatever the setting "antwortlaenge" says."""
     s = app.einstellungen.alle()
+    fr = app.dienste.get("fragerunde")
+    if fr:
+        roh = senden
+
+        def senden(e):                 # a question round waits for an answer: the voice allows longer pauses
+            return roh(dict(e, fragerunde=True) if e.get("t") == "fertig" and fr.aktiv() else e)
     if gesprochen:
         s["antwortlaenge"] = "kurz"
     s["_anlass"] = denken.anlass(text)                    # "auto": think about this message? (bots see it too)
@@ -371,6 +377,15 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
         antwort = mailbot.command(text)
         if antwort:
             senden({"t": "aktion", "typ": "mailbot_zeigen"})
+            return fertig_ohne_ki(antwort)
+
+    # 1a3. Calls (plugin videoanruf): "Ruf Daniel per Video an" and the user's own "Ja" to its question, before any AI
+    # sees it. Only from this PC
+    videoanruf = app.dienste.get("videoanruf")
+    if videoanruf and am_pc:
+        antwort = videoanruf.befehl(text, senden)
+        if antwort:
+            senden({"t": "aktion", "typ": "videoanruf"})
             return fertig_ohne_ki(antwort)
 
     # 1b. Home Assistant: "Schalte das Licht an" läuft direkt, ohne KI. Die KI selbst kann nichts schalten.

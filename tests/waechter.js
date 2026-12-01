@@ -635,6 +635,34 @@ const faelle = {
     assert.deepStrictEqual(t.gesendet, [], "a conversation never changes what the user set");
     assert.deepStrictEqual(t.eintrag("waechter.privat"), { weggedreht: true, kann: true });
   },
+  async "extern: a WhatsApp call gets the private camera turned up and released, afterwards it turns away again"() {
+    const heim = JSON.stringify({ id: "geheim", tilt: -7200, pan: 3600 });
+    const t = await seite({ modus: "privat", ptz: { lage: { tilt: -324000, pan: 0 } },
+      gemerkt: { "anwesenheit-kamera-laeuft": "geheim", "anwesenheit-ptz-zu": JSON.stringify({ id: "geheim" }),
+        "anwesenheit-ptz-heim": heim } });
+    assert.strictEqual((await t.w.JarvisWaechter.extern(true)).frei, true);
+    assert.deepStrictEqual(t.fahrten, [{ tilt: -7200, pan: 3600 }], "first up into the room");
+    assert.ok(t.ptzSpuren.every((s) => s.gestoppt) && t.ablauf.includes("frei"), "then nothing of this page holds it");
+    assert.strictEqual(t.anzeige()[0], "📞 Kamera beim Anruf");
+    const geoeffnet = t.kamera.length;                                  // picture and pan/tilt, opened once
+    await t.takt(400, 10);
+    assert.strictEqual(t.kamera.length, geoeffnet, "not opened again while the call runs");
+    await t.w.JarvisWaechter.extern(false);
+    assert.deepStrictEqual([t.lage.tilt, t.anzeige()[0]], [-324000, "🔒 Privat"]);
+    assert.deepStrictEqual(t.wechsel(), [["privat", "start"], ["extern", "extern-beginn"], ["privat", "extern-ende"]]);
+    assert.deepStrictEqual(t.gesendet, [], "never changes what the user set");
+  },
+  async "extern: a watching camera is released and opens again after the call"() {
+    const t = await seite({ ptz: {} });
+    const vorher = t.kamera.length;
+    assert.strictEqual((await t.w.JarvisWaechter.extern(true)).frei, true);
+    assert.deepStrictEqual([t.ablauf.pop(), t.fahrten], ["frei", []]);
+    t.rauschen = true;
+    await t.runde(100, 2);
+    assert.ok(!t.aufrufe.some((a) => /bewegung|gesicht|gesehen/.test(a.pfad)), "nothing is watched");
+    await t.w.JarvisWaechter.extern(false);
+    assert.deepStrictEqual([t.kamera.length - vorher, t.anzeige()[0]], [2, "👁 Wächter"]);
+  },
   async "loan: a watching camera just goes on watching"() {
     const t = await seite({ ptz: {} });
     await t.anruf();
