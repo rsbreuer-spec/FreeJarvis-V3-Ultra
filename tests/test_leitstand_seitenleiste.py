@@ -91,7 +91,7 @@ class Seitenleiste(Fall):
         self.ls.aufnehmen("antigravity", {"v": 1, "art": "start", "sitzung": "ag-2", "quelle": "hook",
                                           "projekt": "Shop", "ort": r"E:\Projekte\Shop"})
         self.assertEqual(self.zeilen(), {"Lumora": [("claude-code/local_4", "Glas")],
-                                         "Shop": [("antigravity/ag-2", "Session seit " + time.strftime("%H:%M"))]})
+                                         "Shop": [("antigravity/ag-2", "Session seit " + self.modul.uhr(time.time()))]})
         f = self.modul.ist_wegwerf
         self.assertTrue(f(tmp))
         self.assertFalse(f(ORT))

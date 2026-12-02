@@ -2,7 +2,8 @@
 /* Project FreeJarvis · Widgets der Zentrale: Uhr, Wetter, System, Netzwerk, Kosten, KI-Schalter, Gedächtnis.
    Each widget is a free floating window: drag it by its title bar, resize it at its edges (app/fenster.js), collapse
    it, hide it. Which ones are shown is the setting „Widgets“ (menu „Widgets“: right click on the background, or in the
-   settings); positions, sizes and collapsed state stay in this browser, per screen size. Under 900 px they are simply
+   settings); positions, sizes and collapsed state stay in this browser, per screen size, and windows opened by a
+   click stay open over a reload until they are closed. Under 900 px they are simply
    stacked below the chat.
    The content follows the size of its window (columns, larger values, less detail): container queries in
    app/zentrale.css, on the classes set here. Alles Text per textContent. */
@@ -53,6 +54,29 @@
       .concat(tage, ["Je Gespräch " + cent(l.eur_pro_gespraech) + ", je Minute " + cent(l.eur_pro_minute) + ".",
         "Ein Monat in diesem Tempo: ≈ " + eur(l.eur_monat) + "."]);
     if (l.letztes) titel.push("Zuletzt: " + zahl(l.letztes.minuten, 1) + " min für " + cent(l.letztes.eur) + ".");
+    return { text, titel: titel.join("\n") };
+  };
+
+  // The chain line right below it, so that both can be compared: "Kette, 7 Tage: 4 Gespräche · 9,5 min · 0,05 € ·
+  // 0,52 ct/min". k: "kette" of /api/kosten (module kette), list prices whatever the tariff. Pure (tests/kette.js).
+  J.ketteKosten = function (k, eur) {
+    if (!k || !k.anzahl) return null;
+    const zahl = (v, n) => (v || 0).toLocaleString("de-DE", { minimumFractionDigits: n, maximumFractionDigits: n });
+    const ct = k.ct_pro_minute == null ? "–" : zahl(k.ct_pro_minute, k.ct_pro_minute < 10 ? 2 : 1) + " ct/min";
+    const text = "Kette, 7 Tage: " + k.anzahl + (k.anzahl === 1 ? " Gespräch" : " Gespräche") + " · " +
+      zahl(k.minuten, 1) + " min · " + eur(k.eur) + " · " + ct;
+    const t = k.teile || {}, st = k.stufen_ms || {}, s = (ms) => (ms == null ? "–" : zahl(ms / 1000, 2) + " s");
+    const titel = ["Kettengespräche der letzten 7 Tage (Whisper auf diesem PC, Text-Modell, Gemini Flash), zu "
+      + "Googles Listenpreisen:",
+      "Text: " + zahl(t.text_ein, 0) + " Token rein, " + zahl(t.text_aus, 0) + " raus, " + (t.text_anfragen || 0) + " Anfragen",
+      "Stimme: " + zahl(t.tts_zeichen, 0) + " Zeichen, " + zahl(t.tts_aus, 0) + " Audio-Token, " + zahl(t.tts_sekunden, 0)
+        + " s Ton, " + (t.tts_anfragen || 0) + " Anfragen",
+      "Ein Monat in diesem Tempo: ≈ " + eur(k.eur_monat) + "."];
+    if (k.runden) {
+      titel.push("Wartezeit ab deinem Sprechende (Median aus " + k.runden + " Antworten): Text " + s(st.text) + ", erstes Wort "
+        + s(st.token) + ", erster Ton " + s(st.audio) + ", fertig gesprochen " + s(st.fertig) + "."
+        + (k.unterbrochen ? " Unterbrochen: " + k.unterbrochen + "×." : ""));
+    }
     return { text, titel: titel.join("\n") };
   };
 
@@ -395,6 +419,8 @@
         }
         const live = J.liveKosten(k.live, eur);
         if (live) box.appendChild(J.el("small", { class: "kosten-live", title: live.titel }, live.text));
+        const kette = J.ketteKosten(k.kette, eur);
+        if (kette) box.appendChild(J.el("small", { class: "kosten-live", title: kette.titel }, kette.text));
         const mehr = J.el("div", { class: "kosten-mehr" });
         for (const a of anbieter) {
           if (a !== billed) mehr.appendChild(J.el("small", { title: mehrText(a) }, a.titel));
@@ -529,6 +555,26 @@
     return Object.assign(plaetze, versuch.r);
   };
 
+  /* Which windows opened by a click (o.aufKlick) are open: they stay open over a reload or a visit to another page
+     until the user closes them. One list for every screen size; where they stand is kept with the arrangement.
+     speicher: localStorage (or a stand-in). Pure apart from it, so it can be tested without a browser. */
+  J.offeneFenster = function (speicher, schluessel) {
+    const k = schluessel || "jarvis-fenster-auf";
+    const liste = () => {
+      try {
+        const v = JSON.parse(speicher.getItem(k) || "[]");
+        return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+      } catch (e) { return []; }
+    };
+    return {
+      liste,
+      setzen(id, auf) {
+        const neu = liste().filter((x) => x !== id).concat(auf ? [id] : []);
+        try { speicher.setItem(k, JSON.stringify(neu)); } catch (e) { /* private window: only for now */ }
+      },
+    };
+  };
+
   // ------------------------------------------------------------------ windows
   const offen = new Map();              // id -> {el, kopf, inhalt, klappen, takte, ende}
   const AUF_KLICK = new Set();          // windows of plugins that only open on a click (J.widgetZeigen)
@@ -536,6 +582,8 @@
   // One arrangement per screen size, and a second one for a window too small for two columns of widgets
   const speicher = () => "jarvis-fenster:" + screen.width + "x" + screen.height + ":" + spalten();
   let merk = {}, geladen = "", ziehen = null, geplant = false;
+  let auf = null;                       // J.offeneFenster(localStorage), once the page is there
+  const merkeAuf = (id, offen_) => { if (auf) auf.setzen(id, offen_); };
 
   function merkLesen() {
     if (geladen === speicher()) return;
@@ -637,7 +685,7 @@
     offen.set(id, f);
     klappen.addEventListener("click", () => umklappen(id));
     weg.addEventListener("click", () => {
-      if (AUF_KLICK.has(id)) { schliessen(id); planen(); return; }      // nothing to save: the bot opens it again
+      if (AUF_KLICK.has(id)) { schliessen(id); merkeAuf(id, false); planen(); return; }   // closed until the next click
       waehlen(id, false);
       J.toast(TITEL[id] + " ausgeblendet. Wieder einblenden: Rechtsklick auf den Hintergrund oder Einstellungen → Aussehen.", false, 6000);
     });
@@ -660,11 +708,13 @@
   // scripts load on their own time, so the widget is opened right away if it is switched on and the others are open.
   // o.aufKlick: not part of the setting „Widgets“ and never opened by itself, only by J.widgetZeigen.
   let bereit = false;
+  // a window opened by a click that was still open when the user left the page: open again, where it stood
+  function wiederAuf(id) { if (bereit && auf && auf.liste().includes(id)) { oeffnen(id); planen(); } }
   J.widgetAnmelden = function (id, titel, fn, o) {
     if (WIDGETS[id]) return;
     WIDGETS[id] = fn;
     TITEL[id] = titel;
-    if (o && o.aufKlick) AUF_KLICK.add(id);
+    if (o && o.aufKlick) { AUF_KLICK.add(id); wiederAuf(id); }
     else if (bereit && (werte.widgets || []).includes(id)) { oeffnen(id); planen(); }
   };
   /* The click that opens such a window: unfolded and in front. neben {x, y, r}: what was clicked; the window opens
@@ -678,6 +728,7 @@
     }
     if (merk[id]) merk[id] = Object.assign({}, merk[id], { zu: false });
     oeffnen(id);
+    merkeAuf(id, true);
     J.raum.nachVorn(offen.get(id).el);
     anordnen();
     if (SCHMAL.matches) offen.get(id).el.scrollIntoView({ block: "nearest" });
@@ -746,9 +797,11 @@
     const ws = await J.api("/api/einstellungen");
     werte = ws.werte || {};
     merkLesen();                                     // before the first window: a quick click must not lose them
+    try { auf = J.offeneFenster(localStorage); } catch (e) { auf = null; }
     menueEinrichten();
     for (const id of werte.widgets || []) if (!AUF_KLICK.has(id)) oeffnen(id);
     bereit = true;
+    for (const id of AUF_KLICK) wiederAuf(id);       // plugins that registered before the page was ready
     groessen.observe(document.querySelector(".oben"));
     addEventListener("resize", planen);
     SCHMAL.addEventListener("change", planen);

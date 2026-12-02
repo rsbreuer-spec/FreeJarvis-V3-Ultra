@@ -43,6 +43,19 @@ class Sitzungen(Fall):
     def alle(self):
         return [s for p in self.ls.status()["projekte"] for s in p["sitzungen"] + p["aeltere"]]
 
+    def test_zeiten_mit_datum_wenn_nicht_von_heute(self):
+        uhr = self.modul.uhr
+        jetzt = time.mktime((2026, 12, 2, 9, 30, 0, 0, 0, -1))
+        zeit = lambda *t: time.mktime(t + (0, 0, -1))   # noqa: E731
+        self.assertEqual(uhr(zeit(2026, 12, 2, 0, 5, 0), jetzt), "00:05")
+        self.assertEqual(uhr(zeit(2026, 12, 1, 12, 28, 0), jetzt), "gestern 12:28", "less than 24 h, but yesterday")
+        self.assertEqual(uhr(zeit(2026, 11, 30, 23, 59, 0), jetzt), "30.11. 23:59")
+        self.assertEqual(uhr(zeit(2025, 12, 1, 8, 0, 0), jetzt), "01.12.2025 08:00")
+        self.assertEqual(uhr(zeit(2027, 1, 1, 0, 30, 0), zeit(2027, 1, 1, 9, 0, 0)), "00:30")
+        self.assertEqual(uhr(zeit(2026, 12, 31, 18, 0, 0), zeit(2027, 1, 1, 9, 0, 0)), "gestern 18:00", "over a new year")
+        self.assertEqual(self.modul.vor(zeit(2026, 12, 1, 12, 28, 0), jetzt), "gestern 12:28", "the project line too")
+        self.assertEqual(self.modul.vor(jetzt - 3 * 3600, jetzt), "vor 3 h")
+
     def test_findet_sessions_ohne_meldung_und_liest_keine_inhalte(self):
         self.datei("aaaa-1", titel="Leitstand überarbeiten")
         self.datei("aaaa-2", alter=600, start=time.time() - 7200)
@@ -54,7 +67,7 @@ class Sitzungen(Fall):
         self.assertTrue(rows["claude-code/aaaa-1"]["eigener_titel"])
         ohne = rows["claude-code/aaaa-2"]
         self.assertEqual((ohne["titel"], ohne["zustand"], ohne["eigener_titel"]),
-                         ("Session seit " + time.strftime("%H:%M", time.localtime(time.time() - 7200)), "ruht", False))
+                         ("Session seit " + self.modul.uhr(time.time() - 7200), "ruht", False))
         self.assertEqual(ohne["zuletzt"], "vor 10 min")
         alles = json.dumps(st, ensure_ascii=False) + self.ls.bericht()
         for falle in (GEHEIM, "Falle", "falsch"):

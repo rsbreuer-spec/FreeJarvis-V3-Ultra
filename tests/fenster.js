@@ -105,3 +105,17 @@ assert.deepStrictEqual(r.system, { x: 8, y: 80, zu: false, b: 984, h: 612 });
 assert.deepStrictEqual([r.uhr.b, r.uhr.h], [190, 96]);
 assert.deepStrictEqual(gross.system.b, 480, "saved values are not changed");
 console.log("ok: user sizes are kept within limits");
+
+// windows opened by a click: which ones are open is kept over a reload until they are closed
+const ablage = new Map(), speicher = { getItem: (k) => (ablage.has(k) ? ablage.get(k) : null), setItem: (k, v) => ablage.set(k, v) };
+const auf = w.Jarvis.offeneFenster(speicher);
+assert.deepStrictEqual([...auf.liste()], [], "nothing open at first");
+auf.setzen("leitstand", true); auf.setzen("mailbot", true); auf.setzen("leitstand", true);
+assert.deepStrictEqual([...w.Jarvis.offeneFenster(speicher).liste()], ["mailbot", "leitstand"], "after a reload: the same, each once");
+auf.setzen("mailbot", false);
+assert.deepStrictEqual([...auf.liste()], ["leitstand"], "closed stays closed");
+ablage.set("jarvis-fenster-auf", "kaputt");
+assert.deepStrictEqual([...auf.liste()], [], "a broken value counts as none");
+const voll = w.Jarvis.offeneFenster({ getItem: () => null, setItem: () => { throw new Error("voll"); } });
+voll.setzen("leitstand", true);                         // a full or private storage must not break the click
+console.log("ok: windows opened by a click stay open over a reload");

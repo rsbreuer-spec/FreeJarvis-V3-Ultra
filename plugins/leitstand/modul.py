@@ -146,8 +146,15 @@ def text(v, n=400):
 
 
 def uhr(t, jetzt=None):
+    """A time of today as "12:28", of yesterday as "gestern 12:28", else with its date: "30.11. 12:28" (a year other
+    than this one: "30.11.2025 12:28")."""
     jetzt = time.time() if jetzt is None else jetzt
-    return time.strftime("%H:%M" if jetzt - t < 20 * 3600 else "%d.%m. %H:%M", time.localtime(t))
+    tag, heute = time.localtime(t), time.localtime(jetzt)
+    if tag[:3] == heute[:3]:
+        return time.strftime("%H:%M", tag)
+    if tag[:3] == time.localtime(time.mktime(heute[:3] + (12, 0, 0, 0, 0, -1)) - 86400)[:3]:
+        return time.strftime("gestern %H:%M", tag)
+    return time.strftime("%d.%m. %H:%M" if tag.tm_year == heute.tm_year else "%d.%m.%Y %H:%M", tag)
 
 
 def vor(t, jetzt):

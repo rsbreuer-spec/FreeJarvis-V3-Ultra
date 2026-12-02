@@ -195,7 +195,7 @@ function fakeJ(page) {
   const ctx2 = {
     window: { Jarvis: fakeJ(sp) }, JSON, Math, Date, Set, Map, String, Object,
     document: { hidden: false, createTextNode: text, getElementById: (id) => ids[id] || null },
-    localStorage: { getItem: (k) => store2.get(k) || null, setItem: (k, v) => store2.set(k, v) },
+    localStorage: { getItem: (k) => store2.get(k) || null, setItem: (k, v) => store2.set(k, v), removeItem: (k) => store2.delete(k) },
     setInterval: (fn) => { sp.timer = fn; return 1; },
   };
   vm.createContext(ctx2);
@@ -300,5 +300,41 @@ function fakeJ(page) {
   ids.suche.value = "nichts dergleichen";
   for (const fn of ids.suche.listeners.input) fn();
   assert(!ids.leer.hidden && ids.leer.textContent.includes("Kein Projekt passt"));
+
+  // ------------------------------------------------------------------ coming back: cards, parts, filter and detail
+  ids.suche.value = "";
+  for (const fn of ids.suche.listeners.input) fn();
+  await filter.querySelector('button[data-filter="aktiv"]').click();
+  await ids.projekte.children[0].querySelector(".ls-projektkopf").click();          // Shop open again, the rest folded
+  const alt = ids.projekte.children[0].querySelector(".ls-aeltere");
+  alt.open = true;
+  for (const fn of alt.listeners.toggle || []) fn();                                 // „ältere“ unfolded
+  await ids.laufend.children[0].click();                                             // the detail of the waiting session
+  assert.strictEqual(store2.get("leitstand-seite-detail"), "claude-code/a");
+  const ids3 = {}, sp3 = { reply: VIEL(), calls: [], timer: null };
+  const html3 = (id, tag) => (ids3[id] = new El(tag, { id }));
+  const filter3 = html3("filter", "div");
+  for (const f of ["alle", "dich", "aktiv", "ruhend"]) filter3.appendChild(new El("button", { "data-filter": f }));
+  for (const [id, tag] of [["kennzahlen", "div"], ["puls", "span"], ["gebraucht", "section"], ["laufend-teil", "section"], ["laufend", "div"], ["leer", "p"], ["projekte", "div"], ["suche", "input"], ["alle-auf", "button"], ["alle-zu", "button"], ["detail-zu", "button"], ["detail-inhalt", "div"]]) html3(id, tag);
+  const dialog3 = html3("detail", "dialog");
+  dialog3.open = false;
+  dialog3.showModal = () => { dialog3.open = true; };
+  dialog3.close = () => { dialog3.open = false; for (const fn of dialog3.listeners.close || []) fn(); };
+  ids3.suche.value = "";
+  const ctx3 = Object.assign({}, ctx2, { window: { Jarvis: fakeJ(sp3) }, setInterval: (fn) => { sp3.timer = fn; return 1; },
+    document: { hidden: false, createTextNode: text, getElementById: (id) => ids3[id] || null } });
+  vm.createContext(ctx3);
+  vm.runInContext(ansicht, ctx3);
+  vm.runInContext(seite, ctx3);
+  await tick(); await tick();
+  assert.strictEqual(filter3.querySelector('button[data-filter="aktiv"]').getAttribute("aria-pressed"), "true", "the filter is kept");
+  const shop3 = ids3.projekte.children[0];
+  assert.strictEqual(shop3.querySelector("h3").textContent, "Shop");
+  assert(!shop3.querySelector(".ls-inhalt").hidden, "the card the user opened is open");
+  assert(shop3.querySelector(".ls-aeltere").getAttribute("open") === "", "„ältere“ is still unfolded");
+  assert(ids3.projekte.children.slice(1).every((k) => k.querySelector(".ls-inhalt").hidden), "the folded ones stay folded");
+  assert(dialog3.open && findText(ids3["detail-inhalt"], BOESE).length >= 1, "the detail that was open is open again");
+  dialog3.close();
+  assert(!store2.has("leitstand-seite-detail"), "closed: not opened again next time");
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -2,16 +2,18 @@
 /* The page of the Leitstand (index.html): key figures over everything (who needs the user, what runs, tokens today
    and over seven days, projects, models), „Hier wirst du gebraucht“, the lane of running sessions, then filter and
    search and every project as a folding card. A click on a session opens its detail (a dialog) that stays current
-   while the page polls. The order is the server's (projects that need the user first, then by last activity).
+   while the page polls. Kept in this browser over a visit elsewhere: the filter, which cards and parts are open
+   (ansicht.js) and the open detail. The order is the server's (projects that need the user first, then by last activity).
    Drawn by ansicht.js. */
 "use strict";
 (function () {
   const J = window.Jarvis, L = J && J.leitstand;
   if (!L) return;
-  const STATUS = "/api/plugin/leitstand/status", FILTER = "leitstand-seite-filter";
+  const STATUS = "/api/plugin/leitstand/status", FILTER = "leitstand-seite-filter", DETAIL = "leitstand-seite-detail";
   const $ = (id) => document.getElementById(id);
-  let latest = null, gezeigt = "", suche = "", filter = "alle", loading = false, offen = null;
-  try { filter = localStorage.getItem(FILTER) || "alle"; } catch (e) { /* private window */ }
+  let latest = null, gezeigt = "", suche = "", filter = "alle", loading = false, offen = null, wieder = null;
+  try { filter = localStorage.getItem(FILTER) || "alle"; wieder = localStorage.getItem(DETAIL); } catch (e) { /* private window */ }
+  const detailMerken = (id) => { try { if (id) localStorage.setItem(DETAIL, id); else localStorage.removeItem(DETAIL); } catch (e) { /* egal */ } };
 
   const titelPasst = (s) => !suche || s.titel.toLowerCase().includes(suche);
   const passt = (p) => (filter === "dich" ? p.braucht_dich : filter === "aktiv" ? p.aktiv || p.braucht_dich
@@ -25,6 +27,7 @@
   }
   function detailZeigen(s, p) {
     offen = s.id;
+    detailMerken(s.id);                                // open again when the user comes back
     $("detail-inhalt").replaceChildren(L.detail(s, p));
     const d = $("detail");
     if (!d.open) { if (d.showModal) d.showModal(); else d.setAttribute("open", ""); }
@@ -34,7 +37,7 @@
     detailZeigen(s, p);
   }
   $("detail-zu").addEventListener("click", () => $("detail").close());
-  $("detail").addEventListener("close", () => { offen = null; });
+  $("detail").addEventListener("close", () => { offen = null; detailMerken(null); });
   $("detail").addEventListener("click", (e) => { if (e.target === $("detail")) $("detail").close(); });   // the backdrop
 
   function zeigen(r, immer) {
@@ -60,7 +63,15 @@
     $("leer").hidden = !!auswahl.length;
     $("leer").textContent = !r.projekte.length || !r.an ? L.leerText(r)
       : filter === "dich" ? "Gerade braucht dich kein Projekt." : "Kein Projekt passt zu Filter und Suche.";
-    if (offen) { const f = finden(r, offen); if (f) detailZeigen(f[0], f[1]); }   // the open detail stays current
+    if (wieder && !offen) {                            // the detail that was open when the user left the page
+      offen = wieder;
+      wieder = null;
+    }
+    if (offen) {                                       // the open detail stays current
+      const f = finden(r, offen);
+      if (f) detailZeigen(f[0], f[1]);
+      else if (!$("detail").open) { offen = null; detailMerken(null); }   // that session is gone
+    }
   }
 
   async function laden() {
