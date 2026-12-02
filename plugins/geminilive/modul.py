@@ -34,9 +34,11 @@ OPTIONEN = [
            "Gemini Live: Der Knopf startet ein Live-Gespräch (Sprache geht an Google, braucht den Gemini-Schlüssel). "
            "Klassisch: Spracheingabe des Browsers, Antwort vom gewählten Modell, vorgelesen mit der eingestellten "
            "Stimme. Ohne Schlüssel oder mit „Strikt lokal“ gilt immer Klassisch. Ist das Gemini-Kontingent "
-           "erschöpft oder der Schlüssel ungültig, wechselt die Zentrale für diese Sitzung selbst auf Klassisch. Wirkt "
-           "beim nächsten Laden der Zentrale.",
-           wahl=["gemini_live", "klassisch"], namen={"gemini_live": "Gemini Live", "klassisch": "Klassisch"}),
+           "erschöpft oder der Schlüssel ungültig, wechselt die Zentrale für diese Sitzung selbst auf Klassisch. "
+           "Kette (günstig): ein Gespräch wie mit Live, aber aus Bausteinen: Whisper auf diesem PC hört, das "
+           "Kette-Text-Modell denkt (Stimme & Mikrofon), Gemini Flash spricht. Wirkt beim nächsten Laden der Zentrale.",
+           wahl=["gemini_live", "kette", "klassisch"],
+           namen={"gemini_live": "Gemini Live", "kette": "Kette (günstig)", "klassisch": "Klassisch"}),
     Option("geminilive_weckwort", "bool", True, G, "Weckwort „Hey Jarvis“",
            "Die Zentrale am PC startet das Live-Gespräch, wenn du „Hey Jarvis“ sagst. Dafür ist das Mikrofon offen, "
            "solange kein Gespräch läuft; erkannt wird nur im Browser auf diesem PC (openWakeWord, ohne Grafikkarte). "
@@ -561,9 +563,22 @@ def fehler_art(code, text):
 
 
 def sprachmodus(s):
-    """What the microphone button of the Zentrale does: Live only if it is chosen and can work at all."""
-    live = s.get("sprachmodus") == "gemini_live" and s.get("gemini_key") and not s.get("strikt_lokal")
-    return "gemini_live" if live else "klassisch"
+    """What the microphone button of the Zentrale does: Live or the chain (jarvis/module/kette.py) only if it is chosen
+    and can work at all, else the classic path."""
+    if s.get("sprachmodus") not in ("gemini_live", "kette") or not s.get("gemini_key") or s.get("strikt_lokal"):
+        return "klassisch"
+    return s["sprachmodus"]
+
+
+def gespraechston(s):
+    """How a chain conversation is led (module chat, service "live_ton"): the same rules as a Live call where Gemini
+    thinks itself, with the built-in personality while no profile is active, and the user's own Live instruction."""
+    teile = ["GESPRÄCH: " + GESPRAECH]
+    if not aktives_profil(s) and s.get("geminilive_persoenlichkeit") == "swag":
+        teile.append("Deine Persönlichkeit: " + SWAG)
+    if s.get("geminilive_anweisung"):
+        teile.append(s["geminilive_anweisung"])
+    return "\n".join(teile)
 
 
 def schwelle(empfindlichkeit):
@@ -684,6 +699,7 @@ def einrichten(app):
         k = app.dienste.get("kosten")
         return buch.woche(k.eur if k else (lambda usd: usd), app.einstellungen.alle().get("geminilive_kostenlos"))
     app.dienste["live_kosten"] = wochenkosten
+    app.dienste["live_ton"] = gespraechston
 
     def pruefen(s):
         if s.get("strikt_lokal"):

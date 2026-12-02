@@ -553,6 +553,8 @@
   let abbrecher = null;
   async function senden(text, opt) {
     opt = opt || {};
+    // a spoken question of a chain conversation (app/kette.js): its model thinks, the server books it to the conversation
+    const kette = () => (opt.gesprochen && !opt.fremd && J.kette && J.kette.id()) || null;
     if (zurufWer) zuruf(zurufWer);                      // still talking: the called voice stays
     if (laeuft) return { text: "", fehler: "Jarvis antwortet gerade noch." };
     laeuft = true; $("senden").disabled = true;
@@ -572,7 +574,8 @@
       const anfrage = () => fetch("/api/chat", {
         method: "POST", cache: "no-store",
         headers: { "Content-Type": "application/json", "X-Jarvis": "1" },
-        body: JSON.stringify(Object.assign(gespraech ? { text, gespraech } : { text }, opt.gesprochen ? { gesprochen: true, mund: mundName() } : {})),
+        body: JSON.stringify(Object.assign(gespraech ? { text, gespraech } : { text }, opt.gesprochen ? { gesprochen: true, mund: mundName() } : {},
+          kette() ? { kette: kette() } : {})),
         signal: abbruch.signal,
       });
       let r = await anfrage();
@@ -607,7 +610,7 @@
           }
           else if (e.t === "modell") { ort(e.cloud); $("modell").textContent = e.modell; }
           else if (e.t === "privat") { Sprecher.geminiAus = true; hinweis("Private Daten erkannt (" + e.gruende.join(", ") + "): Antwort kommt von der lokalen KI."); }   // and stays on this PC when read out
-          else if (e.t === "delta") { antwortDa = true; clearTimeout(fuellStart); if (!ziel) ziel = blase("assistant", ""); ziel.textContent += e.text; $("nachrichten").scrollTop = $("nachrichten").scrollHeight; Sprecher.delta(e.text); }
+          else if (e.t === "delta") { if (J.kette) J.kette.marke("token"); antwortDa = true; clearTimeout(fuellStart); if (!ziel) ziel = blase("assistant", ""); ziel.textContent += e.text; $("nachrichten").scrollTop = $("nachrichten").scrollHeight; Sprecher.delta(e.text); }
           else if (e.t === "aktion") { if (e.typ === "suche") fuellsatz(e.treffer ? "treffer" : "suche"); aktion(e); }
           else if (e.t === "mission") { if (e.phase === "werkzeug") fuellsatz(e.werkzeug === "websuche" ? "suche" : "werkzeug"); mission(e); }
           if (e.t === "bot") window.dispatchEvent(new CustomEvent("jarvis-bot", { detail: { id: e.id, phase: e.phase, ok: e.ok } }));   // kreisende Bots
@@ -619,6 +622,7 @@
           else if (e.t === "bot" && e.phase === "ende") hinweis("Bot " + e.name + (e.ok ? " fertig" : " mit Fehler") + " nach " + e.dauer + " s", !e.ok, "bot");
           else if (e.t === "fehler") { ergebnis.fehler = e.text || "Fehler"; hinweis(e.text, true); fertigGemeldet = true; Sprecher.fertig = true; zustand("bereit"); }
           else if (e.t === "fertig") {
+            if (J.kette) J.kette.marke("antwort");
             window.dispatchEvent(new CustomEvent("jarvis-fragerunde", { detail: { an: !!e.fragerunde } }));    // app/stimme.js
             ergebnis.text = e.text || ""; fertigGemeldet = true; vorlesen(e.text, e.index, opt.fremd);
           }

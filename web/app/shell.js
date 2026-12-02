@@ -79,6 +79,11 @@
         titel: l.gehirn + " hat geschlafen und lädt gerade wieder in die Grafikkarte. Deine Frage wartet und wird gleich beantwortet." };
     }
     if (l.wach === "bereit") return { text: l.gehirn + " bereit · " + mund, art: "bereit", titel: l.gehirn + " ist wach." };
+    if (l.kette) {                                          // the chain thinks with its own model (module kette)
+      return { text: l.kette + " denkt · " + mund, art: "kette",
+        titel: "Kette (günstig): Whisper auf diesem PC hört, " + l.kette + " denkt, " + (l.mund || "die Stimme") + " spricht. "
+          + "Geschriebene Nachrichten beantwortet " + l.gehirn + "." };
+    }
     if (l.selbst) {
       return { text: "Gemini Live denkt · " + mund, art: "selbst",
         titel: "Im Sprachgespräch antwortet Gemini Live selbst (Einstellung „Gemini denkt selbst“), nicht " + l.gehirn
@@ -94,7 +99,7 @@
     const f = (r.favoriten || []).find((x) => x.anbieter === r.anbieter && x.modell === r.modell);
     return (f && f.name) || r.modell || "";
   };
-  const wer = { gehirn: "", mund: "", selbst: false, zuruf: "", wach: "" };
+  const wer = { gehirn: "", mund: "", selbst: false, zuruf: "", wach: "", kette: "" };
   window.addEventListener("jarvis-gehirn-wach", (e) => { wer.wach = (e.detail || {}).zustand || ""; werZeigen(); });
   // a voice called by name (kern/chat.js) speaks instead of the chosen one until the conversation pauses
   window.addEventListener("jarvis-stimme-zuruf", (e) => {
@@ -148,6 +153,15 @@
         gesperrt: !live.bereit, tipp: live.grund || "Hört, denkt und spricht selbst, mit Jarvis' Werkzeugen und Befehlen; Rückfall: Phonon Anton",
         werte: { sprachmodus: "gemini_live", geminilive_selbst_denken: true, stimme: "phonon", phonon_stimme: "anton" } });
     }
+    if (plugin && live && "gemini_tts_stimme" in w && "kette_modell" in w) {
+      // the cheaper conversation: Whisper on this PC hears, the chain's text model thinks, Gemini Flash speaks
+      const modell = w.kette_modell || "Modell im Kopf";
+      eintraege.push({ wert: "kette", mund: "Gemini Flash " + w.gemini_tts_stimme, kette: modell,
+        text: "Kette (günstig) · " + modell + " + Flash " + w.gemini_tts_stimme + (live.bereit ? "" : " – nicht verfügbar"),
+        gesperrt: !live.bereit, tipp: live.grund || "Gespräch aus Bausteinen: Whisper hört lokal, " + modell
+          + " denkt, Gemini Flash spricht. Reinreden unterbricht. Rückfall der Stimme: Phonon",
+        werte: { sprachmodus: "kette", stimme: "gemini" } });
+    }
     for (const [id, name] of [["anton", "Anton"], ["jette", "Jette"]]) {
       eintraege.push({ wert: id, mund: name, text: "Phonon · " + name, tipp: "Stimme auf diesem PC",
         werte: { stimme: "phonon", phonon_stimme: id } });
@@ -164,17 +178,20 @@
     eintraege.push({ wert: "browser", mund: "Browser-Stimme", text: "Browser" + (nochNicht ? " – erst nach Jarvis-Neustart" : ""),
       gesperrt: nochNicht, tipp: "Stimme des Browsers, als Notnagel", werte: { stimme: "browser" } });
     for (const e of eintraege) {
-      if (plugin && e.wert !== "live") e.werte.sprachmodus = "klassisch";
+      if (plugin && e.wert !== "live" && e.wert !== "kette") e.werte.sprachmodus = "klassisch";
       if (!alt) e.werte.ersatz_stimme_lokal = e.wert !== "browser";
     }
     const lokalStattBrowser = !!w.ersatz_an && w.ersatz_stimme_lokal !== false;
-    const gewaehlt = live && live.modus === "gemini_live" ? "live" : w.stimme === "phonon" ? w.phonon_stimme
+    const gewaehlt = live && live.modus === "gemini_live" ? "live"
+      : live && live.modus === "kette" && eintraege.some((e) => e.wert === "kette") ? "kette"
+      : w.stimme === "phonon" ? w.phonon_stimme
       : w.stimme === "gemini" && flash ? "gemini"
       : w.stimme === "browser" && !lokalStattBrowser ? "browser" : "";
     const zusatz = gewaehlt ? "" : ANDERE_STIMME[w.stimme] || "lokal (Ersatz-Stimme)";
     const mund = gewaehlt ? eintraege.find((e) => e.wert === gewaehlt).mund : w.stimme === "aus" ? "" : zusatz;
     // "Gemini denkt selbst" only matters while Live is the voice
-    return { eintraege, gewaehlt, zusatz, mund, selbst: gewaehlt === "live" && live.gehirn === "gemini" };
+    return { eintraege, gewaehlt, zusatz, mund, selbst: gewaehlt === "live" && live.gehirn === "gemini",
+      kette: gewaehlt === "kette" ? eintraege.find((e) => e.wert === "kette").kette : "" };
   };
 
   async function stimmwahl(werte) {
@@ -182,7 +199,7 @@
     if (!sel) return;
     const status = "sprachmodus" in werte ? await J.api("/api/plugin/geminilive/status") : null;
     const l = J.stimmEintraege(werte, status && status.ok ? status : null);
-    wer.mund = l.mund; wer.selbst = l.selbst; werZeigen();
+    wer.mund = l.mund; wer.selbst = l.selbst; wer.kette = l.kette; werZeigen();
     sel.replaceChildren();
     if (l.zusatz) sel.appendChild(J.el("option", { value: "" }, l.zusatz));
     for (const e of l.eintraege) sel.appendChild(J.el("option", { value: e.wert, disabled: !!e.gesperrt, title: e.tipp }, e.text));

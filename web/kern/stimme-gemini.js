@@ -4,7 +4,10 @@
      teil(text, gerufen)  asks at once and returns {spielen(lautstaerke, beginn), rest(), geladen()}
        spielen()          -> {ok: true} or {ok: false, fehler, gehoert}; gehoert: some of it was already heard
        rest()             seconds of sound still to come, as far as it has arrived
-     stop()               quiet at once, open requests are dropped */
+     stop()               quiet at once, open requests are dropped
+     pegel()              how loud it plays right now (RMS 0..1), null while nothing plays (app/kette.js compares it
+                          with the microphone to tell Jarvis' echo from the user)
+   A chain conversation (app/kette.js) sends its id with each piece, so the server books the voice to it. */
 "use strict";
 (function () {
   const J = window.Jarvis;
@@ -12,7 +15,7 @@
   const ERSTER_TON = 6000;            // ms: without a sound by then, the local voice takes over
   const TON_START = 500;              // ms: how long the browser gets to allow sound
   const offen = new Set();
-  let ctx = null;
+  let ctx = null, messer = null, messDaten = null;
 
   function proben(b64) {
     const roh = atob(b64), f = new Float32Array(roh.length >> 1);
@@ -21,6 +24,22 @@
       f[i] = (v < 0x8000 ? v : v - 0x10000) / 0x8000;
     }
     return f;
+  }
+
+  // Everything played goes through one analyser on its way to the speakers
+  function ausgang() {
+    if (!messer) {
+      messer = ctx.createAnalyser(); messer.fftSize = 1024; messDaten = new Float32Array(messer.fftSize);
+      messer.connect(ctx.destination);
+    }
+    return messer;
+  }
+  function pegel() {
+    if (!messer || !offen.size) return null;
+    messer.getFloatTimeDomainData(messDaten);
+    let s = 0;
+    for (const v of messDaten) s += v * v;
+    return Math.sqrt(s / messDaten.length);
   }
 
   async function tonFrei() {
@@ -40,7 +59,7 @@
       try {
         const r = await fetch("/api/stimme/gemini", { method: "POST", cache: "no-store", signal: abbruch.signal,
           headers: { "Content-Type": "application/json", "X-Jarvis": "1" },
-          body: JSON.stringify({ text, zuruf: gerufen || undefined }) });
+          body: JSON.stringify({ text, zuruf: gerufen || undefined, kette: (J.kette && J.kette.id()) || undefined }) });
         if (!r.ok || !r.body) { const j = await r.json().catch(() => ({})); throw new Error(j.fehler || "Fehler " + r.status); }
         const leser = r.body.getReader(), dek = new TextDecoder();
         let rest = "";
@@ -88,7 +107,7 @@
         puffer.copyToChannel(f, 0);
         const q = ctx.createBufferSource(), laut = ctx.createGain();
         q.buffer = puffer; laut.gain.value = lautstaerke;
-        q.connect(laut); laut.connect(ctx.destination);
+        q.connect(laut); laut.connect(ausgang());
         const ab = Math.max(ende, ctx.currentTime + 0.03);
         q.start(ab); ende = ab + puffer.duration;
         quellen.push(q); letzte = q;
@@ -111,5 +130,5 @@
     return selbst;
   }
 
-  J.geminiTon = { teil, stop: () => { for (const t of Array.from(offen)) t.stoppen(); } };
+  J.geminiTon = { teil, pegel, stop: () => { for (const t of Array.from(offen)) t.stoppen(); } };
 })();

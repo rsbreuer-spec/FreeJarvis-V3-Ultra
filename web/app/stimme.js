@@ -5,6 +5,8 @@
    Während Jarvis denkt oder spricht, hört er NICHT zu (sonst würde er seine eigene Stimme hören).
    Gesprächsmodus (Mikrofon „aus“, Einstellung „gespraech_folge_sekunden“): Hat ein Klick oder „Hey Jarvis“ eine Frage
    geöffnet, hört er nach jeder Antwort noch einmal ohne Weckwort zu, bis Stille, Verabschiedung oder Klick es beenden.
+   Kette (Einstellung „sprachmodus“ = kette, app/kette.js): der gleiche Weg als Gespräch, mit eigener Wartezeit nach der
+   Antwort („kette_nachhoeren“), Stoppuhr je Stufe und Unterbrechen durch Reinreden.
    Datenschutz: Die Spracherkennung von Chrome/Edge läuft über einen Online-Dienst des Herstellers. Bei „Strikt lokal“
    ist sie deshalb gesperrt. Die Ersatz-Stimme bleibt auf dem PC. */
 "use strict";
@@ -86,8 +88,9 @@
   function lokaleErkennung() {
     let r = null;
     const meine = () => M.rec === r;
+    const vorlauf = M.vorlauf; M.vorlauf = null;
     r = J.lokalHoeren.erkennung({
-      fortlaufend: fenster() || (!M.einmal && M.werte.mikro !== "aus"), pause: pauseMs(),
+      fortlaufend: fenster() || (!M.einmal && M.werte.mikro !== "aus"), pause: pauseMs(), vorlauf,
       onstart: () => { if (meine()) { M.laeuft = true; M.startet = false; knopf(); fensterOffen(); } },
       onpegel: (p) => { if (meine()) window.dispatchEvent(new CustomEvent("jarvis-pegel", { detail: { pegel: p } })); },
       onsprache: (an) => {
@@ -96,8 +99,8 @@
         if (!an) { $("live").textContent = ""; if (M.zustand === "hoeren" && !fenster()) J.zustand("bereit"); }
         spricht(an);
       },
-      onverstehen: () => { if (meine()) J.zustand("hoeren", "Ich verstehe …"); },
-      ontext: (t) => { if (!meine()) return; if (M.zustand === "hoeren") J.zustand("bereit"); gehoert(t); },
+      onverstehen: (ruhe) => { if (!meine()) return; if (J.kette) J.kette.sprechende(ruhe); J.zustand("hoeren", "Ich verstehe …"); },
+      ontext: (t) => { if (!meine()) return; if (J.kette) J.kette.marke("text"); if (M.zustand === "hoeren") J.zustand("bereit"); gehoert(t); },
       onfehler: (text) => { if (!meine()) return; M.pause = true; J.toast(text, true, 6000); gespraechEnde("mikro"); },
       onende: () => { if (meine()) beendet(); },
     });
@@ -188,10 +191,18 @@
       text = zuruf.rest;
       if (!text.trim()) { J.zustand("hoeren", "Ja? Ich höre …"); M.einmal = true; M.einmalKlick = true; return; }
     }
-    if (window.JarvisChat && !window.JarvisChat.laeuft()) {
-      if (M.gespraech) frageGestellt(text);             // from here on the talk waits for the end of the answer
-      window.JarvisChat.senden(text, { gesprochen: true });
+    stellen(text, 0);
+  }
+  // An interrupted answer of the chain may still be winding down for a moment: the new question waits for it
+  function stellen(text, versuch) {
+    const C = window.JarvisChat;
+    if (!C) return;
+    if (C.laeuft()) {
+      if (J.kette && J.kette.id() && versuch < 40) setTimeout(() => stellen(text, versuch + 1), 50);
+      return;
     }
+    if (M.gespraech) frageGestellt(text);               // from here on the talk waits for the end of the answer
+    C.senden(text, { gesprochen: true });
   }
 
   // ------------------------------------------------------------------ conversation mode
@@ -203,7 +214,8 @@
   const OEFFNEN_MS = 4000;              // at most this long until the browser has opened the microphone
   const HOECHSTENS = 20;                // follow-ups in a row: a television must not keep a conversation open for ever
 
-  const folgeSekunden = () => (M.werte.mikro === "aus" ? Number(M.werte.gespraech_folge_sekunden) || 0 : 0);
+  const folgeSekunden = () => (J.kette && J.kette.an() && M.werte.mikro !== "immer" ? Number(M.werte.kette_nachhoeren) || 0
+    : M.werte.mikro === "aus" ? Number(M.werte.gespraech_folge_sekunden) || 0 : 0);
   const fenster = () => !!(M.gespraech && M.gespraech.mikro);        // the follow-up microphone is to be open
   const log = (e, d) => { if (window.JarvisWeckLog) window.JarvisWeckLog.log("folge." + e, d); };
 
@@ -289,6 +301,7 @@
     uhrenAus(g);
     M.gespraech = null;
     log("ende", { grund, runde: g.runde });
+    if (J.kette) J.kette.schliessen(grund);
     if (g.phase === "antwort") return;                      // nothing is open
     M.einmal = false; M.einmalKlick = false;
     stoppen(); knopf();
@@ -371,7 +384,10 @@
   J.klassisch = {
     // also true in the moment between an answer and the open follow-up microphone: the wake word stays away from it
     hoert: () => M.laeuft || !!(M.gespraech && M.gespraech.phase === "folge"),
-    zuhoeren() {
+    // opt.vorlauf: sound recorded before (app/kette.js, the words that interrupted Jarvis)
+    zuhoeren(opt) {
+      M.vorlauf = (opt && opt.vorlauf) || null;
+      if (J.kette) J.kette.oeffnen();                   // a chain conversation starts (or goes on)
       gespraechNeu();
       M.pause = false; M.einmal = M.werte.mikro === "aus"; M.einmalKlick = true;
       if (M.zustand === "sprechen") J.zustand("bereit");
@@ -432,7 +448,11 @@
   });
   // kern/chat.js: does a question round wait for the answer to this message? (more pause allowed, see pauseMs)
   window.addEventListener("jarvis-fragerunde", (e) => { M.fragerunde = !!(e.detail || {}).an; });
-  window.addEventListener("jarvis-vorlesen-ende", () => { M.nachAntwort = true; antwortVorbei(); abgleichen(); nachAnsage(); });
+  window.addEventListener("jarvis-vorlesen-ende", () => {
+    M.nachAntwort = true;
+    if (!M.gespraech && J.kette) J.kette.schliessen("frage");      // no follow-up time: one question, one answer
+    antwortVorbei(); abgleichen(); nachAnsage();
+  });
   window.addEventListener("jarvis-mikro", () => {
     vorrangEinbauen(); liveBeobachten();
     if (ersatz()) gespraechEnde("live");

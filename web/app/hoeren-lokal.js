@@ -32,7 +32,8 @@
   }
 
   // block(samples, ms) -> {art: "still" | "anfang" | "sprache" | "satz" | "verworfen", pegel, satz?}; "sprache" also
-  // carries ruhe (ms of pause just now), genug (long enough to count) and bisher, the recording so far
+  // carries ruhe (ms of pause just now), genug (long enough to count) and bisher, the recording so far; "satz" carries
+  // ruhe too (how long ago the speech ended)
   // Speech starts when the level stays clearly above the noise floor and ends after a pause.
   // noch(): ms the pause may last longer right now (an unfinished sentence), 0 = as set
   function erkenner(opt) {
@@ -58,9 +59,9 @@
       if ((ruhe < c.stille || (ruhe < c.stille + c.noch() && stimmhaft >= c.mindestens)) && dauer < c.hoechstens) {
         return { art: "sprache", pegel, ruhe, genug: stimmhaft >= c.mindestens, bisher: satz };
       }
-      const fertig = satz, genug = stimmhaft >= c.mindestens;
+      const fertig = satz, genug = stimmhaft >= c.mindestens, still = ruhe;
       zuruecksetzen();
-      return genug ? { art: "satz", pegel, satz: fertig } : { art: "verworfen", pegel };
+      return genug ? { art: "satz", pegel, satz: fertig, ruhe: still } : { art: "verworfen", pegel };
     }
     return { block, zuruecksetzen, aktiv: () => aktiv };
   }
@@ -114,8 +115,10 @@
   const geht = () => !!(navigator.mediaDevices && window.AudioWorkletNode && (window.AudioContext || window.webkitAudioContext));
 
   // Same shape as SpeechRecognition: start(), abort(). Callbacks: onstart, onpegel(0..1), onsprache(bool),
-  // onverstehen, ontext(text), onfehler(text), onende (always last, exactly once).
+  // onverstehen(ms since the speech ended), ontext(text), onfehler(text), onende (always last, exactly once).
   // fortlaufend: keep listening after an utterance; otherwise one utterance, then the end.
+  // vorlauf: blocks recorded before (16 kHz), heard first: the words that interrupted Jarvis (app/kette.js). A function
+  // is asked once this microphone is open, so that nothing said in between is missing.
   // pause: ms of silence that end an utterance (setting "sprechpause_ms"), so that a breath does not cut it off.
   function erkennung(o) {
     let vorab = null, unterwegs = false;           // the early request that still fits the recording; one at a time
@@ -166,7 +169,7 @@
       const schon = vorab; vorab = vorabText = null;
       const audio = wav(x.satz, rate);
       if (!o.fortlaufend) mikroZu();
-      o.onverstehen();
+      o.onverstehen(x.ruhe);
       let r = schon && await schon;
       if (aus) return;
       if (!r || !r.ok) r = await J.api("/api/hoeren", { audio });
@@ -192,6 +195,7 @@
           window.addEventListener("pointerdown", () => { if (!aus) kontext.resume(); }, { once: true });
         }
         o.onstart();
+        for (const b of (typeof o.vorlauf === "function" ? o.vorlauf() : o.vorlauf) || []) block(b, 16000);
         const r = await J.api("/api/hoeren/start", {});       // Whisper loads while you are still speaking
         if (!r.ok) fehler(r.fehler || "Die Spracherkennung startet nicht.");
       } catch (e) {

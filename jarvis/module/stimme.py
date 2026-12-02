@@ -346,7 +346,8 @@ class Stimme(object):
             raise JarvisFehler(409, sperre)
         return gesprochen, gemini_tts.oeffnen(s, gesprochen, self.gemini_grenze)
 
-    def gemini_buchen(self, gesprochen, verbrauch):
+    def gemini_buchen(self, gesprochen, verbrauch, kette=None):
+        """kette: id of a chain conversation (jarvis/module/kette.py), which gets the piece in its own book too."""
         kosten = self.app.dienste.get("kosten")
         z = gemini_tts.abrechnung(gesprochen, verbrauch)
         if kosten and z:
@@ -354,6 +355,13 @@ class Stimme(object):
                 kosten.buchen("gemini", gemini_tts.MODELL, z, True)
             except OSError as e:
                 protokoll.fehler("Kosten konnten nicht gespeichert werden: %s" % e)
+        buch = self.app.dienste.get("kette") if kette and z else None
+        if buch:
+            try:
+                buch.stimme(kette, gemini_tts.MODELL, len(gesprochen), z,
+                            (verbrauch.get("bytes") or 0) / (2.0 * gemini_tts.RATE))
+            except OSError as e:
+                protokoll.fehler("Kettenbuch: %s" % e)
 
     def erzeugen(self, s, text, immer_cache=False):
         if s.get("strikt_lokal"):
@@ -492,7 +500,7 @@ def einrichten(app):
         except Abgebrochen:
             pass                                    # interrupted: what Google has sent so far is still booked
         finally:
-            st.gemini_buchen(gesprochen, verbrauch)
+            st.gemini_buchen(gesprochen, verbrauch, a.daten.get("kette"))
         return None
 
     app.route("POST", "/api/stimme", sprechen)

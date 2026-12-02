@@ -30,16 +30,27 @@
   const unten = () => { const n = $("nachrichten"); n.scrollTop = n.scrollHeight; };
   // While the classic path listens (its follow-up time after an answer) a click means "stop listening", not "start a
   // Live call": on 01.12. 22:46 such a click opened a Live call that heard a dictation meant for another program.
+  // With the chain (sprachmodus "kette", app/kette.js) the orb opens the chain's conversation instead of a Live call;
+  // while Jarvis thinks or speaks, a click interrupts him and listens.
   const umschalten = () => {
     const klassisch = !L.aktiv() && J.klassisch && J.klassisch.hoert();
-    log("knopf", { macht: L.aktiv() ? "auflegen" : klassisch ? "zuhoeren-beenden" : "starten" });
+    const kette = !L.aktiv() && !klassisch && modus === "kette" && J.klassisch;
+    log("knopf", { macht: L.aktiv() ? "auflegen" : klassisch ? "zuhoeren-beenden" : kette ? "kette" : "starten" });
     if (klassisch) return J.klassisch.aufhoeren();
+    if (kette) return ketteHoeren();
     return L.aktiv() ? L.stop("Aufgelegt.") : L.start();
   };
+  function ketteHoeren() {
+    const C = chat();
+    if (C && C.laeuft && C.laeuft() && C.abbrechen) C.abbrechen();
+    if (C && C.unterbrechen) C.unterbrechen();
+    J.zustand("hoeren", "Ja? Ich höre …");
+    J.klassisch.zuhoeren();
+  }
   // The orb is the call button (app/fenster.js). weckwort.js says whether "Hey Jarvis" is switched on here.
   function orb() {
     J.orbKnopf(anruf ? "Klicken zum Auflegen" + (kosten ? " · " + kosten : "")
-      : "Klicken für Live" + (weckwort ? " · oder sag „Hey Jarvis“" : ""), umschalten);
+      : (modus === "kette" ? "Klicken zum Reden (Kette)" : "Klicken für Live") + (weckwort ? " · oder sag „Hey Jarvis“" : ""), umschalten);
   }
   J.liveWeckwort = (an) => { if (an !== weckwort) { weckwort = an; orb(); } };
 

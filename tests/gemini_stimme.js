@@ -49,6 +49,7 @@ async function browser(opt = {}) {
       resume() { return Promise.resolve(); }
       createBuffer(k, n, rate) { return { duration: n / rate, copyToChannel() {} }; }
       createGain() { return { gain: {}, connect() {} }; }
+      createAnalyser() { return { connect() {}, getFloatTimeDomainData(d) { d.fill(0.1); } }; }
       createBufferSource() {
         const q = { connect() {}, gestoppt: false, start(ab) { q.ab = ab; q.bis = ab + q.buffer.duration; t.quellen.push(q); }, stop() { q.gestoppt = true; } };
         return q;

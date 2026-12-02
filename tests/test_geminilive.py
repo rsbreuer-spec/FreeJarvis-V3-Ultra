@@ -514,7 +514,7 @@ class GeminiLiveTest(ServerTest):
 
     def test_sprachmodus(self):
         option = self.app.einstellungen.optionen["sprachmodus"]
-        self.assertEqual((option.standard, option.wahl), ("gemini_live", ["gemini_live", "klassisch"]))
+        self.assertEqual((option.standard, option.wahl), ("gemini_live", ["gemini_live", "kette", "klassisch"]))
         status = lambda: self.get("/api/plugin/geminilive/status")[2]
         j = status()                                              # no key: classic, with the reason
         self.assertEqual((j["modus"], j["bereit"]), ("klassisch", False))
@@ -525,6 +525,8 @@ class GeminiLiveTest(ServerTest):
         self.assertNotIn("AIza-geheim", str(j))
         self.setzen(sprachmodus="klassisch")
         self.assertEqual(status()["modus"], "klassisch")
+        self.setzen(sprachmodus="kette")
+        self.assertEqual(status()["modus"], "kette")
         self.setzen(sprachmodus="gemini_live", strikt_lokal=True)
         self.assertEqual(status()["modus"], "klassisch")
 

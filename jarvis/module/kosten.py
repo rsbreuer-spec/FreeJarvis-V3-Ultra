@@ -417,6 +417,12 @@ class Kosten(object):
                 d["live"] = live()
             except Exception as e:                            # the overview must not break with it
                 protokoll.fehler("Live-Kosten: %s" % e)
+        kette = self.app.dienste.get("kette_kosten")          # chain conversations of the last seven days
+        if kette:
+            try:
+                d["kette"] = kette()
+            except Exception as e:
+                protokoll.fehler("Ketten-Kosten: %s" % e)
         return d
 
 

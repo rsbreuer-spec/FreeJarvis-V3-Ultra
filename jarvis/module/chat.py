@@ -32,6 +32,7 @@ from jarvis.kern import dateien, protokoll
 from jarvis.kern.einstellungen import Option
 from jarvis.kern.http import Abgebrochen, JarvisFehler
 from jarvis.module import befehle as befehle_mod
+from jarvis.module import kette as kette_mod
 from jarvis.module.pc import beschreibung as pc_beschreibung
 
 NAME = "chat"
@@ -249,7 +250,8 @@ def einrichten(app):
         try:
             gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=a.geraet is None,
                               gesprochen=a.daten.get("gesprochen") is True,
-                              mund=a.daten.get("mund") if isinstance(a.daten.get("mund"), str) else "")
+                              mund=a.daten.get("mund") if isinstance(a.daten.get("mund"), str) else "",
+                              kette=a.daten.get("kette") if kette_mod.gueltig(a.daten.get("kette")) else "")
         except Abgebrochen:
             pass
         finally:
@@ -311,10 +313,12 @@ def cloud_zum_denken(s, kosten, frage, vorher):
     return a, modell
 
 
-def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesprochen=False, mund=""):
+def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesprochen=False, mund="", kette=""):
     """am_pc: the message was typed or spoken in the page on this PC. Only then may the AI ask for a camera picture
     (never for a paired device or a schedule). gesprochen: the question was spoken and the answer is read out, so it
-    gets the length of a conversation (prompt.LAENGE "gespraech") whatever the setting "antwortlaenge" says."""
+    gets the length of a conversation (prompt.LAENGE "gespraech") whatever the setting "antwortlaenge" says.
+    kette: id of a chain conversation (jarvis/module/kette.py): its text model thinks, in the tone of a Live call, and
+    the tokens are booked to it."""
     s = app.einstellungen.alle()
     fr = app.dienste.get("fragerunde")
     if fr:
@@ -324,6 +328,7 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
             return roh(dict(e, fragerunde=True) if e.get("t") == "fertig" and fr.aktiv() else e)
     if gesprochen:
         s["antwortlaenge"] = "gespraech"
+    kette = kette if gesprochen else ""                  # only spoken questions belong to a chain conversation
     s["_anlass"] = denken.anlass(text)                    # "auto": think about this message? (bots see it too)
     kosten = app.dienste.get("kosten")
     ged = app.dienste.get("gedaechtnis")
@@ -455,6 +460,9 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
 
     # 3. Strikt lokal
     a, modell = anbieter.modell_waehlen(s)
+    kette_gehirn = kette_mod.gehirn(s) if kette else None
+    if kette_gehirn:                                 # the chain thinks with its own cloud model, not the header's
+        a, modell = kette_gehirn
     if s.get("strikt_lokal") and anbieter.ist_cloud(s, a):
         a, modell = "ollama", anbieter.lokales_modell(s)
         if not modell:
@@ -560,6 +568,9 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
         kontext.append(runde)
     if gesprochen:                                   # who answers and which voice reads it out (jarvis/ki/sprachweg.py)
         kontext.append(sprachweg.sprech_hinweis(s, a, modell, mund))
+        ton = app.dienste.get("live_ton") if kette else None
+        if ton:                                      # a chain conversation: led like a Live call (plugin geminilive)
+            kontext.append(ton(s))
     def projekt_holen():     # a project question: its state from the folder, not from the model's memory
         if pcb or (erg and erg.aktionen):
             return
@@ -630,6 +641,12 @@ def gespraech_fuehren(app, gs, g, text, erzwingen, senden, am_pc=False, gesproch
                     kosten.buchen(a, modell, z, cloud)                  # without tokens this books nothing
                 except OSError as e:
                     protokoll.fehler("Kosten konnten nicht gespeichert werden: %s" % e)
+            buch = app.dienste.get("kette") if kette else None
+            if buch:
+                try:
+                    buch.text(kette, modell, z)
+                except OSError as e:
+                    protokoll.fehler("Kettenbuch: %s" % e)
 
     def sichern(unvollstaendig=False):
         antwort = "".join(teile).strip()

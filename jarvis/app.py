@@ -24,7 +24,7 @@ from .kern.http import Server
 from .kern.plugins import Plugins
 
 # Reihenfolge zählt: chat nutzt die Dienste der Module davor (kosten, gedaechtnis, wetter, befehle, bots).
-STANDARD_MODULE = ("system", "geraete", "ki", "kosten", "gedaechtnis", "wetter", "welt", "homeassistant", "befehle", "websuche",
+STANDARD_MODULE = ("system", "geraete", "ki", "kosten", "kette", "gedaechtnis", "wetter", "welt", "homeassistant", "befehle", "websuche",
                    "mail",
                    "pc", "stimme", "hoeren", "sehen", "gesicht", "gesten", "fenster", "bilder", "bots", "missionen", "faehigkeiten",
                    "twitch", "workflows", "fragerunde", "chat", "zeitplaene", "datenschutz", "erweiterungen", "einrichtung",
